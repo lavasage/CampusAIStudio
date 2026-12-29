@@ -26,7 +26,8 @@ test('teacher to budget to mobile generation and protected review, then archive'
   test.setTimeout(150000);
   const teacher = await browser.newPage({ baseURL }),
     admin = await browser.newPage({ baseURL }),
-    student = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 } });
+    studentContext = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } }),
+    student = await studentContext.newPage();
   const exceptions: string[] = [];
   for (const p of [teacher, admin, student]) p.on('pageerror', (e) => exceptions.push(e.message));
   const title = 'Studio ' + randomUUID().slice(0, 8),
@@ -96,6 +97,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
       admin.locator('.member-row').filter({ hasText: 'S2401' }).locator('.member-avail'),
     ).toContainText('600');
     await signIn(student, 'STUDENT');
+    await act(student, 'nav', 'spaces');
     await act(student, 'space', space);
     await student
       .locator('.asgn-card')
@@ -120,6 +122,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await expect(student.locator('#toast')).toContainText(c.boards.saved);
     await student.reload();
     await expect(student.locator('#main')).toHaveAttribute('data-page', 'home');
+    await act(student, 'nav', 'spaces');
     await act(student, 'space', space);
     await student
       .locator('.asgn-card')
@@ -179,8 +182,40 @@ test('teacher to budget to mobile generation and protected review, then archive'
         { timeout: 30000 },
       )
       .toBe(1);
+    const published = '/api/v1/spaces/' + space + '/teaching-snapshots';
+    const snapshots = await (await teacher.request.get(published)).json();
+    expect(snapshots).toHaveLength(2);
+    const restorer = await student.context().newPage();
+    await restorer.goto('/');
+    await act(restorer, 'nav', 'spaces');
+    await act(restorer, 'space', space);
+    await restorer
+      .locator('.asgn-card')
+      .filter({ hasText: assignment })
+      .locator('[data-a=launch]')
+      .click();
+    await expect(restorer.locator('#prompt')).toHaveValue('A sunlit courtyard, second shot');
+    await restorer.locator('#prompt').fill('recovered after submission');
+    await restorer.reload();
+    await act(restorer, 'nav', 'spaces');
+    await act(restorer, 'space', space);
+    const restored = restorer.waitForResponse(
+      (r) => r.url().endsWith('/board') && r.request().method() === 'POST',
+    );
+    await restorer
+      .locator('.asgn-card')
+      .filter({ hasText: assignment })
+      .locator('[data-a=launch]')
+      .click();
+    await expect(restorer.locator('#prompt')).toHaveValue('recovered after submission');
+    const savedDraft = await restored;
+    expect(savedDraft.request().postDataJSON().share).toBe(false);
+    expect((await savedDraft.json()).content.draft).toBe('recovered after submission');
+    expect(await (await teacher.request.get(published)).json()).toEqual(snapshots);
+    await restorer.close();
     await teacher.reload();
     await expect(teacher.locator('#main')).toHaveAttribute('data-page', 'home');
+    await act(teacher, 'nav', 'spaces');
     await act(teacher, 'space', space);
     await act(teacher, 'teachingSnapshots');
     await expect(teacher.locator('.board-version')).toHaveCount(2);
@@ -211,6 +246,19 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await teacher.locator('#score').fill('93');
     await teacher.locator('#comment').fill('Light and shadow');
     await teacher.locator('#recommend').check();
+    const refreshed = teacher.waitForResponse((r) =>
+      r.url().endsWith('/spaces/' + space + '/submissions'),
+    );
+    await teacher.locator('dialog').getByRole('button', { name: c.refreshReviews }).click();
+    const latest = await (await refreshed).json();
+    expect(latest.length).toBeGreaterThan(0);
+    await expect(teacher.locator('#form-status')).toHaveText(c.reviewsUpdated);
+    await expect(teacher.locator('#score')).toHaveValue('93');
+    await expect(teacher.locator('#comment')).toHaveValue('Light and shadow');
+    await expect(teacher.locator('#recommend')).toBeChecked();
+    await teacher
+      .locator('dialog')
+      .screenshot({ path: info.outputPath('grade-list-refreshed.png') });
     const reviewMedia = teacher.locator('dialog [data-a=asset]');
     const titles = await reviewMedia.allTextContents();
     expect(titles.length).toBeGreaterThan(1);
@@ -522,7 +570,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     }
     expect(exceptions).toEqual([]);
   } finally {
-    await Promise.all([teacher.close(), admin.close(), student.close()]);
+    await Promise.all([teacher.close(), admin.close(), studentContext.close()]);
   }
 });
 test('semester budget displays distinct watermarks from the school ledger', async ({

@@ -19,6 +19,11 @@ export function registerBoards(instance: FastifyInstance, db: PrismaClient) {
   const app = instance.withTypeProvider<ZodTypeProvider>(),
     actor = actorFor(db);
   const path = bySpace + '/assignments/:assignmentId/board';
+  // Cookies are shared between tabs. A pending draft belongs to the student
+  // who opened the editor even if another tab signs in to a different account.
+  function checkOwner(expected: string | string[] | undefined, actual: string) {
+    if (expected !== undefined && expected !== encodeURIComponent(actual)) denied();
+  }
   app.get(
     path,
     { schema: { ...secure, params, response: { 200: revision.nullable(), ...errors } } },
@@ -26,6 +31,7 @@ export function registerBoards(instance: FastifyInstance, db: PrismaClient) {
       const a = await actor(req, 'STUDENT'),
         { tenantId, userId: studentId } = a,
         { spaceId, assignmentId } = req.params;
+      checkOwner(req.headers['x-expected-user'], studentId);
       return db.$transaction(async (tx) => {
         await lockSpace(tx, tenantId, spaceId);
         await lockActiveMember(tx, a, spaceId, studentId, 'STUDENT');
@@ -62,6 +68,7 @@ export function registerBoards(instance: FastifyInstance, db: PrismaClient) {
         { tenantId, userId: studentId } = a,
         { spaceId, assignmentId } = req.params;
       const { content, share, version } = req.body;
+      checkOwner(req.headers['x-expected-user'], studentId);
       return db.$transaction(async (tx) => {
         await lockSpace(tx, tenantId, spaceId);
         await lockActiveMember(tx, a, spaceId, studentId, 'STUDENT');

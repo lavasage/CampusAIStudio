@@ -94,6 +94,28 @@ export default async function setup() {
     const users = Object.fromEntries(
       (await db.db.user.findMany({ where: { tenantId } })).map((u) => [u.account, u.id]),
     );
+    // A second verified classmate for shared-browser and stale-tab tests.
+    const demo = await db.db.user.findUniqueOrThrow({ where: { id: users.S2401! } });
+    const peer = await db.db.user.create({
+      data: {
+        tenantId,
+        account: 'S2403',
+        displayName: 'Peer',
+        role: 'STUDENT',
+        passwordHash: demo.passwordHash,
+      },
+    });
+    await db.db.identityClaim.create({
+      data: {
+        tenantId,
+        userId: peer.id,
+        studentNumber: peer.account,
+        name: peer.displayName,
+        status: 'VERIFIED',
+        reviewedAt: new Date(),
+        reason: 'ISOLATED_DEMO',
+      },
+    });
     const term = await db.db.semesterBudget.findFirstOrThrow({ where: { tenantId } });
     // Independent closed terms let the administrator inspect exact published
     // watermarks while the other browser sessions spend in the pilot term.

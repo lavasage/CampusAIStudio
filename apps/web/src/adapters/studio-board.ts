@@ -1,5 +1,6 @@
 import {
   COPY,
+  type SessionUser,
   StudioBoardSchema,
   StudioRevisionSchema,
   TeachingSnapshotsSchema,
@@ -33,80 +34,246 @@ export function boardContent(d: Draft) {
   });
 }
 
+type Content = ReturnType<typeof boardContent>;
+type Pending = { base?: number; content: Content };
 type Entry = {
-  version: number;
-  ready?: Promise<void>;
-  writes: Promise<void>;
-  modified: boolean;
-  dirty: number;
+  space: string;
+  task: string;
+  path: string;
+  key: string;
+  version?: number;
+  apply?: (doc: Content) => void;
+  pending?: Pending;
+  conflict?: ReturnType<typeof StudioRevisionSchema.parse>;
+  reading?: Promise<void>;
+  writing?: Promise<boolean>;
   timer?: ReturnType<typeof setTimeout>;
+  error?: unknown;
+  volatile?: boolean;
 };
 
-export function studioDrafts(signal: AbortSignal, onError: (error: unknown) => void) {
-  const revisions = new Map<string, Entry>();
-  function get(path: string): Entry {
-    if (!revisions.has(path))
-      revisions.set(path, { version: 0, modified: false, dirty: 0, writes: Promise.resolve() });
-    return revisions.get(path)!;
+const same = (a: Content, b: Content) => JSON.stringify(a) === JSON.stringify(b);
+
+export function studioDrafts(
+  signal: AbortSignal,
+  user: SessionUser,
+  onError: (error: unknown) => void,
+  notify: () => void,
+) {
+  const entries = new Map<string, Entry>();
+  const prefix = 'studio:private:v1:' + JSON.stringify([user.tenantId, user.userId]) + ':';
+  const options = { signal, expectedUser: user.userId };
+  function get(space: string, task: string) {
+    const path = url(space, task);
+    let entry = entries.get(path);
+    if (!entry) {
+      entry = { space, task, path, key: prefix + JSON.stringify([space, task]) };
+      entries.set(path, entry);
+    }
+    return entry;
   }
-  function load(
-    space: string,
-    task: string,
-    apply: (doc: ReturnType<typeof boardContent>) => void,
-  ) {
-    const path = url(space, task),
-      entry = get(path);
-    if (entry.ready) return;
-    entry.ready = api(path, StudioRevisionSchema.nullable(), { signal }).then((result) => {
-      if (!result) return;
-      if (entry.modified) throw new RequestError(409, 'DRAFT_CHANGED');
-      entry.version = result.version;
-      apply(result.content);
-    });
-    void entry.ready.catch((e) => {
-      if (!signal.aborted) onError(e);
-    });
+
+  // Restore only private fields and the last observed base. A cached revision
+  // never authorizes a write. The server must first confirm access and version.
+  if (user.role === 'STUDENT') {
+    try {
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const key = sessionStorage.key(i);
+        if (!key?.startsWith(prefix)) continue;
+        try {
+          const [space, task] = JSON.parse(key.slice(prefix.length));
+          const { content, base } = JSON.parse(sessionStorage.getItem(key)!);
+          if (typeof space !== 'string' || typeof task !== 'string' || !space || !task) continue;
+          if (base !== undefined && (!Number.isSafeInteger(base) || base < 0)) continue;
+          const doc = StudioBoardSchema.parse(content);
+          const entry = get(space, task);
+          if (entry.key === key) entry.pending = { base, content: doc };
+        } catch {
+          /* Ignore invalid records. Never submit their raw values. */
+        }
+      }
+    } catch {
+      /* Restricted browser. Live editing still works. */
+    }
   }
-  function save(space: string, task: string, draft: Draft, share = false) {
-    const path = url(space, task),
-      entry = get(path);
-    clearTimeout(entry.timer);
-    const content = boardContent(draft),
-      revision = entry.dirty;
-    const write = entry.writes.then(async () => {
-      await entry.ready;
-      if (signal.aborted) return;
-      const result = await api(path, StudioRevisionSchema, {
-        body: { version: entry.version, content, share },
-        signal,
+
+  function persist(e: Entry) {
+    try {
+      if (e.pending) sessionStorage.setItem(e.key, JSON.stringify(e.pending));
+      else sessionStorage.removeItem(e.key);
+      e.volatile = false;
+    } catch {
+      e.volatile = true;
+      try {
+        sessionStorage.removeItem(e.key);
+      } catch {
+        /* No storage access. */
+      }
+    }
+    notify();
+  }
+  function schedule(e: Entry) {
+    clearTimeout(e.timer);
+    if (!e.conflict) e.timer = setTimeout(() => void write(e).catch(onError), 550);
+  }
+  function read(e: Entry): Promise<void> {
+    if (e.reading) return e.reading;
+    if (e.version !== undefined) return Promise.resolve();
+    e.reading = api(e.path, StudioRevisionSchema.nullable(), options)
+      .then((remote) => {
+        if (signal.aborted) return;
+        e.version = remote?.version ?? 0;
+        e.error = undefined;
+        if (!e.pending) {
+          if (remote) e.apply?.(remote.content);
+        } else if (remote && same(e.pending.content, remote.content)) {
+          e.pending = undefined;
+          persist(e);
+        } else if (remote && e.pending.base !== remote.version) {
+          clearTimeout(e.timer);
+          e.conflict = remote;
+        } else if (!e.writing) {
+          schedule(e);
+        }
+      })
+      .catch((error) => {
+        e.error = error;
+        throw error;
+      })
+      .finally(() => {
+        e.reading = undefined;
+        notify();
       });
-      entry.version = result.version;
-      if (entry.dirty === revision) entry.modified = false;
-    });
-    entry.writes = write.catch(() => {});
-    return write;
+    return e.reading;
+  }
+  function load(space: string, task: string, apply: (content: Content) => void) {
+    const e = get(space, task);
+    const recovered = !e.apply && e.pending;
+    e.apply = apply;
+    if (recovered) apply(recovered.content);
+    if (e.version === undefined && !e.reading && !e.error) void read(e).catch(onError);
+  }
+
+  function write(e: Entry, share?: Content) {
+    clearTimeout(e.timer);
+    // A failed request is reported to its caller. It cannot poison the next one.
+    const previous = e.writing;
+    async function send() {
+      await read(e);
+      if (signal.aborted) return false;
+      if (e.conflict) throw new RequestError(409, 'DRAFT_CHANGED');
+      const pending = e.pending;
+      if (!pending && !share) return true;
+      const content = share ?? pending!.content;
+      const result = await api(e.path, StudioRevisionSchema, {
+        ...options,
+        body: { version: e.version, content, share: !!share },
+      });
+      if (signal.aborted) return false;
+      e.version = result.version;
+      e.error = undefined;
+      if (e.pending && same(e.pending.content, result.content)) e.pending = undefined;
+      else if (e.pending) e.pending.base = result.version;
+      persist(e);
+      return !e.pending;
+    }
+    const request = (previous ? previous.then(send, send) : send())
+      .catch(async (error) => {
+        e.error = error;
+        if (
+          !signal.aborted &&
+          !e.conflict &&
+          error instanceof RequestError &&
+          error.code === 'DRAFT_CHANGED'
+        ) {
+          e.version = undefined;
+          await read(e);
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (e.writing === request) e.writing = undefined;
+        notify();
+      });
+    e.writing = request;
+    return request;
   }
   function queue(space: string, task: string, draft: Draft) {
-    const entry = get(url(space, task));
-    entry.modified = true;
-    entry.dirty++;
-    clearTimeout(entry.timer);
-    const snapshot = { ...draft, shots: [...draft.shots] };
-    entry.timer = setTimeout(() => {
-      void Promise.resolve()
-        .then(() => save(space, task, snapshot))
-        .catch(onError);
-    }, 550);
+    const e = get(space, task);
+    e.pending = { base: e.pending ? e.pending.base : e.version, content: boardContent(draft) };
+    persist(e);
+    schedule(e);
+  }
+  async function save(space: string, task: string, draft: Draft, share = false) {
+    const e = get(space, task);
+    if (!e.pending && e.version === undefined) {
+      await read(e);
+      // Never replace a newly loaded document with the initial empty form.
+      if (e.version) {
+        if (share) throw new RequestError(409, 'DRAFT_CHANGED');
+        return false;
+      }
+    }
+    if (!e.pending) {
+      e.pending = { base: e.version, content: boardContent(draft) };
+      persist(e);
+    }
+    return write(e, share ? boardContent(draft) : undefined);
+  }
+  async function resolve(space: string, task: string, local: boolean) {
+    const e = get(space, task);
+    if (!e.conflict || !e.pending) return false;
+    const latest = e.conflict;
+    e.conflict = undefined;
+    e.error = undefined;
+    if (local) {
+      e.pending.base = latest.version;
+      persist(e);
+      return write(e);
+    }
+    clearTimeout(e.timer);
+    e.pending = undefined;
+    persist(e);
+    e.apply?.(latest.content);
+    return true;
+  }
+  async function flush() {
+    const all = [...entries.values()];
+    const results = await Promise.allSettled(
+      all.map(async (e) => {
+        clearTimeout(e.timer);
+        await e.writing;
+        if (e.pending) await write(e);
+      }),
+    );
+    const failed = results.findIndex((r, i) => r.status === 'rejected' || all[i]?.pending);
+    return all[failed];
+  }
+  function discard() {
+    for (const e of entries.values()) {
+      clearTimeout(e.timer);
+      e.pending = undefined;
+      persist(e);
+    }
   }
   signal.addEventListener(
     'abort',
     () => {
-      for (const v of revisions.values()) clearTimeout(v.timer);
-      revisions.clear();
+      for (const e of entries.values()) clearTimeout(e.timer);
+      entries.clear();
     },
     { once: true },
   );
-  return { load, save, queue };
+  return {
+    load,
+    save,
+    queue,
+    resolve,
+    flush,
+    discard,
+    status: (space: string, task: string) => entries.get(url(space, task)),
+    retry: (space: string, task: string) => write(get(space, task)),
+  };
 }
 
 export async function teachingSnapshots(space: string, signal: AbortSignal) {

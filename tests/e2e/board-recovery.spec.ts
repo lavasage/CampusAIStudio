@@ -1,0 +1,564 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test as base, type Page } from '@playwright/test';
+import copy from '../../packages/shared/src/copy/zh-CN.json';
+
+const act = (p: Page, a: string, v?: string) =>
+  p
+    .locator('[data-a="' + a + '"]' + (v ? '[data-v="' + v + '"]' : ''))
+    .first()
+    .click({ timeout: 5000 });
+const button = (p: Page, a: string) => p.locator('[data-a="' + a + '"]');
+const prompt = (p: Page) => p.locator('#prompt');
+const loginButton = (p: Page) => p.getByRole('button', { name: copy.login.submit, exact: true });
+async function login(p: Page, role: 'TEACHER' | 'STUDENT', account?: string) {
+  await p.goto('/');
+  await p.getByRole('button', { name: copy.roles[role], exact: true }).click();
+  await p
+    .getByRole('button', { name: copy.login.demo.fill.replace('{role}', copy.roles[role]) })
+    .click();
+  if (account)
+    await p.getByLabel(copy.login.identifiers.student.label, { exact: true }).fill(account);
+  await loginButton(p).click();
+  await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
+}
+const prefill = {
+  draft: 'original',
+  shots: ['original shot', '', ''],
+  styleRef: '',
+  lockStyle: false,
+  camera: '',
+  ratio: '16:9',
+  narration: '',
+  soundtrack: '',
+};
+type Fixture = {
+  space: string;
+  task: string;
+  other: string;
+  path: string;
+  title: string;
+  course: string;
+};
+async function course(teacher: Page) {
+  const suffix = randomUUID().slice(0, 8);
+  await act(teacher, 'create');
+  const semesterId = await teacher.locator('#semester').inputValue();
+  async function post(path: string, data: unknown) {
+    const res = await teacher.request.post('/api/v1/spaces' + path, {
+      data,
+      headers: { 'Idempotency-Key': randomUUID() },
+    });
+    expect(res.status(), await res.text()).toBe(200);
+    return res.json();
+  }
+  const create = async (name: string) => {
+    const { id } = await post('', { semesterId, type: 'COURSE', name });
+    await post('/' + id + '/roster/import', {
+      csv: 'studentNumber,name\nS2401,Student\nS2403,Peer',
+    });
+    return id;
+  };
+  const space = await create('Draft ' + suffix);
+  const assignment = (title: string) =>
+    post('/' + space + '/assignments', {
+      title,
+      allowedModelIds: ['seedream-5.5'],
+      isClassroomMode: true,
+      billingUnit: 'PER_STEP',
+    });
+  const { id: other } = await assignment('B ' + suffix);
+  const course = await create('Second ' + suffix);
+  return async () => {
+    const title = 'A ' + randomUUID().slice(0, 8);
+    const { id: task } = await assignment(title);
+    return {
+      space,
+      title,
+      task,
+      other,
+      course,
+      path: '/api/v1/spaces/' + space + '/assignments/' + task + '/board',
+    };
+  };
+}
+async function enter(p: Page, f: Fixture) {
+  await act(p, 'nav', 'spaces');
+  await act(p, 'space', f.space);
+  await p
+    .locator('.asgn-card')
+    .filter({ hasText: f.title })
+    .locator('[data-a=launch]')
+    .click({ timeout: 5000 });
+  await expect(prompt(p)).toBeVisible();
+}
+async function open(p: Page, f: Fixture, expected = 'original') {
+  await enter(p, f);
+  await expect(prompt(p)).toHaveValue(expected);
+}
+async function read(p: Page, path: string) {
+  const res = await p.request.get(path);
+  expect(res.status()).toBe(200);
+  return res.json();
+}
+async function verify(p: Page, f: Fixture, text: string, version: number) {
+  const doc = await read(p, f.path);
+  console.log('reopen', text, '=>', doc?.content?.draft, 'v', doc?.version);
+  expect(doc).toMatchObject({ content: { draft: text }, version });
+  expect(await read(p, '/api/v1/spaces/' + f.space + '/teaching-snapshots')).toEqual([]);
+  await p.reload();
+  await open(p, f, text);
+}
+const test = base.extend<{ f: Fixture; ownCourse: boolean }, { nextTask: () => Promise<Fixture> }>({
+  ownCourse: [false, { option: true }],
+  nextTask: [
+    async ({ browser }, use, info) => {
+      if (!process.env.CAIS_E2E_PROJECT || process.env.PLAYWRIGHT_BASE_URL)
+        throw Error('Isolated test environment required');
+      const t = await browser.newPage({ baseURL: info.project.use.baseURL });
+      try {
+        await login(t, 'TEACHER');
+        await use(await course(t));
+      } finally {
+        await t.close();
+      }
+    },
+    { scope: 'worker' },
+  ],
+  f: async ({ nextTask, page, ownCourse, browser, baseURL }, use) => {
+    let next = nextTask;
+    const teacher = ownCourse ? await browser.newPage({ baseURL }) : null;
+    if (teacher) {
+      await login(teacher, 'TEACHER');
+      next = await course(teacher);
+    }
+    const f = await next();
+    await teacher?.close();
+    await login(page, 'STUDENT');
+    const res = await page.request.post(f.path, {
+      data: { version: 0, content: prefill },
+      headers: { 'Idempotency-Key': randomUUID() },
+    });
+    expect(res.status(), await res.text()).toBe(200);
+    expect(await res.json()).toMatchObject({ version: 1, content: prefill });
+    await use(f);
+  },
+});
+test.setTimeout(90000);
+test.use({ trace: 'off', video: 'off', screenshot: 'off' });
+function observe(p: Page, f: Fixture) {
+  const a: string[] = [];
+  p.on('response', (r) => {
+    if (r.url().endsWith(f.path)) a.push(r.request().method() + ' ' + r.status());
+  });
+  return a;
+}
+async function idle(p: Page) {
+  await expect(p.locator('.campus-workspace[aria-busy=true]')).toHaveCount(0);
+}
+test('503 first read can retry and save twice without reloading', async ({ page: p, f }) => {
+  const events = observe(p, f);
+  await p.route('**' + f.path, (r) => r.fulfill({ status: 503 }), { times: 1 });
+  await enter(p, f);
+  await expect(p.locator('#toast')).toHaveAttribute('data-tone', 'error');
+  await act(p, 'refresh');
+  await idle(p);
+  await expect.soft(prompt(p)).toHaveValue('original', { timeout: 1600 });
+  for (const text of ['one', 'two']) {
+    await prompt(p).fill(text);
+    await act(p, 'savePrivate');
+    await idle(p);
+    await expect.soft(p.locator('#toast')).toHaveText(copy.campus.boards.saved, { timeout: 1200 });
+  }
+  console.log('503 read', events);
+  expect(events).toEqual(['GET 503', 'GET 200', 'POST 200', 'POST 200']);
+  await verify(p, f, 'two', 3);
+});
+test('delayed first read preserves a shot and requires a local decision without a server rejection', async ({
+  page: p,
+  f,
+}) => {
+  const events = observe(p, f);
+  const gate = Promise.withResolvers<void>();
+  await p.route(
+    '**' + f.path,
+    async (r) => {
+      const response = await r.fetch();
+      await gate.promise;
+      await r.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await enter(p, f);
+  await act(p, 'studioMod', 'script');
+  const shot = p.locator('[data-shot="0"]');
+  await shot.fill('pending shot');
+  gate.resolve();
+  await p.waitForTimeout(800);
+  console.log('delayed', events, await p.locator('#toast').textContent());
+  await expect(shot).toHaveValue('pending shot');
+  expect(events).toEqual(['GET 200']);
+  await expect(button(p, 'keepLocal')).toBeVisible();
+  await act(p, 'keepLocal');
+  await expect.poll(async () => (await read(p, f.path)).version).toBe(2);
+  expect((await read(p, f.path)).content.shots[0]).toBe('pending shot');
+  await p.reload();
+  await enter(p, f);
+  await act(p, 'studioMod', 'script');
+  await expect(shot).toHaveValue('pending shot');
+  expect(await read(p, '/api/v1/spaces/' + f.space + '/teaching-snapshots')).toEqual([]);
+});
+test('two tabs reject stale edits and offer the latest server copy', async ({ page: p, f }) => {
+  await open(p, f);
+  const tab = await p.context().newPage();
+  await tab.goto('/');
+  await open(tab, f);
+  const events = observe(tab, f);
+  await prompt(p).fill('winner');
+  await act(p, 'savePrivate');
+  await expect(p.locator('#toast')).toHaveText(copy.campus.boards.saved);
+  await prompt(tab).fill('stale');
+  await act(tab, 'savePrivate');
+  await expect.poll(() => events).toContain('POST 409');
+  await idle(tab);
+  console.log('second tab', events);
+  await expect(prompt(tab)).toHaveValue('stale');
+  await expect(button(tab, 'keepRemote')).toBeVisible();
+  await act(tab, 'keepRemote');
+  await expect(prompt(tab)).toHaveValue('winner');
+  await verify(tab, f, 'winner', 2);
+});
+test('first write failure allows single explicit retry', async ({ page: p, f }) => {
+  await open(p, f);
+  const events = observe(p, f);
+  await p.route('**' + f.path, (r) => r.fulfill({ status: 503 }), { times: 1 });
+  await prompt(p).fill('retry');
+  await act(p, 'savePrivate');
+  await expect(p.locator('#toast')).toHaveAttribute('data-tone', 'error');
+  await expect(prompt(p)).toHaveValue('retry');
+  await act(p, 'savePrivate');
+  await expect(p.locator('#toast')).toHaveText(copy.campus.boards.saved);
+  console.log('write retry', events);
+  expect(events.filter((x) => x.startsWith('POST'))).toEqual(['POST 503', 'POST 200']);
+  await verify(p, f, 'retry', 2);
+});
+test('older response cannot acknowledge a newer edit', async ({ page: p, f }) => {
+  await open(p, f);
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let sent = 0;
+  await p.route('**' + f.path, async (r) => {
+    if (r.request().method() !== 'POST') return r.continue();
+    const gate = gates[sent++];
+    await gate?.promise;
+    await r.continue();
+  });
+  await prompt(p).fill('slow');
+  await act(p, 'savePrivate');
+  await expect.poll(() => sent).toBe(1);
+  await prompt(p).fill('latest');
+  gates[0].resolve();
+  await expect.poll(() => sent).toBe(2);
+  console.log('newer edit, old receipt', await p.locator('#toast').textContent());
+  expect.soft(await p.locator('#toast').textContent()).not.toContain(copy.campus.boards.saved);
+  gates[1].resolve();
+  await expect.poll(async () => (await read(p, f.path)).version).toBe(3);
+  await verify(p, f, 'latest', 3);
+});
+for (const kind of ['assignment', 'course', 'logout', 'reload']) {
+  test('preserve draft on ' + kind + ' at 0/300/700 ms', async ({ page: p, f }) => {
+    await open(p, f);
+    const events = observe(p, f);
+    let version = 1;
+    for (const delay of [0, 300, 700]) {
+      const text = kind + '-' + delay;
+      events.length = 0;
+      await prompt(p).fill(text);
+      const start = Date.now();
+      if (delay) await p.waitForTimeout(delay);
+      if (kind === 'assignment') {
+        await p.locator('#assignPick').selectOption(f.other);
+        await expect(prompt(p)).not.toHaveValue(text);
+        await p.locator('#assignPick').selectOption(f.task);
+      } else if (kind === 'course') {
+        await act(p, 'nav', 'spaces');
+        await act(p, 'space', f.course);
+        await expect(p.locator('#main')).toHaveAttribute('data-page', 'detail');
+        await enter(p, f);
+      } else if (kind === 'logout') {
+        await act(p, 'logout');
+        await expect(loginButton(p)).toBeVisible();
+        await login(p, 'STUDENT');
+        await enter(p, f);
+      } else {
+        await p.reload();
+        await enter(p, f);
+      }
+      const elapsed = Date.now() - start;
+      await p.waitForTimeout(850);
+      const doc = await read(p, f.path);
+      console.log(
+        'switch',
+        text,
+        'returned in',
+        elapsed,
+        'ms,',
+        events,
+        doc.version,
+        doc.content.draft,
+        await prompt(p).inputValue(),
+      );
+      expect.soft(doc).toMatchObject({ version: version + 1, content: { draft: text } });
+      expect.soft(await prompt(p).inputValue()).toBe(text);
+      version = doc.version;
+      expect(await read(p, f.path.replace(f.task, f.other))).toBeNull();
+      expect(await read(p, '/api/v1/spaces/' + f.space + '/teaching-snapshots')).toEqual([]);
+    }
+    await verify(p, f, kind + '-700', 4);
+  });
+}
+test('logout waits for in-flight autosave before ending the session', async ({ page: p, f }) => {
+  await open(p, f);
+  const gate = Promise.withResolvers<void>();
+  const events = observe(p, f);
+  let sent = false;
+  await p.route(
+    '**' + f.path,
+    async (r) => {
+      sent = true;
+      await gate.promise;
+      await r.continue();
+    },
+    { times: 1 },
+  );
+  await prompt(p).fill('in flight');
+  await expect.poll(() => sent).toBe(true);
+  await act(p, 'logout');
+  await p.waitForTimeout(240);
+  console.log('logout before receipt', await loginButton(p).isVisible(), events);
+  expect.soft(await loginButton(p).isVisible()).toBe(false);
+  gate.resolve();
+  await expect(loginButton(p)).toBeVisible();
+  await login(p, 'STUDENT');
+  await verify(p, f, 'in flight', 2);
+});
+test('logout failure retains edits until explicit retry or discard', async ({
+  page: p,
+  f,
+}, info) => {
+  await open(p, f);
+  for (const action of ['logout', 'discardExit']) {
+    const text = 'unsaved ' + action;
+    await p.route('**' + f.path, (r) => r.fulfill({ status: 503 }), { times: 1 });
+    await prompt(p).fill(text);
+    await act(p, 'logout');
+    const dialog = p.locator('dialog');
+    await expect(dialog).toContainText(copy.campus.boards.unsaved);
+    await expect(prompt(p)).toHaveValue(text);
+    expect((await read(p, f.path)).content.draft).not.toBe(text);
+    await dialog.screenshot({ path: info.outputPath(action + '.png') });
+    await dialog.locator('[data-a="' + action + '"]').click();
+    await expect(loginButton(p)).toBeVisible();
+    expect(
+      await p.evaluate(() =>
+        Object.keys(sessionStorage).filter((key) => key.startsWith('studio:private:')),
+      ),
+    ).toEqual([]);
+    await login(p, 'STUDENT');
+    await verify(p, f, 'unsaved logout', 2);
+  }
+});
+test('another student in the same course cannot read or receive an old tab draft', async ({
+  page: p,
+  f,
+  browser,
+  baseURL,
+}) => {
+  await open(p, f);
+  const switched = await browser.newPage({ baseURL });
+  await login(switched, 'STUDENT', 'S2403');
+  // Swap the real authenticated cookie atomically. A temporary anonymous
+  // session would instead force the stale tab out on any background GET.
+  await p.context().addCookies(await switched.context().cookies());
+  expect((await read(p, '/api/v1/auth/me')).user.account).toBe('S2403');
+  const events = observe(p, f);
+  await prompt(p).fill('private first owner');
+  await act(p, 'savePrivate');
+  await expect.poll(() => events).toContain('POST 403');
+  expect(await read(switched, f.path)).toBeNull();
+  await switched.close();
+  await p.reload();
+  await enter(p, f);
+  await p.waitForTimeout(800);
+  await expect(prompt(p)).toHaveValue('');
+  await expect(p.locator('body')).not.toContainText('private first owner');
+  expect(await read(p, f.path)).toBeNull();
+  await prompt(p).fill('classmate');
+  await act(p, 'savePrivate');
+  await expect(p.locator('#toast')).toHaveText(copy.campus.boards.saved);
+  await verify(p, f, 'classmate', 1);
+  await act(p, 'logout');
+  await expect(loginButton(p)).toBeVisible();
+  await login(p, 'STUDENT');
+  await open(p, f, 'private first owner');
+  await expect.poll(async () => (await read(p, f.path)).version).toBe(2);
+  await verify(p, f, 'private first owner', 2);
+});
+test('failed GET and new input recover via explicit retry without publishing', async ({
+  page: p,
+  f,
+}, info) => {
+  const events = observe(p, f);
+  await p.route('**' + f.path, (r) => r.fulfill({ status: 503 }), { times: 1 });
+  await enter(p, f);
+  await expect(button(p, 'retryDraft')).toBeVisible();
+  await prompt(p).fill('new local draft');
+  await act(p, 'retryDraft');
+  await expect(button(p, 'keepLocal')).toBeVisible();
+  await p.locator('#draft-notice summary').click();
+  await expect(p.locator('#draft-notice')).toContainText('original shot');
+  await p.locator('#draft-notice').screenshot({ path: info.outputPath('choose.png') });
+  expect(events).toEqual(['GET 503', 'GET 200']);
+  await act(p, 'keepLocal');
+  await expect(p.locator('#toast')).toHaveText(copy.campus.boards.saved);
+  await verify(p, f, 'new local draft', 2);
+});
+test('private cache unavailable warns and still waits on logout', async ({ page: p, f }) => {
+  await p.addInitScript(() => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get() {
+        throw new DOMException('Disabled', 'SecurityError');
+      },
+    });
+  });
+  await p.reload();
+  await open(p, f);
+  await prompt(p).fill('without cache');
+  await expect(p.locator('#draft-notice')).toContainText(copy.campus.boards.volatile);
+  await act(p, 'logout');
+  await expect(loginButton(p)).toBeVisible();
+  await login(p, 'STUDENT');
+  await verify(p, f, 'without cache', 2);
+});
+test.describe('published snapshots', () => {
+  test.use({ ownCourse: true });
+  test('restored drafts do not replace newer server edits or publish a teaching snapshot', async ({
+    page: p,
+    f,
+  }) => {
+    await open(p, f);
+    const share = await p.request.post(f.path, {
+      data: { version: 1, content: prefill, share: true },
+      headers: { 'Idempotency-Key': randomUUID() },
+    });
+    expect(share.status()).toBe(200);
+    const snapshots = '/api/v1/spaces/' + f.space + '/teaching-snapshots';
+    const old = await read(p, snapshots);
+    expect(old).toHaveLength(1);
+    await prompt(p).fill('edited locally');
+    await p.reload();
+    const remote = await p.request.post(f.path, {
+      data: { version: 1, content: { ...prefill, draft: 'changed remotely' } },
+      headers: { 'Idempotency-Key': randomUUID() },
+    });
+    expect(remote.status()).toBe(200);
+    await open(p, f, 'edited locally');
+    await expect(button(p, 'keepLocal')).toBeVisible();
+    await p.waitForTimeout(800);
+    expect((await read(p, f.path)).content.draft).toBe('changed remotely');
+    await act(p, 'keepLocal');
+    await expect(p.locator('#toast')).toHaveText(copy.campus.boards.saved);
+    expect(await read(p, f.path)).toMatchObject({
+      version: 3,
+      content: { draft: 'edited locally' },
+    });
+    expect(await read(p, snapshots)).toEqual(old);
+    expect(await read(p, '/api/v1/spaces/' + f.space + '/submissions')).toEqual([]);
+  });
+});
+test('manual save in flight queues logout and persists subsequent typing', async ({
+  page: p,
+  f,
+}) => {
+  await open(p, f);
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await p.route(
+    '**' + f.path,
+    async (r) => {
+      const response = await r.fetch();
+      started.resolve();
+      await gate.promise;
+      await r.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await prompt(p).fill('in progress');
+  await act(p, 'savePrivate');
+  await started.promise;
+  await prompt(p).fill('typed before exit');
+  await act(p, 'logout');
+  await expect(loginButton(p)).not.toBeVisible();
+  gate.resolve();
+  await expect(loginButton(p)).toBeVisible();
+  await login(p, 'STUDENT');
+  await verify(p, f, 'typed before exit', 3);
+});
+
+test('Chromium renderer crash recovers pending changes in the same tab', async ({ page: p, f }) => {
+  await open(p, f);
+  const session = await p.context().newCDPSession(p);
+  const crash = p.waitForEvent('crash');
+  // Keep the old renderer offline for this document, even if Windows
+  // schedules the renderer crash after the debounce interval.
+  await session.send('Network.enable');
+  await session.send('Network.setBlockedURLs', { urls: ['*' + f.path] });
+  await prompt(p).fill('renderer recovery');
+  void session.send('Page.crash').catch(() => {
+    /* Renderer is gone. */
+  });
+  await crash;
+  const prior = await read(p, f.path);
+  expect(prior).toMatchObject({ version: 1, content: { draft: 'original' } });
+  // Playwright permanently marks this Page as crashed. Re-enter through the
+  // replacement renderer in the same Chromium tab, then verify from a fresh tab.
+  await session.send('Page.reload');
+  await session.send('Network.setBlockedURLs', { urls: [] });
+  await session.send('Network.disable');
+  async function clickInRestoredTab(selector: string) {
+    await expect
+      .poll(async () => {
+        const { result } = await session.send('Runtime.evaluate', {
+          expression:
+            '(()=>{const el=document.querySelector(' +
+            JSON.stringify(selector) +
+            ');if(!el)return false;el.click();return true})()',
+        });
+        return result.value;
+      })
+      .toBe(true);
+  }
+  await clickInRestoredTab('[data-a=nav][data-v=spaces]');
+  await clickInRestoredTab('[data-a=space][data-v="' + f.space + '"]');
+  await clickInRestoredTab(
+    '[data-a=launch][data-v="' +
+      f.task +
+      '"], [data-a=launch][data-v="' +
+      f.space +
+      '|' +
+      f.task +
+      '"]',
+  );
+  await expect
+    .poll(
+      async () =>
+        (
+          await session.send('Runtime.evaluate', {
+            expression: "document.querySelector('#prompt')?.value",
+          })
+        ).result.value,
+    )
+    .toBe('renderer recovery');
+  await expect.poll(async () => (await read(p, f.path)).version).toBe(2);
+  const fresh = await p.context().newPage();
+  await fresh.goto('/');
+  await verify(fresh, f, 'renderer recovery', 2);
+});

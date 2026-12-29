@@ -19,6 +19,7 @@ export async function api<T>(
   options: {
     body?: unknown;
     key?: string;
+    expectedUser?: string;
     post?: boolean;
     status?: number;
     signal?: AbortSignal;
@@ -34,6 +35,7 @@ export async function api<T>(
       ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)])
       : AbortSignal.timeout(15000),
     headers: {
+      ...(options.expectedUser && { 'X-Expected-User': segment(options.expectedUser) }),
       ...(write && { 'Idempotency-Key': options.key ?? crypto.randomUUID() }),
       ...(options.body !== undefined && { 'Content-Type': 'application/json' }),
     },

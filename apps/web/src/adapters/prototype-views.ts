@@ -1508,6 +1508,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           : '') + btn(c.detail, 'space', s.id, 'ghost small'),
       ) +
       gatewayBanner +
+      (student && a ? '<div id="draft-notice" role="status" hidden></div>' : '') +
       v.studioToolbar(s.id) +
       '<div class="studio-grid"><div class="studio-work">' +
       (tools ? '<div class="mode-tools">' + tools + '</div>' : '') +

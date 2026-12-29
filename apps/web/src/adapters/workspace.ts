@@ -110,7 +110,7 @@ export interface WorkspacePortalHosts {
 }
 
 type Callbacks = {
-  logout: () => void;
+  logout: () => Promise<void>;
   expired: () => void;
   theme: () => void;
   onPortalHosts?: (hosts: WorkspacePortalHosts | null) => void;
@@ -143,7 +143,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   let data: CampusData,
     view: ReturnType<typeof presentation>,
     busy = false,
-    pendingPage: { action: 'nav' | 'space'; value: string } | undefined,
+    pendingPage: { action: 'nav' | 'space' | 'logout'; value: string } | undefined,
     refreshVersion = 0,
     term = '';
   if (role === 'STUDENT')
@@ -257,10 +257,56 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     attributeFilter: ['data-theme'],
   });
   themeLabel();
-  const boards = studioDrafts(signal, failure);
+  const boards = studioDrafts(signal, user, failure, showDraftNotice);
+  function showDraftNotice() {
+    const notice = $('draft-notice');
+    if (!notice || signal.aborted) return;
+    const e = boards.status(state.k, state.asgn);
+    const labels = c.boards;
+    let html = '';
+    if (e?.conflict) {
+      const remote = e.conflict;
+      const d = remote.content;
+      const preview = [
+        d.draft,
+        ...d.shots,
+        d.styleRef,
+        d.camera,
+        d.ratio,
+        d.narration,
+        d.soundtrack,
+        d.imgModel,
+        d.imgResolution,
+        d.vidModel,
+        d.vidResolution,
+        d.vidDuration,
+        d.audModel,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      html =
+        esc(COPY.errors.api.DRAFT_CHANGED) +
+        '<details><summary>' +
+        esc(formatCopy(labels.remote, { version: remote.version })) +
+        '</summary>' +
+        esc(preview) +
+        '</details>' +
+        button(labels.keepLocal, 'keepLocal') +
+        button(labels.keepRemote, 'keepRemote');
+    } else if (e?.error) {
+      const read = e.version === undefined;
+      html =
+        esc(read ? labels.readFailed : labels.saveError) +
+        button(read ? labels.retryRead : labels.retrySave, 'retryDraft');
+    } else if (e?.volatile && e.pending) html = esc(labels.volatile);
+    notice.hidden = !html;
+    notice.innerHTML = html;
+  }
   function queueBoard() {
-    if (role === 'STUDENT' && state.page === 'studio' && state.asgn && view?.assignment?.isOpen)
+    if (role === 'STUDENT' && state.page === 'studio' && state.asgn && view?.assignment?.isOpen) {
+      if ($('toast').textContent === c.boards.saved) $('toast').textContent = '';
       boards.queue(state.k, state.asgn, state);
+    }
   }
   function draftFor(k: string, assignmentId?: string) {
     const space = data.items.find((s) => s.id === k),
@@ -415,6 +461,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       },
     });
     if (state.page === 'studio') {
+      const narration = $<HTMLTextAreaElement>('narration');
+      if (narration) narration.maxLength = 2000;
       if (role === 'STUDENT' && view.assignment?.isOpen && view.s?.status === 'ACTIVE') {
         const key = contextKey();
         boards.load(state.k, state.asgn, (content) => {
@@ -432,6 +480,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           }
           if (target === state && state.page === 'studio') render();
         });
+        showDraftNotice();
       }
       if (fit) canvas.fit();
       else canvas.draw();
@@ -1372,6 +1421,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     modal(
       c.reviewNote,
       body +
+        (can ? button(c.refreshReviews, 'refresh') : '') +
         (can
           ? input(
               'score',
@@ -1531,8 +1581,46 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     await refresh();
   }
   async function action(a: string, value: string) {
-    if (a === 'logout') {
-      callbacks.logout();
+    if (a === 'logout' || a === 'discardExit') {
+      if (a === 'discardExit' && !dialog.querySelector('[data-a="discardExit"]')) return;
+      dialog.close();
+      root.inert = true;
+      try {
+        if (a === 'discardExit') boards.discard();
+        else {
+          const failed = await boards.flush();
+          if (failed && !signal.aborted) {
+            const course = data?.items.find((item) => item.id === failed.space);
+            const task = course?.assignments.find((item) => item.id === failed.task);
+            if (task?.isOpen && course?.status === 'ACTIVE')
+              go('studio', failed.space, failed.task);
+            root.inert = false;
+            modal(
+              c.boards.unsaved,
+              '<p>' +
+                esc(
+                  [
+                    course?.name,
+                    task?.title,
+                    failed.conflict ? COPY.errors.api.DRAFT_CHANGED : c.boards.saveError,
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                ) +
+                '</p>' +
+                '<div class="actions">' +
+                button(c.boards.stay, 'close') +
+                (failed.conflict ? '' : button(c.boards.retryExit, 'logout')) +
+                button(c.boards.discardExit, 'discardExit') +
+                '</div>',
+            );
+            return;
+          }
+        }
+        if (!signal.aborted) await callbacks.logout();
+      } finally {
+        root.inert = false;
+      }
       return;
     }
     if (a === 'theme') {
@@ -1545,7 +1633,14 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     if (a === 'refresh') {
       pausedPolls.clear();
+      if (
+        state.page === 'studio' &&
+        boards.status(state.k, state.asgn)?.error &&
+        boards.status(state.k, state.asgn)?.version === undefined
+      )
+        await boards.retry(state.k, state.asgn);
       await refresh();
+      if (dialog.open && $('score')) message(c.reviewsUpdated);
       if (
         state.page === 'task' &&
         state.task &&
@@ -1937,11 +2032,27 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'zoomFit':
         canvas.fit();
         return;
-      case 'savePrivate':
-        await boards.save(state.k, state.asgn, state);
-        message(c.boards.saved);
+      case 'savePrivate': {
+        const current = boards.status(state.k, state.asgn);
+        if (current?.error && !current.pending && current.version === undefined) {
+          if (await boards.retry(state.k, state.asgn)) message(c.boards.restored);
+        } else if (await boards.save(state.k, state.asgn, state)) message(c.boards.saved);
+        return;
+      }
+      case 'retryDraft': {
+        const dirty = !!boards.status(state.k, state.asgn)?.pending;
+        if (await boards.retry(state.k, state.asgn))
+          message(dirty ? c.boards.saved : c.boards.restored);
+        return;
+      }
+      case 'keepLocal':
+      case 'keepRemote':
+        if (await boards.resolve(state.k, state.asgn, a === 'keepLocal'))
+          message(a === 'keepLocal' ? c.boards.saved : c.boards.restored);
         return;
       case 'shareBoard': {
+        if (boards.status(state.k, state.asgn)?.conflict)
+          throw new RequestError(409, 'DRAFT_CHANGED');
         const space = state.k,
           task = state.asgn,
           version = { ...state, shots: [...state.shots] };
@@ -2137,7 +2248,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       if (pendingPage && !signal.aborted) {
         const page = pendingPage;
         pendingPage = undefined;
-        if (page.action === 'nav' || data?.items.some((space) => space.id === page.value))
+        if (page.action !== 'space' || data?.items.some((space) => space.id === page.value))
           void dispatch(() => action(page.action, page.value));
       }
     }
@@ -2148,6 +2259,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       const el = (e.target as Element).closest<HTMLElement>('[data-a]');
       if (!el || el.matches(':disabled')) return;
       e.preventDefault();
+      if (busy && el.dataset.a === 'logout') {
+        pendingPage = { action: 'logout', value: '' };
+        return;
+      }
       if (
         busy &&
         el.dataset.a === 'nav' &&
@@ -2216,6 +2331,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       }
       if (el.id === 'vidDuration' && state.page === 'studio') {
         state.vidDuration = el.value;
+        queueBoard();
       }
     },
     { signal },

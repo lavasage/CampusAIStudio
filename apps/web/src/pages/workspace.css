@@ -645,6 +645,30 @@ html[data-brand-custom-accent='1'] .campus-workspace {
   flex-wrap: wrap;
   margin-block: 6px 14px;
 }
+.campus-workspace #draft-notice:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+}
+.campus-workspace #draft-notice details {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.campus-workspace #draft-notice summary {
+  cursor: pointer;
+}
+.campus-workspace .btn[data-a='discardExit'],
+.campus-workspace .btn[data-a='keepRemote'] {
+  background: transparent;
+  border: 1px solid currentColor;
+  color: inherit;
+}
 .campus-workspace #billing-appeals {
   margin: 0 0 20px;
 }

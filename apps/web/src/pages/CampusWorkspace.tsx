@@ -25,7 +25,7 @@ export function CampusWorkspace({
 }: {
   user: SessionUser;
   studentIdentity?: StudentIdentityView | null;
-  onLogout: () => void;
+  onLogout: () => Promise<void>;
   onExpired: () => void;
   onTheme: () => void;
 }) {
