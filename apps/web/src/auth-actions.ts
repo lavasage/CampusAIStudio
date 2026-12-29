@@ -1,5 +1,5 @@
 import { ApiErrorSchema, COPY, LoginResponseSchema, type SessionUser } from '@campus-ai/shared';
-import { api, RequestError } from './adapters/http.js';
+import { api } from './adapters/http.js';
 import {
   AddBackupContactSchema,
   AuthSecurityViewSchema,
@@ -180,21 +180,8 @@ export async function fetchAuthSecurity(signal?: AbortSignal): Promise<AuthSecur
   return api('/auth/security', AuthSecurityViewSchema, { signal });
 }
 
-export async function fetchStudentIdentity(
-  signal?: AbortSignal,
-): Promise<{ identity: StudentIdentityView | null; unsupported: boolean }> {
-  try {
-    const identity = await api('/student/identity', StudentIdentityViewSchema, { signal });
-    return { identity, unsupported: false };
-  } catch (error) {
-    if (
-      error instanceof RequestError &&
-      (error.status === 404 || error.status === 405 || error.status === 501)
-    ) {
-      return { identity: null, unsupported: true };
-    }
-    throw error;
-  }
+export async function fetchStudentIdentity(signal?: AbortSignal): Promise<StudentIdentityView> {
+  return api('/student/identity', StudentIdentityViewSchema, { signal });
 }
 
 export async function submitStudentIdentity(

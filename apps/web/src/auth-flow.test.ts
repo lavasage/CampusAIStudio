@@ -10,8 +10,11 @@ import {
   StudentIdentityViewSchema,
   SubmitStudentIdentitySchema,
   detectContactChannel,
+  isInternalPlaceholder,
   normalizeContact,
+  sanitizePublicIdentifier,
 } from './adapters/auth-contracts.js';
+import { RequestError } from './adapters/http.js';
 import {
   fetchAuthSecurity,
   fetchStudentIdentity,
@@ -211,7 +214,7 @@ describe('single-school authentication and contact contracts (P0-08 / P0-09 / P0
     ]);
   });
 
-  it('parses all student identity states and degrades cleanly only on 404/501', async () => {
+  it('parses all student identity states and blocks access when identity endpoint returns 404 or 501', async () => {
     for (const status of ['UNBOUND', 'PENDING', 'VERIFIED', 'REJECTED', 'CONFLICT'] as const) {
       expect(
         StudentIdentityViewSchema.parse({
@@ -241,20 +244,32 @@ describe('single-school authentication and contact contracts (P0-08 / P0-09 / P0
       .mockResolvedValueOnce(
         Response.json({ status: 'PENDING', studentNumber: 'S2401', name: 'Lin He', reason: null }),
       )
-      .mockResolvedValueOnce(new Response(JSON.stringify({ code: 'NOT_FOUND' }), { status: 404 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: 'NOT_FOUND' }), { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: 'ENDPOINT_NOT_READY' }), { status: 501 }),
+      );
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(fetchStudentIdentity()).resolves.toEqual({
-      identity: { status: 'PENDING', studentNumber: 'S2401', name: 'Lin He', reason: null },
-      unsupported: false,
+      status: 'PENDING',
+      studentNumber: 'S2401',
+      name: 'Lin He',
+      reason: null,
     });
     await expect(
       submitStudentIdentity({ studentNumber: 'S2401', name: 'Lin He' }),
     ).resolves.toMatchObject({ status: 'PENDING' });
-    await expect(fetchStudentIdentity()).resolves.toEqual({
-      identity: null,
-      unsupported: true,
-    });
+    await expect(fetchStudentIdentity()).rejects.toBeInstanceOf(RequestError);
+    await expect(fetchStudentIdentity()).rejects.toBeInstanceOf(RequestError);
+  });
+
+  it('hides internal ~pending placeholders from public UI identifiers', () => {
+    expect(isInternalPlaceholder('~pending:01928374')).toBe(true);
+    expect(isInternalPlaceholder('S2401')).toBe(false);
+    expect(sanitizePublicIdentifier('~pending:01928374', '-')).toBe('-');
+    expect(sanitizePublicIdentifier('~pending:xyz')).toBe('');
+    expect(sanitizePublicIdentifier(' S2401 ', '-')).toBe('S2401');
+    expect(sanitizePublicIdentifier(null, '-')).toBe('-');
   });
 
   it('captures and preserves ?invite= and #invite= in sessionStorage across auth transitions', () => {

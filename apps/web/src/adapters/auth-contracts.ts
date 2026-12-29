@@ -55,6 +55,20 @@ export function normalizeContact(raw: string): string {
   return trimmed;
 }
 
+const INTERNAL_PLACEHOLDER_RE = /^~[a-z][a-z0-9_-]*:/i;
+
+export function isInternalPlaceholder(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  return INTERNAL_PLACEHOLDER_RE.test(raw.trim());
+}
+
+export function sanitizePublicIdentifier(raw: string | null | undefined, fallback = ''): string {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed || isInternalPlaceholder(trimmed)) return fallback;
+  return trimmed;
+}
+
 const contactField = baseString
   .trim()
   .min(3)
