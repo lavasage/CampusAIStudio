@@ -150,7 +150,13 @@ export function studioDrafts(
     const e = get(space, task);
     const recovered = !e.apply && e.pending;
     e.apply = apply;
-    if (recovered) apply(recovered.content);
+    if (recovered) {
+      // The edit was already queued before navigation. Revalidate the base
+      // and write once without adding another debounce after the GET.
+      void write(e).catch(onError);
+      apply(recovered.content);
+      return;
+    }
     if (e.version === undefined && !e.reading && !e.error) void read(e).catch(onError);
   }
 

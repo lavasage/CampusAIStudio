@@ -155,11 +155,20 @@ function observe(p: Page, f: Fixture) {
 async function idle(p: Page) {
   await expect(p.locator('.campus-workspace[aria-busy=true]')).toHaveCount(0);
 }
+async function draftError(p: Page, explanation: string, retry: string) {
+  const alert = p.locator('#draft-notice');
+  await expect(alert).toHaveAttribute('data-tone', 'error');
+  await expect(alert).toHaveRole('alert');
+  await expect(alert).toBeInViewport();
+  await expect(alert).toContainText(explanation);
+  await expect(alert.getByRole('button', { name: retry, exact: true })).toBeEnabled();
+  await expect(p.locator('#toast')).toBeEmpty();
+}
 test('503 first read can retry and save twice without reloading', async ({ page: p, f }) => {
   const events = observe(p, f);
   await p.route('**' + f.path, (r) => r.fulfill({ status: 503 }), { times: 1 });
   await enter(p, f);
-  await expect(p.locator('#toast')).toHaveAttribute('data-tone', 'error');
+  await draftError(p, copy.campus.boards.readFailed, copy.campus.boards.retryRead);
   await act(p, 'refresh');
   await idle(p);
   await expect.soft(prompt(p)).toHaveValue('original', { timeout: 1600 });
@@ -233,7 +242,7 @@ test('first write failure allows single explicit retry', async ({ page: p, f }) 
   await p.route('**' + f.path, (r) => r.fulfill({ status: 503 }), { times: 1 });
   await prompt(p).fill('retry');
   await act(p, 'savePrivate');
-  await expect(p.locator('#toast')).toHaveAttribute('data-tone', 'error');
+  await draftError(p, copy.campus.boards.saveError, copy.campus.boards.retrySave);
   await expect(prompt(p)).toHaveValue('retry');
   await act(p, 'savePrivate');
   await expect(p.locator('#toast')).toHaveText(copy.campus.boards.saved);
@@ -383,6 +392,7 @@ test('another student in the same course cannot read or receive an old tab draft
   await prompt(p).fill('private first owner');
   await act(p, 'savePrivate');
   await expect.poll(() => events).toContain('POST 403');
+  await draftError(p, copy.errors.api.FORBIDDEN, copy.campus.boards.retrySave);
   expect(await read(switched, f.path)).toBeNull();
   await switched.close();
   await p.reload();

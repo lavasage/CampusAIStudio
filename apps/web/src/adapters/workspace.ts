@@ -189,6 +189,17 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       callbacks.expired();
       return;
     }
+    const entry = boards.status(state.k, state.asgn);
+    if (
+      !dialog.open &&
+      $('draft-notice') &&
+      (entry?.error === error ||
+        (entry?.conflict && error instanceof RequestError && error.code === 'DRAFT_CHANGED'))
+    ) {
+      // The editor already displays the error next to the recovery action.
+      $('toast').textContent = '';
+      return;
+    }
     if (error instanceof Error && error.message === 'INVALID_POLICY_THRESHOLDS') {
       message(c.policyThresholdOrder, true);
       return;
@@ -295,11 +306,14 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         button(labels.keepRemote, 'keepRemote');
     } else if (e?.error) {
       const read = e.version === undefined;
+      const denied = e.error instanceof RequestError && e.error.status === 403;
       html =
-        esc(read ? labels.readFailed : labels.saveError) +
+        esc(denied ? errorText(e.error) : read ? labels.readFailed : labels.saveError) +
         button(read ? labels.retryRead : labels.retrySave, 'retryDraft');
     } else if (e?.volatile && e.pending) html = esc(labels.volatile);
     notice.hidden = !html;
+    notice.dataset.tone = e?.conflict || e?.error ? 'error' : 'info';
+    notice.setAttribute('role', notice.dataset.tone === 'error' ? 'alert' : 'status');
     notice.innerHTML = html;
   }
   function queueBoard() {
@@ -546,16 +560,19 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   }
   async function saved(path: string, body?: unknown, successText = c.saved) {
     await write(path, body);
+    await refreshAfterWrite(successText);
+  }
+  async function refreshAfterWrite(successText: string) {
     try {
       await refresh();
+      dialog.close();
       if (!signal.aborted) message(successText);
     } catch (error) {
       if (signal.aborted) return;
+      dialog.close();
       main.innerHTML = retryCard();
       if (error instanceof RequestError && error.status === 401) failure(error);
       else message(c.savedRefreshFailed, true);
-    } finally {
-      dialog.close();
     }
   }
   const input = (id: string, label: string, type = 'text', initial = '', extra = '') =>
@@ -663,9 +680,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           signal,
         });
         keys.confirmed(path, body);
-        dialog.close();
-        message(result.status === 'PENDING_EXIT' ? c.memberPendingExit : c.memberRemoved);
-        await refresh();
+        await refreshAfterWrite(
+          result.status === 'PENDING_EXIT' ? c.memberPendingExit : c.memberRemoved,
+        );
       },
     );
   }
@@ -1389,9 +1406,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           signal,
         });
         keys.confirmed(path, body);
-        dialog.close();
-        message(imported === 0 ? c.importedNone : formatCopy(c.imported, { count: imported }));
-        await refresh();
+        await refreshAfterWrite(
+          imported === 0 ? c.importedNone : formatCopy(c.imported, { count: imported }),
+        );
       },
     );
     rosterImportSpace = s;

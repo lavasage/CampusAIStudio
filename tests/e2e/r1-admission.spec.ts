@@ -141,6 +141,31 @@ test('single-school registration and pending invitation survive a roster check a
       c.admission.statuses.ACCEPTED,
     );
     expect(new URL(student.url()).hash).toBe('');
+    await row.locator('[data-a=removeMember]').click();
+    await teacher.locator('#removeReason').fill('Roster update');
+    const gate = Promise.withResolvers<void>();
+    const reading = Promise.withResolvers<void>();
+    await teacher.route(
+      '**/api/v1/spaces',
+      async (r) => {
+        reading.resolve();
+        await gate.promise;
+        await r.continue();
+      },
+      { times: 1 },
+    );
+    await save(teacher);
+    await reading.promise;
+    try {
+      await expect(teacher.locator('#toast')).not.toHaveText(c.memberRemoved);
+      await expect(teacher.locator('dialog')).toBeVisible();
+    } finally {
+      gate.resolve();
+    }
+    await expect(teacher.locator('#toast')).toHaveText(c.memberRemoved);
+    await expect(row).toContainText(c.exited);
+    await act(teacher, 'import');
+    await expect(teacher.locator('#csv')).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
     await teacher.close();
