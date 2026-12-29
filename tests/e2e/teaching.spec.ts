@@ -117,7 +117,11 @@ test.describe('Class progress, feedback and portfolio', () => {
         const peer = { score: 0, comment: 'Peer assessment', recommended: false };
         const readback = () => teachingReceipt(f.spaceId, first.submission, first.asset.id);
         const open = async (p: Page, id: string) => {
+          const listed = p.waitForResponse((r) => r.url().endsWith(f.base + '/submissions'));
           await act(p, 'nav', 'reviews');
+          expect((await listed).status()).toBe(200);
+          await expect(p.locator('#main')).toHaveAttribute('data-page', 'reviews');
+          await expect(p.locator('[aria-busy="true"] #main')).toHaveCount(0);
           await act(p, 'work', id);
           await expect(p.locator('dialog #score')).toBeVisible();
         };

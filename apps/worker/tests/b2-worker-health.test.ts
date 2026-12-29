@@ -70,6 +70,7 @@ it('keeps API health independent but fails the health command without a generati
       '/ready 200',
       ready ? '/ready/worker 200' : '/ready/worker 503',
     ]);
+    console.log('B2 PROBE', JSON.stringify({ responses, code }));
     expect(code).toBe(ready ? 0 : 1);
     expect(output.includes('"configuration":"ok"')).toBe(ready);
   };
@@ -168,6 +169,37 @@ it('expires a killed process and recovers its accepted generation once without t
     });
     expect(await h.entries(r.runId)).toHaveLength(0);
     expect(await assets()).toHaveLength(0);
+    const snapshot = async () => {
+      const {
+        id,
+        tenantId,
+        studentId,
+        status,
+        accountingFinalized,
+        frozenPoints,
+        settledPoints,
+        releasedPoints,
+      } = await run();
+      return {
+        id,
+        tenantId,
+        studentId,
+        status,
+        accountingFinalized,
+        frozenPoints,
+        settledPoints,
+        releasedPoints,
+        accepted: (await node()).upstreamTaskId,
+        orders: (await orders()).length,
+        entries: (await h.entries(r.runId)).map(({ taskId, eventType, deltaPoints }) => ({
+          taskId,
+          eventType,
+          deltaPoints,
+        })),
+        assets: (await assets()).map(({ id, sha256 }) => ({ id, sha256 })),
+      };
+    };
+    const interrupted = await snapshot();
     stop = await startWorker(env);
     await vi.waitFor(() => probe(true), eventually);
     await vi.waitFor(async () => expect((await run()).accountingFinalized).toBe(true), eventually);
@@ -189,11 +221,34 @@ it('expires a killed process and recovers its accepted generation once without t
     const result = await h.content(r.student, asset.id);
     expect(result.status).toBe(200);
     expect(result.bytes.length).toBeGreaterThan(0);
-    expect(createHash('sha256').update(result.bytes).digest('hex')).toBe(asset.sha256);
-    expect((await h.content(other.students[0]!, asset.id)).status).toBe(403);
+    const digest = createHash('sha256').update(result.bytes).digest('hex');
+    expect(digest).toBe(asset.sha256);
+    const denied = (await h.content(other.students[0]!, asset.id)).status;
+    expect(denied).toBe(403);
     expect(await foreign()).toEqual(untouched);
-    expect(await h.db.walletLedgerEntry.count({ where: { tenantId: other.tenantId } })).toBe(0);
+    const foreignEntries = await h.db.walletLedgerEntry.count({
+      where: { tenantId: other.tenantId },
+    });
+    expect(foreignEntries).toBe(0);
     await invariant(h.db, r.s);
+    const replayState = await replay.getState();
+    expect(replayState).toBe('completed');
+    console.log(
+      'B2 RECOVERY',
+      JSON.stringify({
+        interrupted,
+        after: await snapshot(),
+        original: r.event.id,
+        replay: replay.id,
+        replayState,
+        assetId: asset.id,
+        digest,
+        bytes: result.bytes.length,
+        denied,
+        foreignTenant: other.tenantId,
+        foreignEntries,
+      }),
+    );
   } finally {
     if (!proc.killed) proc.kill('SIGKILL');
     await exited;
