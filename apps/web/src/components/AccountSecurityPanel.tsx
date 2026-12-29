@@ -59,6 +59,7 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
 
   const onRevokedRef = useRef(onSessionRevoked);
   onRevokedRef.current = onSessionRevoked;
+  const actionInFlight = useRef(false);
 
   function handleError(err: unknown) {
     if (err instanceof RequestError && (err.status === 401 || err.code === 'ACCOUNT_DISABLED')) {
@@ -100,13 +101,14 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
     key: string,
     startCooldown: () => void,
   ) {
-    if (busyAction) return;
+    if (actionInFlight.current || busyAction) return;
     setError('');
     setNotice('');
     if (!detectContactChannel(contact)) {
       setError(loginCopy.contactInvalid);
       return;
     }
+    actionInFlight.current = true;
     setBusyAction(key);
     try {
       await requestChallenge(contact, purpose);
@@ -115,13 +117,14 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
     } catch (err) {
       handleError(err);
     } finally {
+      actionInFlight.current = false;
       setBusyAction('');
     }
   }
 
   async function onAddSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busyAction) return;
+    if (actionInFlight.current || busyAction) return;
     setError('');
     setNotice('');
     if (!detectContactChannel(addContact)) {
@@ -132,6 +135,7 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
       setError(loginCopy.codeRequired);
       return;
     }
+    actionInFlight.current = true;
     setBusyAction('add');
     try {
       await submitAddBackupContact({ contact: addContact, code: addCode });
@@ -142,13 +146,14 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
     } catch (err) {
       handleError(err);
     } finally {
+      actionInFlight.current = false;
       setBusyAction('');
     }
   }
 
   async function onReplaceSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busyAction) return;
+    if (actionInFlight.current || busyAction) return;
     setError('');
     setNotice('');
     if (!detectContactChannel(oldContact) || !detectContactChannel(newContact)) {
@@ -159,6 +164,7 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
       setError(loginCopy.codeRequired);
       return;
     }
+    actionInFlight.current = true;
     setBusyAction('replace');
     try {
       await submitReplaceContact({
@@ -176,13 +182,14 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
     } catch (err) {
       handleError(err);
     } finally {
+      actionInFlight.current = false;
       setBusyAction('');
     }
   }
 
   async function onPasswordSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busyAction) return;
+    if (actionInFlight.current || busyAction) return;
     setError('');
     setNotice('');
     if (!detectContactChannel(pwdContact)) {
@@ -201,6 +208,7 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
       setError(loginCopy.passwordMismatch);
       return;
     }
+    actionInFlight.current = true;
     setBusyAction('password');
     try {
       await submitPasswordChange({
@@ -217,6 +225,7 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
     } catch (err) {
       handleError(err);
     } finally {
+      actionInFlight.current = false;
       setBusyAction('');
     }
   }
@@ -245,6 +254,7 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
           {secCopy.simulatedBanner}
         </p>
       )}
+      <p className="sec-muted">{loginCopy.purposeHint}</p>
       {error && (
         <p className="sec-banner err" role="alert">
           {error}

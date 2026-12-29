@@ -3,89 +3,119 @@
 :root {
   --ui:
     Inter, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif;
-  --surface: #211f20;
-  --ink: #faf5f0;
-  --muted: #c7bfbb;
-  --line: #514a49;
-  --input: #2c292a;
-  --placeholder: #b4aba8;
-  --red: #e02e38;
-  --accent: #ff9393;
-  --wash: #432b2e;
-  --tile: rgb(24 22 23 / 82%);
-  --tile-selected: #382628;
-  --tile-hover: rgb(52 45 46 / 92%);
-  --error-ink: #ffa6a6;
-  --error-bg: #3b272a;
-  --sky: rgb(20 18 20 / 72%);
-  --veil: linear-gradient(90deg, #181517ba, #201d2075 53%, #19171a80);
+  --page-bg: #0f141d;
+  --surface: #171e2b;
+  --ink: #edf2f8;
+  --muted: #9aa7bc;
+  --line: #2a3548;
+  --input: #111722;
+  --placeholder: #7f8ea6;
+  --red: #3b82f6;
+  --red-hover: #2563eb;
+  --accent: #93c5fd;
+  --wash: #1a2842;
+  --tile: #171e2b;
+  --tile-selected: #1c2b46;
+  --tile-hover: #1e283a;
+  --error-ink: #fca5a5;
+  --error-bg: #3b1d24;
+  --sky: rgb(15 20 29 / 72%);
+  --veil: linear-gradient(90deg, #0f141dc8, #141c2885 53%, #0f141d8c);
   --page-inset: clamp(18px, 5vw, 88px);
   font: 14px/1.55 var(--ui);
   color: var(--ink);
-  background: #302d2b;
+  background: var(--page-bg);
   color-scheme: dark;
   -webkit-font-smoothing: antialiased;
 }
 
 html[data-theme='light'] {
-  --surface: #fffcf8;
-  --ink: #292423;
-  --muted: #665d59;
-  --line: #d9d3ce;
-  --input: #fff;
-  --placeholder: #796f6a;
-  --red: #d62828;
-  --accent: #ad2528;
-  --wash: #f8e9e5;
-  --tile: rgb(39 35 32 / 76%);
-  --tile-selected: #fff6ef;
-  --tile-hover: rgb(56 49 44 / 88%);
-  --error-ink: #a32221;
-  --error-bg: #fff0ed;
-  --sky: rgb(43 36 32 / 49%);
-  --veil: linear-gradient(90deg, #251f1bb3, #352b232e 52%, #44352a0a 78%);
+  --page-bg: #f4f6fa;
+  --surface: #ffffff;
+  --ink: #132238;
+  --muted: #52627a;
+  --line: #d6dfe9;
+  --input: #ffffff;
+  --placeholder: #7c8ba1;
+  --red: #1d4ed8;
+  --red-hover: #1e40af;
+  --accent: #1d4ed8;
+  --wash: #eaf1ff;
+  --tile: #ffffff;
+  --tile-selected: #eef4ff;
+  --tile-hover: #f8fafd;
+  --error-ink: #b42318;
+  --error-bg: #fef3f2;
+  --sky: rgb(20 30 48 / 52%);
+  --veil: linear-gradient(90deg, #132035b8, #1c2d4848 52%, #1c2d4818 78%);
   color-scheme: light;
 }
 
+html[data-brand-accent='crimson'] {
+  --red: #e02e38;
+  --red-hover: #b32129;
+  --accent: #ff9393;
+  --wash: #3b2227;
+  --tile-selected: #382226;
+}
+html[data-theme='light'][data-brand-accent='crimson'] {
+  --red: #d42630;
+  --red-hover: #b31e27;
+  --accent: #b91c25;
+  --wash: #fef2f2;
+  --tile-selected: #fff5f5;
+}
 html[data-brand-accent='cobalt'] {
   --red: #2563eb;
+  --red-hover: #1d4ed8;
   --accent: #93c5fd;
   --wash: #1e2d4d;
   --tile-selected: #1c2740;
 }
 html[data-theme='light'][data-brand-accent='cobalt'] {
   --red: #1d4ed8;
+  --red-hover: #1e40af;
   --accent: #1e40af;
   --wash: #e8f0fe;
   --tile-selected: #f2f6ff;
 }
 html[data-brand-accent='emerald'] {
   --red: #10b981;
+  --red-hover: #059669;
   --accent: #6ee7b7;
   --wash: #18362e;
   --tile-selected: #182f28;
 }
 html[data-theme='light'][data-brand-accent='emerald'] {
   --red: #0f766e;
+  --red-hover: #115e59;
   --accent: #115e59;
   --wash: #e6f6f3;
   --tile-selected: #f0faf7;
 }
 html[data-brand-accent='slate'] {
   --red: #64748b;
+  --red-hover: #475569;
   --accent: #cbd5e1;
   --wash: #27303d;
   --tile-selected: #232b36;
 }
 html[data-theme='light'][data-brand-accent='slate'] {
   --red: #334155;
+  --red-hover: #1e293b;
   --accent: #1e293b;
   --wash: #edf1f5;
   --tile-selected: #f5f7fa;
 }
+html[data-brand-custom-accent='1'] {
+  --red: var(--brand-custom-accent);
+  --red-hover: var(--brand-custom-accent);
+  --accent: var(--brand-custom-accent);
+}
 
 body {
   margin: 0;
+  background: var(--page-bg);
 }
 button {
   cursor: pointer;
@@ -98,11 +128,7 @@ button:disabled {
 button:focus-visible,
 input:focus-visible {
   outline: 3px solid var(--accent);
-  outline-offset: 3px;
-}
-.role-picker button:focus-visible,
-.theme-button:focus-visible {
-  outline-color: white;
+  outline-offset: 2px;
 }
 
 .app-frame {
@@ -110,10 +136,11 @@ input:focus-visible {
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  background-color: #494039;
-  background-image:
-    linear-gradient(180deg, var(--sky), transparent 24%), var(--veil),
-    url('./assets/bfa-campus-concept.jpg');
+  background-color: var(--page-bg);
+  color: var(--ink);
+}
+.app-frame.has-bg-image {
+  background-color: #1f2733;
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
@@ -127,15 +154,20 @@ input:focus-visible {
   align-items: center;
 }
 .app-bar {
-  min-height: 84px;
+  min-height: 80px;
   margin-inline: var(--page-inset);
   justify-content: space-between;
   gap: 16px;
-  border-bottom: 1px solid rgb(255 255 255 / 25%);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+.app-frame.has-bg-image .app-bar {
+  border-bottom-color: rgb(255 255 255 / 26%);
   color: white;
 }
 .brand {
   gap: 14px;
+  min-width: 0;
 }
 .brand-logo {
   height: 36px;
@@ -143,31 +175,76 @@ input:focus-visible {
   max-width: 210px;
   object-fit: contain;
   display: block;
+  flex-shrink: 0;
+}
+.brand-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--red);
+  flex-shrink: 0;
+}
+.brand-emblem i {
+  width: 4px;
+  height: 13px;
+  background: #fff;
+  transform: skew(-18deg);
+  border-radius: 1px;
+}
+.brand-emblem i:nth-child(2) {
+  height: 18px;
+}
+.brand-emblem i:last-child {
+  height: 11px;
 }
 .brand-divider {
   width: 1px;
   height: 20px;
-  background: rgb(255 255 255 / 40%);
+  background: var(--line);
+  flex-shrink: 0;
+}
+.app-frame.has-bg-image .brand-divider {
+  background: rgb(255 255 255 / 42%);
 }
 .brand strong {
-  font-size: 20px;
-  font-weight: 630;
-  letter-spacing: 0.035em;
+  font-size: clamp(16px, 1.55vw, 20px);
+  font-weight: 650;
+  letter-spacing: 0.015em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 .theme-button {
   gap: 8px;
-  border: 1px solid rgb(255 255 255 / 34%);
+  border: 1px solid var(--line);
   border-radius: 100px;
-  background: rgb(36 32 30 / 58%);
-  color: white;
-}
-.theme-button {
+  background: var(--surface);
+  color: var(--ink);
   min-height: 38px;
   padding: 6px 15px;
   font-size: 13px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .theme-button:hover {
-  background: #39332f;
+  border-color: var(--red);
+  color: var(--accent);
+}
+.app-frame.has-bg-image .theme-button {
+  border-color: rgb(255 255 255 / 34%);
+  background: rgb(24 32 46 / 62%);
+  color: white;
+}
+.app-frame.has-bg-image .theme-button:hover {
+  background: rgb(32 44 64 / 82%);
+  color: white;
+}
+.app-frame.has-bg-image .role-picker button:focus-visible,
+.app-frame.has-bg-image .theme-button:focus-visible {
+  outline-color: white;
 }
 .theme-button svg,
 .demo-button svg,
@@ -178,25 +255,30 @@ input:focus-visible {
 
 .login-stage {
   flex: 1;
-  width: min(calc(100% - 2 * var(--page-inset)), 1376px);
+  width: min(calc(100% - 2 * var(--page-inset)), 1320px);
   margin-inline: auto;
-  padding-block: clamp(36px, 6vh, 76px) clamp(48px, 9vh, 100px);
+  padding-block: clamp(32px, 5.5vh, 68px) clamp(44px, 8vh, 88px);
   display: grid;
-  grid-template-columns: minmax(0, 470px) minmax(0, 420px);
+  grid-template-columns: minmax(0, 470px) minmax(0, 430px);
   justify-content: space-between;
   align-items: center;
-  gap: clamp(40px, 6vw, 96px);
+  gap: clamp(32px, 6vw, 88px);
 }
 .role-picker {
+  color: var(--ink);
+}
+.app-frame.has-bg-image .role-picker {
   color: white;
 }
 .role-picker h1 {
-  margin-bottom: 21px;
-  font-size: clamp(32px, 3.1vw, 48px);
-  font-weight: 650;
-  letter-spacing: 0.015em;
-  line-height: 1.2;
-  text-shadow: 0 2px 16px #17141480;
+  margin-bottom: 20px;
+  font-size: clamp(28px, 2.8vw, 42px);
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  line-height: 1.22;
+}
+.app-frame.has-bg-image .role-picker h1 {
+  text-shadow: 0 2px 16px #10162280;
 }
 .role-grid {
   display: grid;
@@ -206,35 +288,54 @@ input:focus-visible {
 .role-tile {
   position: relative;
   min-width: 0;
-  min-height: 92px;
+  min-height: 88px;
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 20px 22px;
-  border: 1px solid rgb(255 255 255 / 34%);
+  padding: 18px 20px;
+  border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--tile);
-  backdrop-filter: blur(9px);
+  color: var(--ink);
   text-align: start;
+  box-shadow: 0 2px 8px rgb(15 23 42 / 4%);
+  transition:
+    border-color 0.15s,
+    background-color 0.15s,
+    box-shadow 0.15s;
+}
+.app-frame.has-bg-image .role-tile {
+  border-color: rgb(255 255 255 / 34%);
+  background: rgb(20 28 42 / 78%);
+  color: white;
+  backdrop-filter: blur(9px);
 }
 .role-tile > svg {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
+  color: var(--muted);
+}
+.app-frame.has-bg-image .role-tile > svg {
+  color: #dbe4f2;
 }
 .role-tile strong {
-  font-size: 20px;
+  font-size: 18px;
   line-height: 1.3;
   font-weight: 650;
 }
 .role-hint {
   margin-top: 2px;
   font-size: 12px;
-  color: #e5ded8;
+  color: var(--muted);
 }
 .role-tile[aria-pressed='false']:not(:disabled):hover {
-  border-color: white;
+  border-color: var(--red);
   background: var(--tile-hover);
+}
+.app-frame.has-bg-image .role-tile[aria-pressed='false']:not(:disabled):hover {
+  border-color: white;
+  background: rgb(30 42 62 / 90%);
 }
 .role-tile[aria-pressed='true'] {
   border-color: var(--red);
@@ -250,8 +351,8 @@ input:focus-visible {
 }
 .selected-mark {
   position: absolute;
-  top: 13px;
-  right: 14px;
+  top: 12px;
+  right: 12px;
   width: 18px;
   height: 18px;
   display: grid;
@@ -268,39 +369,65 @@ input:focus-visible {
 
 .login-panel {
   min-width: 0;
-  padding: clamp(26px, 2.5vw, 38px);
-  border: 1px solid rgb(128 110 105 / 30%);
-  border-radius: 18px;
+  padding: clamp(24px, 2.5vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
   background: var(--surface);
-  box-shadow: 0 16px 56px rgb(28 20 18 / 21%);
+  box-shadow: 0 14px 40px rgb(15 23 42 / 9%);
 }
 .panel-heading {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  margin-bottom: 24px;
+  margin-bottom: 18px;
 }
 .role-emblem {
-  width: 43px;
-  height: 43px;
+  width: 42px;
+  height: 42px;
   display: grid;
   place-items: center;
-  border-radius: 12px;
+  border-radius: 11px;
   background: var(--wash);
   color: var(--accent);
 }
 .login-panel h1,
 .login-panel h2 {
-  font-size: clamp(23px, 2vw, 29px);
-  font-weight: 650;
+  font-size: clamp(21px, 1.9vw, 26px);
+  font-weight: 660;
   line-height: 1.3;
 }
 .login-intro {
   grid-column: 1 / -1;
   color: var(--muted);
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.55;
+}
+.login-method-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 16px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--page-bg);
+}
+.login-method-tabs button {
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.login-method-tabs button.on {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgb(15 23 42 / 8%);
 }
 .login-fields,
 .field {
@@ -308,7 +435,7 @@ input:focus-visible {
   min-width: 0;
 }
 .login-fields {
-  gap: 15px;
+  gap: 14px;
 }
 .field {
   gap: 5px;
@@ -323,7 +450,7 @@ input:focus-visible {
   min-height: 44px;
   padding: 9px 12px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--input);
   color: var(--ink);
   font: inherit;
@@ -366,13 +493,13 @@ input:focus-visible {
 .login-error {
   margin-top: 12px;
   padding: 9px 12px;
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--error-bg);
 }
 .login-notice {
   margin: 0 0 12px;
   padding: 9px 12px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--wash);
   color: var(--ink);
@@ -399,7 +526,7 @@ input:focus-visible {
   min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--input);
   color: var(--ink);
   font-size: 13px;
@@ -432,22 +559,23 @@ input:focus-visible {
 .primary-button {
   width: 100%;
   min-height: 44px;
-  margin-top: 21px;
+  margin-top: 20px;
   justify-content: center;
   gap: 10px;
-  border-radius: 7px;
+  border-radius: 8px;
   color: white;
   background: var(--red);
   font-size: 15px;
   font-weight: 600;
 }
 .primary-button:not(:disabled):hover {
-  background: #b32129;
+  background: var(--red-hover);
+  filter: brightness(0.95);
 }
 .demo-action {
   display: grid;
   justify-items: center;
-  margin-top: 19px;
+  margin-top: 18px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
@@ -484,12 +612,12 @@ input:focus-visible {
 @media (max-width: 800px) {
   .app-bar {
     min-height: 60px;
-    gap: 8px;
+    padding-block: 10px;
+    gap: 10px;
   }
   .brand {
     min-width: 0;
-    flex-wrap: wrap;
-    gap: 2px 8px;
+    gap: 8px;
   }
   .brand-divider {
     display: none;
@@ -497,57 +625,52 @@ input:focus-visible {
   .brand-logo {
     width: auto;
     height: 28px;
-    max-width: 180px;
-    flex-shrink: 0;
+    max-width: 150px;
+  }
+  .brand-emblem {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
   }
   .brand strong {
-    font-size: 16px;
-    white-space: nowrap;
+    font-size: 15px;
+    white-space: normal;
   }
   .theme-button {
     min-height: 36px;
     padding-inline: 10px;
-    flex-shrink: 0;
-    white-space: nowrap;
   }
   .login-stage {
     max-width: 500px;
     grid-template-columns: minmax(0, 1fr);
     align-content: center;
-    gap: 15px;
-    padding-block: 18px 22px;
+    gap: 16px;
+    padding-block: 18px 24px;
   }
   .role-picker h1 {
-    font-size: 26px;
+    font-size: 24px;
     margin-bottom: 12px;
   }
   .role-grid {
     gap: 8px;
   }
   .role-tile {
-    min-height: 68px;
+    min-height: 66px;
     padding: 10px 12px;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 2px 7px;
-    border-radius: 9px;
+    gap: 8px;
+    border-radius: 10px;
   }
   .role-tile > svg {
     width: 20px;
     height: 20px;
-    margin: 0;
   }
   .role-tile strong {
     font-size: 14px;
   }
-  .role-hint {
-    grid-column: 1 / -1;
-    padding-right: 13px;
-  }
   .selected-mark {
-    inset: auto 9px 12px auto;
-    width: 14px;
-    height: 14px;
+    inset: auto 9px 10px auto;
+    width: 15px;
+    height: 15px;
   }
   .selected-mark svg {
     width: 10px;
@@ -559,7 +682,7 @@ input:focus-visible {
   }
   .panel-heading {
     gap: 8px 11px;
-    margin-bottom: 17px;
+    margin-bottom: 16px;
   }
   .role-emblem {
     width: 35px;
@@ -596,10 +719,10 @@ input:focus-visible {
     min-height: 40px;
   }
   .brand-logo {
-    max-width: 164px;
-    height: 28px;
+    max-width: 132px;
+    height: 26px;
   }
   .brand strong {
-    font-size: 14px;
+    font-size: 13.5px;
   }
 }

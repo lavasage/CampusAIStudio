@@ -94,12 +94,20 @@ export function StudentGate({
     <div className="student-gate">
       <header className="gate-bar">
         <div className="gate-brand">
-          <img
-            className="gate-logo"
-            src={brand.logoUrl || defaultLogo}
-            alt={brand.schoolName || user.tenantName}
-            height="30"
-          />
+          {brand.logoUrl ? (
+            <img
+              className="gate-logo"
+              src={brand.logoUrl}
+              alt={brand.schoolName || user.tenantName}
+              height="30"
+            />
+          ) : (
+            <span className="brand-emblem" aria-hidden="true" data-default-logo={defaultLogo}>
+              <i />
+              <i />
+              <i />
+            </span>
+          )}
           <div className="gate-brand-text">
             <strong>{brand.schoolName || user.tenantName}</strong>
             <span>{brand.productName || COPY.brand.product}</span>

@@ -9,6 +9,7 @@ import {
   ReplaceContactSchema,
   SendChallengeSchema,
   SingleSchoolLoginSchema,
+  SmsLoginSchema,
   StudentIdentityViewSchema,
   SubmitStudentIdentitySchema,
   normalizeContact,
@@ -117,6 +118,17 @@ export async function requestChallenge(
 ) {
   const body = SendChallengeSchema.parse({ contact: normalizeContact(contact), purpose });
   return api('/auth/challenges', ChallengeSentSchema, { body, post: true, signal });
+}
+
+export async function submitSmsCodeLogin(
+  input: { contact: string; code: string },
+  signal?: AbortSignal,
+) {
+  const body = SmsLoginSchema.parse({
+    contact: normalizeContact(input.contact),
+    code: input.code,
+  });
+  return api('/auth/login-code', LoginResponseSchema, { body, post: true, signal });
 }
 
 export async function submitRegister(

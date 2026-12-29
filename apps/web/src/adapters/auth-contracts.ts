@@ -15,6 +15,7 @@ export const SingleSchoolLoginSchema = LoginRequestSchema;
 export type SingleSchoolLoginRequest = ReturnType<typeof SingleSchoolLoginSchema.parse>;
 
 export const CHALLENGE_PURPOSES = [
+  'LOGIN',
   'REGISTER',
   'RESET',
   'CHANGE_PASSWORD',
@@ -75,6 +76,12 @@ const contactField = baseString
   .max(160)
   .refine((v) => detectContactChannel(v) !== null, { message: 'INVALID_CONTACT' });
 
+const phoneContactField = baseString
+  .trim()
+  .min(3)
+  .max(160)
+  .refine((v) => detectContactChannel(v) === 'SMS', { message: 'INVALID_PHONE' });
+
 const codeField = baseString.trim().min(4).max(16);
 const newPasswordField = baseString.min(12).max(1024);
 
@@ -121,6 +128,13 @@ export const PasswordWithCodeSchema = emptyObject
   })
   .strict()
   .refine((v) => v.password === v.confirmPassword, { message: 'PASSWORD_MISMATCH' });
+
+export const SmsLoginSchema = emptyObject
+  .extend({
+    contact: phoneContactField,
+    code: codeField,
+  })
+  .strict();
 
 export const AddBackupContactSchema = emptyObject
   .extend({

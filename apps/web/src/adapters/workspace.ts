@@ -70,6 +70,8 @@ import {
 } from '../invite-context.js';
 import {
   BRAND_CHANGE_EVENT,
+  BUILTIN_CAMPUS_BG_URL,
+  BUILTIN_SCHOOL_LOGO_URL,
   MAX_BG_DATA_LENGTH,
   MAX_LOGO_DATA_LENGTH,
   applyBrandVisuals,
@@ -1261,6 +1263,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     );
   }
   function openImport(s: Space) {
+    if (s.type !== 'COURSE') return;
     modal(
       c.import,
       view.v.field(c.rosterFile, '<input id="rosterFile" type="file" accept=".csv,text/csv">') +
@@ -1595,13 +1598,28 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'toggleAccount':
         if (role === 'SCHOOL_ADMIN') openToggleAccount(value);
         return;
+      case 'useCampusLogo': {
+        const el = $<HTMLInputElement>('brandLogoUrl');
+        if (el) el.value = BUILTIN_SCHOOL_LOGO_URL;
+        return;
+      }
       case 'clearBrandLogo': {
         const el = $<HTMLInputElement>('brandLogoUrl');
         if (el) el.value = '';
         return;
       }
+      case 'useCampusBg': {
+        const el = $<HTMLInputElement>('brandBgUrl');
+        if (el) el.value = BUILTIN_CAMPUS_BG_URL;
+        return;
+      }
       case 'clearBrandBg': {
         const el = $<HTMLInputElement>('brandBgUrl');
+        if (el) el.value = '';
+        return;
+      }
+      case 'clearBrandAccentColor': {
+        const el = $<HTMLInputElement>('brandAccentColor');
         if (el) el.value = '';
         return;
       }
@@ -1615,6 +1633,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
               backgroundUrl: val('brandBgUrl'),
               themeMode: val('brandThemeMode') as BrandThemeMode,
               accentPreset: val('brandAccent') as BrandAccentPreset,
+              accentColor: val('brandAccentColor'),
+              smsLoginEnabled: checked('brandSmsLogin'),
             });
             if (savedBrand.themeMode === 'light' || savedBrand.themeMode === 'dark') {
               document.documentElement.dataset.theme = savedBrand.themeMode;
@@ -1650,7 +1670,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (s) openAdjustment(s, value);
         return;
       case 'import':
-        if (s) openImport(s);
+        if (s && s.type === 'COURSE') openImport(s);
         return;
       case 'memo':
         if (s)

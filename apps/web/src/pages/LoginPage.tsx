@@ -9,9 +9,11 @@ import {
   submitPasswordReset,
   submitRegister,
   submitSingleSchoolLogin,
+  submitSmsCodeLogin,
   validateSingleSchoolLogin,
   type SingleSchoolLoginState,
 } from '../auth-actions.js';
+import { isSmsLoginEnabled } from '../brand.js';
 import { getPendingInvite } from '../invite-context.js';
 
 const demoAccounts: Record<CampusRole, string> = {
@@ -26,9 +28,15 @@ const loginFields = [
   { name: 'password', autoComplete: 'current-password' },
 ] as const;
 
-type AuthMode = 'login' | 'register' | 'reset';
+type AuthMode = 'login' | 'sms-login' | 'register' | 'reset';
 
-export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: SessionUser) => void }) {
+export function LoginPage({
+  onAuthenticated,
+  smsLoginEnabled = isSmsLoginEnabled(),
+}: {
+  onAuthenticated: (user: SessionUser) => void;
+  smsLoginEnabled?: boolean;
+}) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [role, setRole] = useState<CampusRole>('STUDENT');
   const [values, setValues] = useState<SingleSchoolLoginRequest>({
@@ -38,7 +46,7 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: Session
   const [state, setState] = useState<SingleSchoolLoginState>({ status: 'idle' });
   const [showPassword, setShowPassword] = useState(false);
 
-  // Register & Reset form state
+  // SMS login, Register & Reset form state
   const [contact, setContact] = useState('');
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -51,6 +59,7 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: Session
   const [authNotice, setAuthNotice] = useState('');
 
   const inFlight = useRef(false);
+  const otpInFlight = useRef(false);
   const busy = state.status === 'submitting' || authBusy;
   const errors = state.status === 'invalid' ? state.errors : {};
   const visibility = COPY.login.passwordVisibility[showPassword ? 'hide' : 'show'];
@@ -62,6 +71,14 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: Session
     password: COPY.login.fields.password,
   };
   const detectedChannel = detectContactChannel(contact);
+
+  useEffect(() => {
+    if (!smsLoginEnabled && mode === 'sms-login') {
+      setMode('login');
+      setAuthError('');
+      setCode('');
+    }
+  }, [smsLoginEnabled, mode]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -78,11 +95,11 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: Session
     setConfirmPassword('');
     setShowNewPassword(false);
     setState({ status: 'idle' });
-    if (nextMode !== 'login') setRole('STUDENT');
+    if (nextMode === 'register' || nextMode === 'reset') setRole('STUDENT');
   }
 
   function selectRole(next: CampusRole) {
-    if (mode !== 'login') switchMode('login');
+    if (mode !== 'login' && mode !== 'sms-login') switchMode('login');
     if (next === role) return;
     setRole(next);
     setValues({ account: '', password: '' });
@@ -136,28 +153,59 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: Session
   }
 
   async function handleSendCode() {
-    if (otpSending || authBusy || cooldown > 0) return;
+    if (otpInFlight.current || inFlight.current || otpSending || authBusy || cooldown > 0) return;
     setAuthError('');
     setAuthNotice('');
-    if (!detectContactChannel(contact)) {
-      setAuthError(COPY.login.contactInvalid);
+    const isSmsOnly = mode === 'sms-login';
+    const channel = detectContactChannel(contact);
+    if (isSmsOnly ? channel !== 'SMS' : !channel) {
+      setAuthError(isSmsOnly ? COPY.login.phoneInvalid : COPY.login.contactInvalid);
       return;
     }
+    otpInFlight.current = true;
     setOtpSending(true);
     try {
-      await requestChallenge(contact, mode === 'register' ? 'REGISTER' : 'RESET');
+      const purpose = mode === 'sms-login' ? 'LOGIN' : mode === 'register' ? 'REGISTER' : 'RESET';
+      await requestChallenge(contact, purpose);
       setCooldown(60);
-      setAuthNotice(COPY.login.codeSent);
+      setAuthNotice(isSmsOnly ? COPY.login.smsCodeSent : COPY.login.codeSent);
     } catch (err) {
       setAuthError(errorText(err));
     } finally {
+      otpInFlight.current = false;
       setOtpSending(false);
+    }
+  }
+
+  async function handleSmsLoginSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current || authBusy) return;
+    setAuthError('');
+    setAuthNotice('');
+    if (detectContactChannel(contact) !== 'SMS') {
+      setAuthError(COPY.login.phoneInvalid);
+      return;
+    }
+    if (!code.trim()) {
+      setAuthError(COPY.login.codeRequired);
+      return;
+    }
+    inFlight.current = true;
+    setAuthBusy(true);
+    try {
+      const { user } = await submitSmsCodeLogin({ contact, code });
+      onAuthenticated(user);
+    } catch (err) {
+      setAuthError(errorText(err));
+    } finally {
+      inFlight.current = false;
+      setAuthBusy(false);
     }
   }
 
   async function handleAuthFlowSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (authBusy) return;
+    if (inFlight.current || authBusy) return;
     setAuthError('');
     setAuthNotice('');
     if (!detectContactChannel(contact)) {
@@ -176,6 +224,7 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: Session
       setAuthError(COPY.login.passwordMismatch);
       return;
     }
+    inFlight.current = true;
     setAuthBusy(true);
     try {
       if (mode === 'register') {
@@ -200,9 +249,12 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: Session
     } catch (err) {
       setAuthError(errorText(err));
     } finally {
+      inFlight.current = false;
       setAuthBusy(false);
     }
   }
+
+  const isSignInMode = mode === 'login' || mode === 'sms-login';
 
   return (
     <>
@@ -215,21 +267,52 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: Session
         )}
         <div className="panel-heading" aria-live="polite" aria-atomic="true">
           <span className="role-emblem">
-            <Icon name={mode === 'login' ? role : 'STUDENT'} />
+            <Icon name={isSignInMode ? role : 'STUDENT'} />
           </span>
           <h2 id="login-title">
             {mode === 'register'
               ? COPY.login.registerTitle
               : mode === 'reset'
                 ? COPY.login.resetTitle
-                : formatCopy(COPY.login.title, { role: roleName })}
+                : mode === 'sms-login'
+                  ? COPY.login.smsLoginTitle
+                  : formatCopy(COPY.login.title, { role: roleName })}
           </h2>
           {mode !== 'login' && (
             <p className="login-intro">
-              {mode === 'register' ? COPY.login.registerIntro : COPY.login.resetIntro}
+              {mode === 'register'
+                ? COPY.login.registerIntro
+                : mode === 'reset'
+                  ? COPY.login.resetIntro
+                  : COPY.login.smsLoginIntro}
             </p>
           )}
         </div>
+
+        {isSignInMode && smsLoginEnabled && (
+          <div className="login-method-tabs" role="tablist" aria-label={COPY.login.submit}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'login'}
+              className={mode === 'login' ? 'on' : ''}
+              disabled={busy}
+              onClick={() => switchMode('login')}
+            >
+              {COPY.login.passwordLoginTab}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'sms-login'}
+              className={mode === 'sms-login' ? 'on' : ''}
+              disabled={busy}
+              onClick={() => switchMode('sms-login')}
+            >
+              {COPY.login.smsLoginTab}
+            </button>
+          </div>
+        )}
 
         {mode === 'login' ? (
           <>
@@ -316,6 +399,97 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: Session
               </div>
             )}
           </>
+        ) : mode === 'sms-login' ? (
+          <>
+            <form noValidate onSubmit={handleSmsLoginSubmit} aria-busy={authBusy}>
+              <fieldset className="login-fields" disabled={authBusy}>
+                <div className="field">
+                  <label htmlFor="sms-contact">{COPY.login.phoneLabel}</label>
+                  <input
+                    id="sms-contact"
+                    name="contact"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                    value={contact}
+                    placeholder={COPY.login.phonePlaceholder}
+                    onChange={(event) => {
+                      setContact(event.target.value);
+                      if (authError) setAuthError('');
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="sms-code">{COPY.login.codeLabel}</label>
+                  <div className="otp-row">
+                    <input
+                      id="sms-code"
+                      name="code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      required
+                      value={code}
+                      placeholder={COPY.login.codePlaceholder}
+                      onChange={(event) => {
+                        setCode(event.target.value);
+                        if (authError) setAuthError('');
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="otp-button"
+                      disabled={otpSending || authBusy || cooldown > 0}
+                      onClick={() => void handleSendCode()}
+                    >
+                      {otpSending
+                        ? COPY.login.sendingCode
+                        : cooldown > 0
+                          ? formatCopy(COPY.login.resendWait, { seconds: cooldown })
+                          : COPY.login.sendCode}
+                    </button>
+                  </div>
+                  <p className="field-channel-hint">{COPY.login.purposeHint}</p>
+                </div>
+              </fieldset>
+              {authNotice && (
+                <p className="login-notice" role="status">
+                  {authNotice}
+                </p>
+              )}
+              {authError && (
+                <p className="login-error" role="alert">
+                  {authError}
+                </p>
+              )}
+              <button type="submit" className="primary-button" disabled={authBusy}>
+                {authBusy ? COPY.login.submitting : COPY.login.submit}
+              </button>
+            </form>
+            {role === 'STUDENT' && (
+              <div className="auth-mode-links">
+                <button
+                  type="button"
+                  className="text-link-button"
+                  disabled={authBusy}
+                  onClick={() => switchMode('register')}
+                >
+                  {COPY.login.registerLink}
+                </button>
+                <button
+                  type="button"
+                  className="text-link-button"
+                  disabled={authBusy}
+                  onClick={() => switchMode('reset')}
+                >
+                  {COPY.login.forgotLink}
+                </button>
+              </div>
+            )}
+          </>
         ) : (
           <>
             <form noValidate onSubmit={handleAuthFlowSubmit} aria-busy={authBusy}>
@@ -373,6 +547,7 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: Session
                           : COPY.login.sendCode}
                     </button>
                   </div>
+                  <p className="field-channel-hint">{COPY.login.purposeHint}</p>
                 </div>
                 <div className="field">
                   <label htmlFor="auth-password">{COPY.login.newPasswordLabel}</label>

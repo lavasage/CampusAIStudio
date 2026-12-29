@@ -1,8 +1,8 @@
 {
   "brand": {
-    "logoAlt": "北京电影学院",
-    "product": "AI 创作平台",
-    "documentTitle": "AI 创作平台 · 北京电影学院"
+    "logoAlt": "工程中心",
+    "product": "工程中心项目制 AI 影像创作实践平台",
+    "documentTitle": "工程中心项目制 AI 影像创作实践平台"
   },
   "roles": {
     "SCHOOL_ADMIN": "学校管理员",
@@ -27,7 +27,7 @@
     "profiles": {
       "STUDENT": {
         "hint": "学习课程，提交作品",
-        "intro": "使用手机号或邮箱登录，进入课程与创作空间。"
+        "intro": "使用已核验学号、手机号或邮箱登录，进入课程与创作空间。"
       },
       "TEACHER": {
         "hint": "发布任务，指导创作",
@@ -47,9 +47,9 @@
     },
     "identifiers": {
       "student": {
-        "label": "手机号 / 邮箱",
-        "placeholder": "请输入手机号或邮箱",
-        "required": "请输入手机号或邮箱。"
+        "label": "学号 / 手机号 / 邮箱",
+        "placeholder": "请输入已核验学号、手机号或邮箱",
+        "required": "请输入学号、手机号或邮箱。"
       },
       "staff": {
         "label": "工号",
@@ -86,6 +86,15 @@
     },
     "submit": "登录",
     "submitting": "正在登录…",
+    "passwordLoginTab": "密码登录",
+    "smsLoginTab": "短信验证码登录",
+    "smsLoginTitle": "手机短信验证码登录",
+    "smsLoginIntro": "使用已绑定的手机号接收短信验证码登录。",
+    "phoneLabel": "已绑定手机号",
+    "phonePlaceholder": "请输入已绑定的手机号",
+    "phoneInvalid": "请输入有效的手机号。",
+    "smsCodeSent": "若该手机号已绑定账号，短信验证码已发送，请注意查收。",
+    "purposeHint": "验证码仅限当前操作用途有效，请勿在登录、注册、找回密码或安全设置间混用。",
     "registerLink": "学生自主注册",
     "forgotLink": "忘记密码",
     "backToLogin": "返回登录",
@@ -203,7 +212,9 @@
       "POLICY_CHANGED": "学期策略已变更，请刷新后重试。",
       "REQUEST_CLOSED": "该申请已处理。",
       "TERM_EXISTS": "学期编号已存在。",
-      "INVALID_CODE": "验证码错误或已过期，请重新获取。",
+      "INVALID_VERIFICATION": "验证码无效、已过期或与当前操作用途不匹配，请核对联系方式、操作用途与验证码，或重新获取后再试。",
+      "INVALID_PHONE": "请输入有效的手机号。",
+      "INVALID_CODE": "验证码错误或已过期，请核对后重试或重新获取。",
       "CODE_EXPIRED": "验证码已过期，请重新获取。",
       "CODE_REQUIRED": "请输入有效验证码。",
       "RATE_LIMITED": "操作过于频繁，请稍后再试。",
@@ -539,6 +550,7 @@
     "details": "查看详情",
     "assignedModels": "作业模型",
     "emptyRoster": "当前空间尚无学生。",
+    "emptyProjectMembers": "当前项目尚无成员，可通过下方站内定向邀请添加已核验学生。",
     "copyDraft": "已载入此任务的创作提示词",
     "noRuns": "暂无已交付作品",
     "termBudget": "学期预算与储备",
@@ -719,20 +731,27 @@
     "brandLogoUrl": "校徽 / 标志地址",
     "brandLogoPlaceholder": "支持 https://、相对路径或下方上传图片",
     "brandLogoUpload": "上传标志图片",
+    "brandUseCampusLogo": "选用默认校徽图",
     "brandClearLogo": "恢复默认标志",
-    "brandBgUrl": "登录页背景图地址",
-    "brandBgPlaceholder": "支持 https://、相对路径或下方上传图片",
+    "brandBgUrl": "登录页背景图地址（留空为纯色背景）",
+    "brandBgPlaceholder": "留空使用默认纯色背景，或填入图片地址 / 选用校园图",
     "brandBgUpload": "上传背景图片",
-    "brandClearBg": "恢复默认背景",
+    "brandUseCampusBg": "选用校园背景图",
+    "brandClearBg": "恢复纯色背景",
     "brandThemeMode": "默认明暗主题",
     "brandThemeModes": {
-      "default": "遵循系统默认",
-      "light": "默认浅色",
-      "dark": "默认深色"
+      "default": "默认（管理教学浅色 / 创作深色）",
+      "light": "强制浅色",
+      "dark": "强制深色"
     },
-    "brandAccent": "主题强调色",
+    "brandAccent": "主题标准色预设",
+    "brandAccentColor": "自定义标准色（十六进制，选填）",
+    "brandAccentColorPlaceholder": "例如 #1d4ed8，留空跟随预设",
+    "brandClearAccentColor": "清除自定义色",
+    "brandSmsLogin": "登录方式开关",
+    "brandSmsLoginToggle": "启用已绑定手机短信验证码登录",
     "brandAccents": {
-      "default": "默认主题",
+      "default": "学术蓝（默认）",
       "crimson": "院校绯红",
       "cobalt": "学院深蓝",
       "emerald": "松青绿",
@@ -950,6 +969,7 @@
     },
     "admission": {
       "title": "名册准入与邀请管理",
+      "projectTitle": "项目定向邀请",
       "loading": "正在读取空间准入与邀请数据…",
       "loadFailed": "暂时无法读取空间准入信息，请重试。",
       "rosterTitle": "课程名册状态",

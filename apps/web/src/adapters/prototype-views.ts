@@ -283,6 +283,14 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     );
   };
   const spaceTitle = (k: string) => spaceOf(k)?.title ?? k;
+  const spaceCode = (k: string) => {
+    const sp = spaceOf(k);
+    if (!sp) return esc(data.ledger.find((l) => l.spaceId === k)?.spaceName || c.spaces);
+    if (ui.page === 'ledger') return esc(sp.title);
+    return esc(
+      (sp.kind === 'project' ? c.project : c.course) + ' · ' + (sp.closed ? c.archived : c.active),
+    );
+  };
   const nameOf = (id: string) =>
     id === 'SYSTEM'
       ? c.systemActor
@@ -394,7 +402,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     spaceOf,
     project,
     spaceTitle,
-    spaceCode: esc,
+    spaceCode,
     spaceMedia: (k: string) =>
       tasks
         .find((t) => t.space === k && t.assets.some((a) => images[a.id]))
@@ -634,7 +642,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
   }
   function members() {
     if (!s) return heading(c.members) + blank();
-    const roster = ta
+    let roster = ta
       ? card(
           c.member,
           s.roster
@@ -642,6 +650,22 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             .join('') || empty(c.emptyRoster),
         )
       : v.memberList(s.id);
+    if (!ta && s.type === 'PROJECT') {
+      const count = Object.keys(spaceOf(s.id)?.members ?? {}).length;
+      roster = roster
+        .replace(
+          /<button\b[^>]*data-a="import"[^>]*>[\s\S]*?<\/button>/g,
+          badge(count + ' ' + COPY.prototype['\u4eba'], 'neutral'),
+        )
+        .replace(
+          esc(
+            COPY.prototype[
+              '\u540d\u518c\u4e3a\u7a7a\u3002\u5bfc\u5165\u540e\u5373\u53ef\u4e3a\u5b66\u751f\u8bbe\u7f6e\u989d\u5ea6\u3002'
+            ],
+          ),
+          esc(c.emptyProjectMembers),
+        );
+    }
     return (
       heading(c.members, spaceSelect()) +
       (!ta
@@ -1089,7 +1113,13 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           esc(effectiveProduct) +
           '</span></div></div></div>' +
           row(c.brandThemeMode, c.brandThemeModes[brand.themeMode]) +
-          row(c.brandAccent, c.brandAccents[brand.accentPreset]) +
+          row(
+            c.brandAccent,
+            brand.accentColor
+              ? c.brandAccents[brand.accentPreset] + ' · ' + brand.accentColor
+              : c.brandAccents[brand.accentPreset],
+          ) +
+          row(c.brandSmsLogin, brand.smsLoginEnabled ? c.yes : c.no) +
           '<p class="scope-note">' +
           esc(c.brandScopeHint) +
           '</p>',
@@ -1125,6 +1155,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           ) +
           '<div class="brand-file-row">' +
           field(c.brandLogoUpload, '<input id="brandLogoFile" type="file" accept="image/*">') +
+          btn(c.brandUseCampusLogo, 'useCampusLogo', '', 'ghost small') +
           btn(c.brandClearLogo, 'clearBrandLogo', '', 'ghost small') +
           '</div>' +
           field(
@@ -1138,6 +1169,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           ) +
           '<div class="brand-file-row">' +
           field(c.brandBgUpload, '<input id="brandBgFile" type="file" accept="image/*">') +
+          btn(c.brandUseCampusBg, 'useCampusBg', '', 'ghost small') +
           btn(c.brandClearBg, 'clearBrandBg', '', 'ghost small') +
           '</div>' +
           '<div class="form2">' +
@@ -1150,6 +1182,23 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             sel('brandAccent', Object.entries(c.brandAccents), brand.accentPreset),
           ) +
           '</div>' +
+          '<div class="brand-file-row">' +
+          field(
+            c.brandAccentColor,
+            inp(
+              'brandAccentColor',
+              brand.accentColor,
+              'text',
+              'maxlength="7" placeholder="' + esc(c.brandAccentColorPlaceholder) + '"',
+            ),
+          ) +
+          btn(c.brandClearAccentColor, 'clearBrandAccentColor', '', 'ghost small') +
+          '</div>' +
+          '<label class="check-option"><input type="checkbox" id="brandSmsLogin" ' +
+          (brand.smsLoginEnabled ? 'checked' : '') +
+          '>' +
+          esc(c.brandSmsLoginToggle) +
+          '</label>' +
           actions(btn(c.brandSave, 'saveBrand'), btn(c.brandReset, 'resetBrand', '', 'ghost')),
       ) +
       '</div>'

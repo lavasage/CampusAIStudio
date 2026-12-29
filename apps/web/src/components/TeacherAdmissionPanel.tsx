@@ -254,7 +254,7 @@ export function TeacherAdmissionPanel({
   return (
     <div className="panel-stack space-subpanel" data-panel="teacher-admission">
       <div className="security-head">
-        <h2>{admCopy.title}</h2>
+        <h2>{isCourse ? admCopy.title : admCopy.projectTitle}</h2>
         <button
           type="button"
           className="sec-ghost"
@@ -608,87 +608,89 @@ export function TeacherAdmissionPanel({
             </section>
           )}
 
-          <section className="sec-card">
-            <h3>
-              {admCopy.rosterTitle} ({data.roster.length})
-            </h3>
-            {data.roster.length === 0 ? (
-              <p className="sec-muted">{admCopy.rosterEmpty}</p>
-            ) : (
-              <div className="panel-list">
-                {data.roster.map((row) => {
-                  const safeNum = sanitizePublicIdentifier(row.studentNumber, COPY.campus.absent);
-                  const restoring = restoreTarget === row.studentNumber;
-                  return (
-                    <article
-                      key={row.studentNumber + ':' + row.name}
-                      className="panel-item compact"
-                    >
-                      <div className="panel-item-head">
-                        <div className="panel-item-title">
-                          <strong>{row.name}</strong>
-                          <span className="spacecode">{safeNum}</span>
-                        </div>
-                        <div className="panel-actions">
-                          <span className={'sec-pill ' + rosterTone(row.status)}>
-                            {admCopy.rosterStatuses[row.status]}
-                          </span>
-                          {row.status === 'EXITED' && isActive && !restoring && (
-                            <button
-                              type="button"
-                              className="sec-ghost"
-                              disabled={Boolean(busy)}
-                              onClick={() => {
-                                setRestoreTarget(row.studentNumber);
-                                setRestoreReason('');
-                                setError('');
-                              }}
-                            >
-                              {admCopy.restoreAction}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      {restoring && (
-                        <div className="panel-inline-form">
-                          <p className="sec-muted">{admCopy.restoreHint}</p>
-                          <label className="sec-field">
-                            <span>{admCopy.restoreReasonLabel}</span>
-                            <input
-                              type="text"
-                              maxLength={300}
-                              value={restoreReason}
-                              placeholder={admCopy.restoreReasonPlaceholder}
-                              disabled={Boolean(busy)}
-                              onChange={(e) => setRestoreReason(e.target.value)}
-                            />
-                          </label>
+          {isCourse && (
+            <section className="sec-card">
+              <h3>
+                {admCopy.rosterTitle} ({data.roster.length})
+              </h3>
+              {data.roster.length === 0 ? (
+                <p className="sec-muted">{admCopy.rosterEmpty}</p>
+              ) : (
+                <div className="panel-list">
+                  {data.roster.map((row) => {
+                    const safeNum = sanitizePublicIdentifier(row.studentNumber, COPY.campus.absent);
+                    const restoring = restoreTarget === row.studentNumber;
+                    return (
+                      <article
+                        key={row.studentNumber + ':' + row.name}
+                        className="panel-item compact"
+                      >
+                        <div className="panel-item-head">
+                          <div className="panel-item-title">
+                            <strong>{row.name}</strong>
+                            <span className="spacecode">{safeNum}</span>
+                          </div>
                           <div className="panel-actions">
-                            <button
-                              type="button"
-                              className="sec-primary"
-                              disabled={Boolean(busy)}
-                              onClick={() => void handleRestore(row.studentNumber)}
-                            >
-                              {admCopy.restoreConfirm}
-                            </button>
-                            <button
-                              type="button"
-                              className="sec-ghost"
-                              disabled={Boolean(busy)}
-                              onClick={() => setRestoreTarget(null)}
-                            >
-                              {COPY.campus.cancel}
-                            </button>
+                            <span className={'sec-pill ' + rosterTone(row.status)}>
+                              {admCopy.rosterStatuses[row.status]}
+                            </span>
+                            {row.status === 'EXITED' && isActive && !restoring && (
+                              <button
+                                type="button"
+                                className="sec-ghost"
+                                disabled={Boolean(busy)}
+                                onClick={() => {
+                                  setRestoreTarget(row.studentNumber);
+                                  setRestoreReason('');
+                                  setError('');
+                                }}
+                              >
+                                {admCopy.restoreAction}
+                              </button>
+                            )}
                           </div>
                         </div>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+                        {restoring && (
+                          <div className="panel-inline-form">
+                            <p className="sec-muted">{admCopy.restoreHint}</p>
+                            <label className="sec-field">
+                              <span>{admCopy.restoreReasonLabel}</span>
+                              <input
+                                type="text"
+                                maxLength={300}
+                                value={restoreReason}
+                                placeholder={admCopy.restoreReasonPlaceholder}
+                                disabled={Boolean(busy)}
+                                onChange={(e) => setRestoreReason(e.target.value)}
+                              />
+                            </label>
+                            <div className="panel-actions">
+                              <button
+                                type="button"
+                                className="sec-primary"
+                                disabled={Boolean(busy)}
+                                onClick={() => void handleRestore(row.studentNumber)}
+                              >
+                                {admCopy.restoreConfirm}
+                              </button>
+                              <button
+                                type="button"
+                                className="sec-ghost"
+                                disabled={Boolean(busy)}
+                                onClick={() => setRestoreTarget(null)}
+                              >
+                                {COPY.campus.cancel}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
         </>
       ) : null}
     </div>
