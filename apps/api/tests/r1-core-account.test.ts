@@ -247,8 +247,9 @@ it('guards purpose, contact, expiry, attempts, resend and login limits', async (
   expect((await post('register', credentials('13700004444', first))).statusCode).toBe(400);
   await clearCooldown(contact, 'REGISTER');
   const second = await otp(contact, 'REGISTER');
-  if (first !== second)
-    expect((await post('register', credentials(contact, first))).statusCode).toBe(400);
+  expect(first === second).toBe(false);
+
+  expect((await post('register', credentials(contact, first))).statusCode).toBe(400);
   const scope = {
     tenantId,
     contactHash: lookup(requireContact(contact).address),
@@ -378,4 +379,114 @@ it('uses an injected HTTPS relay transport only and records provider timeouts, r
     },
   ]);
   expect(takeTestCode('relay1@example.test', 'REGISTER')).toBeUndefined();
+});
+
+it('refuses tenant overrides in query strings and headers even on valid staff requests', async () => {
+  const credentials = { account: 'employee', password };
+  const before = await database.db.session.count();
+  expect((await post('login?tenantCode=OTHER', credentials)).statusCode).toBe(400);
+  expect(
+    (
+      await app.inject({
+        method: 'POST',
+        url: base + 'login',
+        headers: { 'x-tenant-id': tenantId },
+        payload: credentials,
+      })
+    ).statusCode,
+  ).toBe(400);
+  expect(await database.db.session.count()).toBe(before);
+});
+
+it('follows an approved transfer to a legacy roster identity and never enables its former password', async () => {
+  const contact = 'moved@example.test';
+  const r = await post('register', credentials(contact, await otp(contact, 'REGISTER')));
+  expect(r.statusCode).toBe(200);
+  const session = cookie(r);
+  const original = r.json().user.userId;
+  const { db } = database;
+  const previous = await db.user.findUniqueOrThrow({
+    where: { tenantId_account: { tenantId, account: 'legacy' } },
+  });
+  const token = await otp(contact, 'RESET');
+  await db.$transaction(async (tx) => {
+    await tx.account.update({
+      where: { tenantId_userId: { tenantId, userId: original } },
+      data: { userId: previous.id, securityVersion: { increment: 1 } },
+    });
+    await tx.session.updateMany({
+      where: { tenantId, userId: original },
+      data: { userId: previous.id },
+    });
+    await tx.user.update({ where: { id: original }, data: { status: 'DISABLED' } });
+  });
+  expect((await get('me', session)).json().user.userId).toBe(previous.id);
+  expect((await login(contact)).json().user.userId).toBe(previous.id);
+  expect((await post('reset', credentials(contact, token, password + '-blocked'))).statusCode).toBe(
+    400,
+  );
+  vi.stubEnv('CAS_DEMO_ACCOUNTS', '1');
+  try {
+    expect((await login('legacy')).statusCode).toBe(401);
+  } finally {
+    vi.stubEnv('CAS_DEMO_ACCOUNTS', '0');
+  }
+  expect(
+    (await db.user.findUniqueOrThrow({ where: { id: previous.id } })).passwordHash ===
+      previous.passwordHash,
+  ).toBe(true);
+}, 20_000);
+
+it('independently throttles origin, normalized target and authenticated account before delivery', async () => {
+  const config = verificationConfig({
+    CAS_VERIFICATION_MODE: 'mock',
+    CAS_OTP_SOURCE_LIMIT: '1',
+    CAS_OTP_CONTACT_LIMIT: '1',
+    CAS_OTP_ACCOUNT_LIMIT: '1',
+  });
+  const fake = await database.db.tenant.create({ data: { code: randomUUID(), name: 'Caps' } });
+  const send = (address: string, ip: string, id: string) =>
+    challenge(database.db, config, fake.id, requireContact(address), 'ADD_CONTACT', ip, {
+      id,
+      securityVersion: 0,
+    });
+  expect(await send('13300001111', '127.0.0.1', 'user-a')).toEqual({ sent: true });
+  await expect(send('other@example.test', '127.0.0.1', 'user-b')).rejects.toMatchObject({
+    status: 429,
+  });
+  await expect(send('+86 133-0000-1111', '127.0.0.2', 'user-b')).rejects.toMatchObject({
+    status: 429,
+  });
+  await expect(send('third@example.test', '127.0.0.3', 'user-a')).rejects.toMatchObject({
+    status: 429,
+  });
+  expect(await send('other@example.test', '127.0.0.2', 'user-b')).toEqual({ sent: true });
+  expect(await database.db.verificationChallenge.count({ where: { tenantId: fake.id } })).toBe(2);
+});
+
+it('only marks SMS from a positively acknowledged relay and keeps it outside the test inbox', async () => {
+  const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ sent: true }));
+  const config = verificationConfig(
+    {
+      CAS_VERIFICATION_MODE: 'http',
+      CAS_VERIFICATION_SECRET: randomUUID(),
+      CAS_SMS_ENABLED: '1',
+      CAS_SMS_URL: 'https://relay.example.test',
+      CAS_SMS_TOKEN: randomUUID(),
+      CAS_SMS_TEMPLATE: 'enroll',
+      CAS_SMS_DAILY_LIMIT: '2',
+      CAS_SMS_UNIT_MICROS: '2',
+      CAS_SMS_DAILY_BUDGET_MICROS: '8',
+    },
+    transport,
+  );
+  expect(config.EMAIL).toBeNull();
+  const address = '13600001111';
+  await challenge(database.db, config, tenantId, requireContact(address), 'REGISTER', '127.0.0.1');
+  expect(transport.mock.calls.length).toBe(1);
+  const message = JSON.parse(String(transport.mock.calls[0]![1]!.body));
+  expect(
+    message.channel === 'SMS' && message.template === 'enroll' && message.to === '+86' + address,
+  ).toBe(true);
+  expect(takeTestCode(address, 'REGISTER') === undefined).toBe(true);
 });

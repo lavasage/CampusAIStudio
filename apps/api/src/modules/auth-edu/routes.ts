@@ -65,8 +65,16 @@ export async function registerRoutes(
     const actor = await requireSession(db, request.headers.cookie);
     return { actor, policy: policyFor(actor.role) };
   };
-  app.addHook('onRequest', async (_req, reply) => {
+  app.addHook('onRequest', async (req, reply) => {
     reply.header('cache-control', 'private, no-store');
+    if (
+      /^\/api\/v1\/(ops\/)?auth\//.test(req.url) &&
+      (req.headers['x-tenant-id'] !== undefined ||
+        req.headers['x-tenant-code'] !== undefined ||
+        Object.keys(req.query as object).some((key) => /^tenant(id|code)$/i.test(key)))
+    ) {
+      throw new ApiError(400, 'INVALID_REQUEST');
+    }
   });
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof ApiError) return reply.code(error.status).send({ code: error.code });
