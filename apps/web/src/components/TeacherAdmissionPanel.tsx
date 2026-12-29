@@ -3,7 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { COPY, formatCopy } from '@campus-ai/shared';
 import { errorText, RequestError } from '../adapters/http.js';
 import { formatDueAt, fromDatetimeLocalValue } from '../adapters/contracts.js';
-import { sanitizePublicIdentifier } from '../adapters/auth-contracts.js';
+import { detectContactChannel, sanitizePublicIdentifier } from '../adapters/auth-contracts.js';
 import {
   COURSE_INVITE_MODES,
   buildInviteLink,
@@ -68,7 +68,9 @@ export function TeacherAdmissionPanel({
   const [courseMode, setCourseMode] = useState<CourseInviteMode>('ROSTER');
   const [expiresAtLocal, setExpiresAtLocal] = useState(() => defaultInviteExpiryLocal(7));
   const [memberLimit, setMemberLimit] = useState('');
+  const [targetMode, setTargetMode] = useState<'campus' | 'phone'>('campus');
   const [targetId, setTargetId] = useState('');
+  const [targetPhone, setTargetPhone] = useState('');
   const [identityText, setIdentityText] = useState('');
   const [description, setDescription] = useState('');
   const [latestCode, setLatestCode] = useState('');
@@ -88,6 +90,8 @@ export function TeacherAdmissionPanel({
     setLatestCode('');
     setRestoreTarget(null);
     setRestoreReason('');
+    setTargetId('');
+    setTargetPhone('');
     setNotice('');
     setError('');
   }, [spaceId]);
@@ -100,6 +104,9 @@ export function TeacherAdmissionPanel({
       .then((view) => {
         if (!controller.signal.aborted) {
           setData(view);
+          if (!isCourse && view.candidates.length === 0) {
+            setTargetMode('phone');
+          }
           setLoading(false);
         }
       })
@@ -181,9 +188,16 @@ export function TeacherAdmissionPanel({
       parsedLimit = n;
     }
 
-    if (!isCourse && !targetId) {
-      setError(admCopy.candidateRequired);
-      return;
+    if (!isCourse) {
+      if (targetMode === 'campus') {
+        if (!targetId) {
+          setError(admCopy.candidateRequired);
+          return;
+        }
+      } else if (detectContactChannel(targetPhone) !== 'SMS') {
+        setError(admCopy.targetPhoneInvalid);
+        return;
+      }
     }
 
     setBusy('create-invite');
@@ -194,7 +208,8 @@ export function TeacherAdmissionPanel({
         mode: isCourse ? courseMode : 'TARGET',
         expiresAt: expiresAtIso,
         ...(parsedLimit !== undefined ? { memberLimit: parsedLimit } : {}),
-        ...(!isCourse ? { targetId } : {}),
+        ...(!isCourse && targetMode === 'campus' ? { targetId } : {}),
+        ...(!isCourse && targetMode === 'phone' ? { phone: targetPhone } : {}),
         ...(desc ? { description: desc } : {}),
         ...(!isCourse && ident ? { identity: ident } : {}),
       });
@@ -202,6 +217,7 @@ export function TeacherAdmissionPanel({
         setLatestCode(created.code);
       } else {
         setTargetId('');
+        setTargetPhone('');
         setIdentityText('');
         setDescription('');
       }
@@ -351,60 +367,106 @@ export function TeacherAdmissionPanel({
                       />
                     </label>
                   </div>
-                ) : data.candidates.length === 0 ? (
-                  <p className="sec-muted">{admCopy.noCandidates}</p>
                 ) : (
-                  <div className="panel-form-grid">
-                    <label className="sec-field">
-                      <span>{admCopy.candidateLabel}</span>
-                      <select
-                        value={targetId}
+                  <>
+                    <div className="panel-filter-row" role="group" aria-label={admCopy.targetLabel}>
+                      <button
+                        type="button"
+                        className={targetMode === 'campus' ? 'sec-primary' : 'sec-ghost'}
                         disabled={Boolean(busy)}
-                        onChange={(e) => setTargetId(e.target.value)}
+                        onClick={() => {
+                          setTargetMode('campus');
+                          setTargetPhone('');
+                          setError('');
+                        }}
                       >
-                        <option value="">{admCopy.candidatePlaceholder}</option>
-                        {data.candidates.map((cand) => (
-                          <option key={cand.id} value={cand.id}>
-                            {cand.name} ({sanitizePublicIdentifier(cand.studentNumber, '-')})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="sec-field">
-                      <span>{admCopy.expiresAtLabel}</span>
-                      <input
-                        type="datetime-local"
-                        value={expiresAtLocal}
+                        {admCopy.targetModeCampus} ({data.candidates.length})
+                      </button>
+                      <button
+                        type="button"
+                        className={targetMode === 'phone' ? 'sec-primary' : 'sec-ghost'}
                         disabled={Boolean(busy)}
-                        onChange={(e) => setExpiresAtLocal(e.target.value)}
-                      />
-                    </label>
-                    <label className="sec-field">
-                      <span>{admCopy.identityLabel}</span>
-                      <input
-                        type="text"
-                        maxLength={80}
-                        value={identityText}
-                        placeholder={admCopy.identityPlaceholder}
-                        disabled={Boolean(busy)}
-                        onChange={(e) => setIdentityText(e.target.value)}
-                      />
-                    </label>
-                    <label className="sec-field">
-                      <span>{admCopy.descriptionLabel}</span>
-                      <input
-                        type="text"
-                        maxLength={500}
-                        value={description}
-                        placeholder={admCopy.descriptionPlaceholder}
-                        disabled={Boolean(busy)}
-                        onChange={(e) => setDescription(e.target.value)}
-                      />
-                    </label>
-                  </div>
+                        onClick={() => {
+                          setTargetMode('phone');
+                          setTargetId('');
+                          setError('');
+                        }}
+                      >
+                        {admCopy.targetModePhone}
+                      </button>
+                    </div>
+                    {targetMode === 'campus' && data.candidates.length === 0 ? (
+                      <p className="sec-muted">{admCopy.noCandidates}</p>
+                    ) : (
+                      <div className="panel-form-grid">
+                        {targetMode === 'campus' ? (
+                          <label className="sec-field">
+                            <span>{admCopy.candidateLabel}</span>
+                            <select
+                              value={targetId}
+                              disabled={Boolean(busy)}
+                              onChange={(e) => setTargetId(e.target.value)}
+                            >
+                              <option value="">{admCopy.candidatePlaceholder}</option>
+                              {data.candidates.map((cand) => (
+                                <option key={cand.id} value={cand.id}>
+                                  {cand.name} ({sanitizePublicIdentifier(cand.studentNumber, '-')})
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ) : (
+                          <label className="sec-field">
+                            <span>{admCopy.targetPhoneLabel}</span>
+                            <input
+                              type="tel"
+                              inputMode="tel"
+                              maxLength={32}
+                              value={targetPhone}
+                              placeholder={admCopy.targetPhonePlaceholder}
+                              disabled={Boolean(busy)}
+                              onChange={(e) => setTargetPhone(e.target.value)}
+                            />
+                            <small>{admCopy.targetPhoneHint}</small>
+                          </label>
+                        )}
+                        <label className="sec-field">
+                          <span>{admCopy.expiresAtLabel}</span>
+                          <input
+                            type="datetime-local"
+                            value={expiresAtLocal}
+                            disabled={Boolean(busy)}
+                            onChange={(e) => setExpiresAtLocal(e.target.value)}
+                          />
+                        </label>
+                        <label className="sec-field">
+                          <span>{admCopy.identityLabel}</span>
+                          <input
+                            type="text"
+                            maxLength={80}
+                            value={identityText}
+                            placeholder={admCopy.identityPlaceholder}
+                            disabled={Boolean(busy)}
+                            onChange={(e) => setIdentityText(e.target.value)}
+                          />
+                        </label>
+                        <label className="sec-field">
+                          <span>{admCopy.descriptionLabel}</span>
+                          <input
+                            type="text"
+                            maxLength={600}
+                            value={description}
+                            placeholder={admCopy.descriptionPlaceholder}
+                            disabled={Boolean(busy)}
+                            onChange={(e) => setDescription(e.target.value)}
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </>
                 )}
 
-                {(isCourse || data.candidates.length > 0) && (
+                {(isCourse || targetMode === 'phone' || data.candidates.length > 0) && (
                   <div className="panel-actions">
                     <button type="submit" className="sec-primary" disabled={Boolean(busy)}>
                       {isCourse

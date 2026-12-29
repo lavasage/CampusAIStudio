@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { COPY } from '@campus-ai/shared';
 import {
+  AppealItemSchema,
+  CreateAppealSchema,
   CreateInvitationSchema,
   DecideIdentityClaimSchema,
   IdentityClaimListSchema,
   ROSTER_ADMISSION_STATUSES,
+  ResolveAppealSchema,
+  RespondInvitationSchema,
   RestoreMemberSchema,
   SpaceAdmissionViewSchema,
   SpaceTeamsViewSchema,
@@ -15,24 +20,33 @@ import {
   TeamJoinActionSchema,
   TeamLeaderActionSchema,
   TeamLeaveActionSchema,
+  TeamRenameActionSchema,
   buildInviteLink,
+  isValidGuestName,
 } from './admission-contracts.js';
 import { ExtendedPublishAssignmentSchema } from './contracts.js';
+import { RequestError } from './http.js';
 import {
+  acceptAppeal,
   autoAssignSpaceTeams,
   configureSpaceTeams,
+  createAppeal,
   createSpaceInvitation,
   createSpaceTeam,
   decideIdentityClaim,
   decideSpaceJoinRequest,
   dissolveSpaceTeam,
+  fetchAppeals,
   fetchIdentityClaims,
   fetchSpaceAdmission,
   fetchSpaceTeams,
   fetchStudentInvitations,
+  fetchStudentProjectOffers,
   joinSpaceTeam,
   leaveSpaceTeam,
   previewStudentInvitation,
+  renameSpaceTeam,
+  resolveAppeal,
   respondStudentInvitation,
   restoreSpaceMember,
   revokeSpaceInvitation,
@@ -130,6 +144,43 @@ describe('admission, invitation and team contracts (P0-11~15 / P1-05)', () => {
       }),
     ).toMatchObject({ mode: 'TARGET', targetId: 'stu-1', identity: 'Art Lead' });
 
+    // External project invitation by phone (mutually exclusive with targetId)
+    expect(
+      CreateInvitationSchema.parse({
+        mode: 'TARGET',
+        expiresAt: '2027-02-01T12:00:00.000Z',
+        phone: '13800138000',
+        identity: 'Guest Colorist',
+      }),
+    ).toMatchObject({ mode: 'TARGET', phone: '13800138000', identity: 'Guest Colorist' });
+
+    expect(
+      CreateInvitationSchema.safeParse({
+        mode: 'TARGET',
+        expiresAt: '2027-02-01T12:00:00.000Z',
+        targetId: 'stu-1',
+        phone: '13800138000',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      CreateInvitationSchema.safeParse({
+        mode: 'OPEN',
+        expiresAt: '2027-02-01T12:00:00.000Z',
+        phone: '13800138000',
+      }).success,
+    ).toBe(false);
+
+    expect(isValidGuestName('External Guest')).toBe(true);
+    expect(isValidGuestName('   ')).toBe(false);
+    expect(isValidGuestName('<script>')).toBe(false);
+    expect(
+      RespondInvitationSchema.parse({ code: 'abc123', accept: true, name: 'External Guest' }),
+    ).toEqual({ code: 'abc123', accept: true, name: 'External Guest' });
+    expect(
+      RespondInvitationSchema.safeParse({ code: 'abc123', accept: true, name: '<bad>' }).success,
+    ).toBe(false);
+
     expect(buildInviteLink('CODE1234', 'https://campus.example.edu/')).toBe(
       'https://campus.example.edu/#invite=CODE1234',
     );
@@ -203,6 +254,12 @@ describe('admission, invitation and team contracts (P0-11~15 / P1-05)', () => {
     expect(
       TeamLeaderActionSchema.parse({ action: 'LEADER', userId: 'stu-1', groupId: 'grp-1' }),
     ).toEqual({ action: 'LEADER', userId: 'stu-1', groupId: 'grp-1' });
+    expect(
+      TeamRenameActionSchema.parse({ action: 'RENAME', groupId: 'grp-1', name: 'Renamed Unit' }),
+    ).toEqual({ action: 'RENAME', groupId: 'grp-1', name: 'Renamed Unit' });
+    expect(
+      TeamRenameActionSchema.safeParse({ action: 'RENAME', groupId: 'grp-1', name: '   ' }).success,
+    ).toBe(false);
 
     const groupAsgn = ExtendedPublishAssignmentSchema.parse({
       title: 'Team Film',
@@ -310,5 +367,115 @@ describe('admission, invitation and team contracts (P0-11~15 / P1-05)', () => {
       '/api/v1/spaces/sp-1/teams',
       '/api/v1/spaces/sp-1/teams',
     ]);
+  });
+
+  it('calls external project offer, team rename and appeals endpoints with strict schemas', async () => {
+    const sampleOffer = {
+      id: 'inv-ext-1',
+      code: '0123456789abcdef0123456789abcdef',
+      name: 'External Film',
+      type: 'PROJECT',
+      ownerName: 'Prof. Wang',
+      mode: 'TARGET',
+      status: 'OPEN',
+      identity: 'Guest Editor',
+      description: 'Color grading',
+      expiresAt: '2027-05-01T00:00:00.000Z',
+      quotaRule: 'SHARED_LIMIT',
+    };
+    const sampleAppeal = {
+      id: 'apl-1',
+      runId: 'run-1',
+      spaceId: 'sp-1',
+      reason: 'Output artifact incomplete',
+      status: 'OPEN',
+      result: null,
+      createdAt: '2027-01-10T08:00:00.000Z',
+      acceptedAt: null,
+      resolvedAt: null,
+      runStatus: 'PARTIAL_SUCCEEDED',
+      frozenPoints: 0,
+      settledPoints: 40,
+      releasedPoints: 20,
+      feeReview: false,
+      feeNodeIds: [],
+    };
+
+    expect(AppealItemSchema.parse(sampleAppeal).status).toBe('OPEN');
+    expect(CreateAppealSchema.safeParse({ runId: 'run-1', reason: '' }).success).toBe(false);
+    expect(CreateAppealSchema.safeParse({ runId: 'run-1', reason: 'a'.repeat(501) }).success).toBe(
+      false,
+    );
+    expect(ResolveAppealSchema.safeParse({ result: '' }).success).toBe(false);
+    expect(ResolveAppealSchema.safeParse({ result: 'b'.repeat(501) }).success).toBe(false);
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ id: 'inv-ext-1', code: sampleOffer.code }))
+      .mockResolvedValueOnce(Response.json([sampleOffer]))
+      .mockResolvedValueOnce(Response.json({ status: 'ACCEPTED' }))
+      .mockResolvedValueOnce(Response.json({ id: 'grp-1' }))
+      .mockResolvedValueOnce(Response.json([sampleAppeal]))
+      .mockResolvedValueOnce(Response.json([sampleAppeal]))
+      .mockResolvedValueOnce(Response.json(sampleAppeal))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...sampleAppeal,
+          status: 'ACCEPTED',
+          acceptedAt: '2027-01-10T09:00:00.000Z',
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          ...sampleAppeal,
+          status: 'RESOLVED',
+          acceptedAt: '2027-01-10T09:00:00.000Z',
+          resolvedAt: '2027-01-10T10:00:00.000Z',
+          result: 'Verified billing breakdown',
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await createSpaceInvitation('sp-1', {
+      mode: 'TARGET',
+      phone: '+86 138-0013-8000',
+      expiresAt: '2027-05-01T00:00:00.000Z',
+      identity: 'Guest Editor',
+    });
+    await expect(fetchStudentProjectOffers()).resolves.toHaveLength(1);
+    await expect(
+      respondStudentInvitation({ code: sampleOffer.code, accept: true, name: 'Lin Guest' }),
+    ).resolves.toEqual({ status: 'ACCEPTED' });
+    await renameSpaceTeam('sp-1', { groupId: 'grp-1', name: 'New Team Name' });
+    await expect(fetchAppeals()).resolves.toHaveLength(1);
+    await expect(fetchAppeals('sp-1')).resolves.toHaveLength(1);
+    await expect(createAppeal({ runId: 'run-1', reason: 'Billing check' })).resolves.toMatchObject({
+      status: 'OPEN',
+    });
+    await expect(acceptAppeal('apl-1')).resolves.toMatchObject({ status: 'ACCEPTED' });
+    await expect(
+      resolveAppeal('apl-1', { result: 'Verified billing breakdown' }),
+    ).resolves.toMatchObject({ status: 'RESOLVED' });
+
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      '/api/v1/spaces/sp-1/invitations',
+      '/api/v1/student/project-offers',
+      '/api/v1/student/invitations/respond',
+      '/api/v1/spaces/sp-1/teams',
+      '/api/v1/appeals',
+      '/api/v1/appeals?spaceId=sp-1',
+      '/api/v1/appeals',
+      '/api/v1/appeals/apl-1/accept',
+      '/api/v1/appeals/apl-1/resolve',
+    ]);
+
+    for (const code of [
+      'APPEAL_EXISTS',
+      'APPEAL_NOT_ACCEPTED',
+      'APPEAL_RESOLVED',
+      'FEE_REVIEW_PENDING',
+    ] as const) {
+      expect(new RequestError(409, code).message).toBe(COPY.errors.api[code]);
+    }
   });
 });

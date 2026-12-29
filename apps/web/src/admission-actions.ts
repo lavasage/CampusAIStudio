@@ -1,12 +1,17 @@
 import { api, segment } from './adapters/http.js';
 import { MutationAckSchema } from './adapters/contracts.js';
+import { normalizeContact } from './adapters/auth-contracts.js';
 import {
+  AppealItemSchema,
+  AppealListSchema,
+  CreateAppealSchema,
   CreateInvitationSchema,
   DecideIdentityClaimSchema,
   DecideJoinRequestSchema,
   IdentityClaimListSchema,
   InvitationCreatedSchema,
   PreviewInvitationSchema,
+  ResolveAppealSchema,
   RespondInvitationResultSchema,
   RespondInvitationSchema,
   RestoreMemberSchema,
@@ -21,6 +26,8 @@ import {
   TeamJoinActionSchema,
   TeamLeaderActionSchema,
   TeamLeaveActionSchema,
+  TeamRenameActionSchema,
+  type AppealItem,
   type IdentityClaimItem,
   type InviteMode,
   type RespondInvitationResult,
@@ -74,12 +81,16 @@ export async function createSpaceInvitation(
     expiresAt: string;
     memberLimit?: number;
     targetId?: string;
+    phone?: string;
     description?: string;
     identity?: string;
   },
   signal?: AbortSignal,
 ) {
-  const body = CreateInvitationSchema.parse(input);
+  const body = CreateInvitationSchema.parse({
+    ...input,
+    ...(input.phone !== undefined ? { phone: normalizeContact(input.phone) } : {}),
+  });
   return api('/spaces/' + segment(spaceId) + '/invitations', InvitationCreatedSchema, {
     body,
     post: true,
@@ -113,6 +124,12 @@ export async function decideSpaceJoinRequest(
   );
 }
 
+export async function fetchStudentProjectOffers(
+  signal?: AbortSignal,
+): Promise<StudentInvitationItem[]> {
+  return api('/student/project-offers', StudentInvitationListSchema, { signal });
+}
+
 export async function fetchStudentInvitations(
   signal?: AbortSignal,
 ): Promise<StudentInvitationItem[]> {
@@ -132,7 +149,7 @@ export async function previewStudentInvitation(
 }
 
 export async function respondStudentInvitation(
-  input: { code: string; accept: boolean },
+  input: { code: string; accept: boolean; name?: string },
   signal?: AbortSignal,
 ): Promise<RespondInvitationResult> {
   const body = RespondInvitationSchema.parse(input);
@@ -181,6 +198,23 @@ export async function createSpaceTeam(spaceId: string, name: string, signal?: Ab
   });
 }
 
+export async function renameSpaceTeam(
+  spaceId: string,
+  input: { groupId: string; name: string },
+  signal?: AbortSignal,
+) {
+  const body = TeamRenameActionSchema.parse({
+    action: 'RENAME',
+    groupId: input.groupId,
+    name: input.name,
+  });
+  return api('/spaces/' + segment(spaceId) + '/teams', MutationAckSchema, {
+    body,
+    post: true,
+    signal,
+  });
+}
+
 export async function joinSpaceTeam(spaceId: string, groupId: string, signal?: AbortSignal) {
   const body = TeamJoinActionSchema.parse({ action: 'JOIN', groupId });
   return api('/spaces/' + segment(spaceId) + '/teams', MutationAckSchema, {
@@ -219,6 +253,40 @@ export async function setSpaceTeamLeader(
     groupId: input.groupId,
   });
   return api('/spaces/' + segment(spaceId) + '/teams', MutationAckSchema, {
+    body,
+    post: true,
+    signal,
+  });
+}
+
+export async function fetchAppeals(spaceId?: string, signal?: AbortSignal): Promise<AppealItem[]> {
+  const path = spaceId ? '/appeals?spaceId=' + segment(spaceId) : '/appeals';
+  return api(path, AppealListSchema, { signal });
+}
+
+export async function createAppeal(
+  input: { runId: string; reason: string },
+  signal?: AbortSignal,
+): Promise<AppealItem> {
+  const body = CreateAppealSchema.parse(input);
+  return api('/appeals', AppealItemSchema, { body, post: true, signal });
+}
+
+export async function acceptAppeal(appealId: string, signal?: AbortSignal): Promise<AppealItem> {
+  return api('/appeals/' + segment(appealId) + '/accept', AppealItemSchema, {
+    body: {},
+    post: true,
+    signal,
+  });
+}
+
+export async function resolveAppeal(
+  appealId: string,
+  input: { result: string },
+  signal?: AbortSignal,
+): Promise<AppealItem> {
+  const body = ResolveAppealSchema.parse(input);
+  return api('/appeals/' + segment(appealId) + '/resolve', AppealItemSchema, {
     body,
     post: true,
     signal,
