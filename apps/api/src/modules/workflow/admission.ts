@@ -262,6 +262,7 @@ export async function admitRun(
   const priority = assignment.isClassroomMode ? 0 : space.type === 'COURSE' ? 1 : 2;
   if (!prior) {
     const snapshot = {
+      ...(request.kind === 'submit' && request.input.board ? { board: request.input.board } : {}),
       team: await teamSnapshot(tx, { tenantId, spaceId }, userId, assignment.groupWork),
       prompt,
       steps,
