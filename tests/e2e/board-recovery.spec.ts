@@ -1059,4 +1059,39 @@ test.describe('R1 persistence invariants', () => {
     expect(restored.content).toEqual(clean.content);
     expect(rows).toMatchObject([{ slot: 'draft', version: 5, content: clean.content }]);
   });
+  test('share consent expires even when a second editor restores the same text', async ({
+    page: p,
+    f,
+  }) => {
+    await open(p, f);
+    await prompt(p).fill('review this edit');
+    await act(p, 'shareBoard');
+    const confirm = p.locator('dialog #workspace-form button[type=submit]');
+    await expect(confirm).toBeVisible();
+    const bound = await read(p, f.path);
+    expect(bound).toMatchObject({ version: 2, content: { draft: 'review this edit' } });
+    await anotherTab(p, f, 2, { ...bound.content, draft: 'intermediate change' });
+    await anotherTab(p, f, 3, bound.content);
+    const pending = p.waitForResponse(
+      (r) => r.url().endsWith(f.path) && r.request().method() === 'POST',
+    );
+    await confirm.click();
+    const rejected = await pending;
+    await idle(p);
+    const before = await persistedBoards(f.space);
+    const visible = await fromTeacher(p, f);
+    console.log('CONSENT RECHECK', JSON.stringify({ status: rejected.status(), before, visible }));
+    expect(rejected.status()).toBe(409);
+    expect(before).toMatchObject([{ slot: 'draft', version: 4, content: bound.content }]);
+    expect(visible).toEqual([]);
+    await expect(p.locator('dialog')).not.toBeVisible();
+    await act(p, 'shareBoard');
+    await confirm.click();
+    await idle(p);
+    expect(await fromTeacher(p, f)).toMatchObject([{ source: 'TEACHING', content: bound.content }]);
+    expect(await persistedBoards(f.space)).toMatchObject([
+      { slot: 'draft', version: 4 },
+      { slot: 'share-4', version: 4 },
+    ]);
+  });
 });

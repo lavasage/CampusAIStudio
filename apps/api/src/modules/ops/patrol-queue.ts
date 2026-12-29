@@ -61,9 +61,19 @@ export function manualPatrolQueue(env = process.env) {
         if (!result) throw new ApiError(503, 'REQUEST_FAILED');
         return { id, status: result.acquired ? 'COMPLETED' : 'BUSY', checked: result.checked };
       }
+      if (state === 'failed') {
+        // A worker can lose the lease after checking some nodes. As with a
+        // completed result, the initial snapshot can predate the final progress.
+        const { progress } = await ownedJob();
+        const count: unknown =
+          typeof progress === 'object' && progress && 'checked' in progress ? progress.checked : 0;
+        const checked =
+          typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : 0;
+        return { id, status: 'FAILED', checked };
+      }
       return {
         id,
-        status: state === 'failed' ? 'FAILED' : state === 'active' ? 'RUNNING' : 'QUEUED',
+        status: state === 'active' ? 'RUNNING' : 'QUEUED',
         checked: 0,
       };
     },

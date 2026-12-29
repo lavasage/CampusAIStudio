@@ -131,6 +131,7 @@ it('fails a manual patrol after one real settlement, preserves the successor and
     );
     expect(calls).toHaveBeenCalledTimes(1);
     expect(first.result.status).toBe('FAILED');
+    expect(first.result.checked).toBe(1);
     expect(await first.job?.getState()).toBe('failed');
     expect(first.job?.progress).toEqual({ checked: 1 });
     expect(interrupted.completedAt).toBeNull();

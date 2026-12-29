@@ -82,7 +82,7 @@ import {
   type BrandAccentPreset,
   type BrandThemeMode,
 } from '../brand.js';
-import { studioDrafts, teachingSnapshots } from './studio-board.js';
+import { boardContent, studioDrafts, teachingSnapshots } from './studio-board.js';
 import { canvasControls } from './canvas.js';
 import {
   initialUI,
@@ -273,6 +273,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const notice = $('draft-notice');
     if (!notice || signal.aborted) return;
     const e = boards.status(state.k, state.asgn);
+    const share = root.querySelector<HTMLButtonElement>('[data-a="shareBoard"]');
+    if (share) share.disabled = !boards.canShare(state.k, state.asgn);
     const labels = c.boards;
     let html = '';
     if (e?.conflict) {
@@ -478,14 +480,26 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       const narration = $<HTMLTextAreaElement>('narration');
       if (narration) narration.maxLength = 2000;
       if (role === 'STUDENT' && view.assignment?.isOpen && view.s?.status === 'ACTIVE') {
-        const key = contextKey();
-        boards.load(state.k, state.asgn, (content) => {
+        const key = contextKey(),
+          space = state.k,
+          task = state.asgn;
+        boards.load(space, task, (content) => {
           if (signal.aborted) return;
           const target = key === contextKey() ? state : drafts.get(key);
           if (target) {
-            const current = data.items.find((item) => item.id === state.k);
-            Object.assign(target, content);
-            if (target === state && current?.policy.gatewayRoutes && target.outputMode === 'all') {
+            const current = data.items.find((item) => item.id === space);
+            const defaults = createDraft(
+              current?.assignments.find((a) => a.id === task),
+              current?.policy,
+            );
+            // Replace every persisted field, including absent optional fields in older boards.
+            Object.assign(
+              target,
+              boardContent(defaults),
+              { modelGroup: defaults.modelGroup },
+              content,
+            );
+            if (current?.policy.gatewayRoutes && target.outputMode === 'all') {
               target.outputMode = target.imgModel ? 'img' : 'vid';
               target.referenceAssetId = '';
             }
@@ -496,6 +510,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         });
         showDraftNotice();
       }
+      syncStudioSelectors();
       if (fit) canvas.fit();
       else canvas.draw();
     }
@@ -2081,16 +2096,17 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           message(a === 'keepLocal' ? c.boards.saved : c.boards.restored);
         return;
       case 'shareBoard': {
-        if (boards.status(state.k, state.asgn)?.conflict)
-          throw new RequestError(409, 'DRAFT_CHANGED');
         const space = state.k,
-          task = state.asgn,
-          version = { ...state, shots: [...state.shots] };
+          task = state.asgn;
+        const confirmShare = await boards.prepareShare(space, task, state);
+        if (signal.aborted || state.page !== 'studio' || space !== state.k || task !== state.asgn)
+          return;
         modal(c.boards.share, '<p>' + esc(c.boards.confirm) + '</p>', async () => {
-          if (space !== state.k || task !== state.asgn) return;
-          await boards.save(space, task, version, true);
+          // Consume the confirmation once, including on a stale version or a failed request.
+          formAction = undefined;
           dialog.close();
-          message(c.boards.sent);
+          if (state.page !== 'studio' || space !== state.k || task !== state.asgn) return;
+          if (await confirmShare(state)) message(c.boards.sent);
         });
         return;
       }
@@ -2252,9 +2268,24 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       queueBoard();
     render();
   }
+  function syncStudioSelectors() {
+    // A native select updates before its change handler. Do not let a busy
+    // dispatch drop that change while typing still targets the previous draft.
+    if (state.page !== 'studio') return;
+    for (const el of main.querySelectorAll('select')) {
+      if (busy && !el.disabled) {
+        el.dataset.busyLock = 'true';
+        el.disabled = true;
+      } else if (!busy && el.dataset.busyLock) {
+        delete el.dataset.busyLock;
+        el.disabled = false;
+      }
+    }
+  }
   async function dispatch(fn: () => Promise<void>) {
     if (busy) return;
     busy = true;
+    syncStudioSelectors();
     root.setAttribute('aria-busy', 'true');
     const submitBtn = dialog.open
       ? dialog.querySelector<HTMLButtonElement>('#workspace-form button[type="submit"]')
@@ -2274,6 +2305,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         submitBtn.textContent = prevSubmitLabel || c.save;
       }
       busy = false;
+      syncStudioSelectors();
       root.removeAttribute('aria-busy');
       if (pendingPage && !signal.aborted) {
         const page = pendingPage;

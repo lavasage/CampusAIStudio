@@ -86,7 +86,8 @@ export function registerBoards(instance: FastifyInstance, db: PrismaClient) {
         });
         const same =
           current && JSON.stringify(board.parse(current.content)) === JSON.stringify(content);
-        if (!same && version !== (current?.version ?? 0)) conflict('DRAFT_CHANGED');
+        // Consent to publish is tied to a revision, including after a change and revert.
+        if ((share || !same) && version !== (current?.version ?? 0)) conflict('DRAFT_CHANGED');
         const next = same
           ? current
           : current

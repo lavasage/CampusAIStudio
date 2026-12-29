@@ -42,6 +42,7 @@ type Entry = {
   path: string;
   key: string;
   version?: number;
+  stored?: Content;
   apply?: (doc: Content) => void;
   pending?: Pending;
   conflict?: ReturnType<typeof StudioRevisionSchema.parse>;
@@ -123,6 +124,7 @@ export function studioDrafts(
       .then((remote) => {
         if (signal.aborted) return;
         e.version = remote?.version ?? 0;
+        e.stored = remote?.content;
         e.error = undefined;
         if (!e.pending) {
           if (remote) e.apply?.(remote.content);
@@ -153,14 +155,16 @@ export function studioDrafts(
     if (recovered) {
       // The edit was already queued before navigation. Revalidate the base
       // and write once without adding another debounce after the GET.
-      void write(e).catch(onError);
+      // A failed logout may be the first time this cached entry is rendered.
+      // Showing that edit must not retry it behind the student's decision dialog.
+      if (!e.error && !e.conflict && !e.writing) void write(e).catch(onError);
       apply(recovered.content);
       return;
     }
     if (e.version === undefined && !e.reading && !e.error) void read(e).catch(onError);
   }
 
-  function write(e: Entry, share?: Content) {
+  function write(e: Entry, share?: { version: number; content: Content }) {
     clearTimeout(e.timer);
     // A failed request is reported to its caller. It cannot poison the next one.
     const previous = e.writing;
@@ -170,13 +174,19 @@ export function studioDrafts(
       if (e.conflict) throw new RequestError(409, 'DRAFT_CHANGED');
       const pending = e.pending;
       if (!pending && !share) return true;
-      const content = share ?? pending!.content;
+      if (
+        share &&
+        (e.version !== share.version || !pending || !same(pending.content, share.content))
+      )
+        throw new RequestError(409, 'DRAFT_CHANGED');
+      const content = share?.content ?? pending!.content;
       const result = await api(e.path, StudioRevisionSchema, {
         ...options,
         body: { version: e.version, content, share: !!share },
       });
       if (signal.aborted) return false;
       e.version = result.version;
+      e.stored = result.content;
       e.error = undefined;
       if (e.pending && same(e.pending.content, result.content)) e.pending = undefined;
       else if (e.pending) e.pending.base = result.version;
@@ -202,6 +212,7 @@ export function studioDrafts(
         notify();
       });
     e.writing = request;
+    notify();
     return request;
   }
   function queue(space: string, task: string, draft: Draft) {
@@ -210,21 +221,48 @@ export function studioDrafts(
     persist(e);
     schedule(e);
   }
-  async function save(space: string, task: string, draft: Draft, share = false) {
+  async function save(space: string, task: string, draft: Draft) {
     const e = get(space, task);
     if (!e.pending && e.version === undefined) {
       await read(e);
       // Never replace a newly loaded document with the initial empty form.
-      if (e.version) {
-        if (share) throw new RequestError(409, 'DRAFT_CHANGED');
-        return false;
-      }
+      if (e.version) return false;
     }
     if (!e.pending) {
       e.pending = { base: e.version, content: boardContent(draft) };
       persist(e);
     }
-    return write(e, share ? boardContent(draft) : undefined);
+    return write(e);
+  }
+  function canShare(space: string, task: string) {
+    const e = get(space, task);
+    return e.version !== undefined && !e.reading && !e.writing && !e.conflict && !e.error;
+  }
+  async function prepareShare(space: string, task: string, draft: Draft) {
+    const e = get(space, task);
+    const changed = () => new RequestError(409, 'DRAFT_CHANGED');
+    if (!canShare(space, task)) throw changed();
+    const preview = boardContent(draft);
+    // Finish a pending local edit before binding the confirmation to its revision.
+    if (e.pending && !(await write(e))) throw changed();
+    const version = e.version;
+    if (version === undefined || !canShare(space, task) || !same(preview, boardContent(draft)))
+      throw changed();
+    // Legacy documents can omit optional fields. Sharing alone must not rewrite
+    // that document with the editor's defaults or create a spurious revision.
+    const content = e.stored ?? preview;
+    return (current: Draft) => {
+      if (
+        !canShare(space, task) ||
+        e.version !== version ||
+        e.pending ||
+        !same(preview, boardContent(current))
+      )
+        throw changed();
+      e.pending = { base: version, content };
+      persist(e);
+      return write(e, { version, content });
+    };
   }
   async function resolve(space: string, task: string, local: boolean) {
     const e = get(space, task);
@@ -273,6 +311,8 @@ export function studioDrafts(
   return {
     load,
     save,
+    canShare,
+    prepareShare,
     queue,
     resolve,
     flush,
