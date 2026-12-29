@@ -533,3 +533,57 @@ it('forbids CSV roster import on projects while preserving members and targeted 
   expect(studentHome).not.toContain('class="spacecode">db-proj-cuid-987654<');
   expect(studentHome).not.toContain('class="spacecode">db-course-cuid-123456<');
 });
+
+it('B2 progress classifies the latest visible submission once and combines status and identity', () => {
+  const ui = { ...state('detail'), progressFilter: 'pending' };
+  const latest = { ...space.submissions[0]!, id: 'new', workflowRunId: 'other', review: null };
+  const item = {
+    ...space,
+    submissions: [latest, ...space.submissions],
+    runs: [{ ...run, id: 'other' }, ...space.runs],
+  };
+  const page = () =>
+    presentation(teacher, ui, { ...data, items: [item] })
+      .page()
+      .split('class="card class-progress"')[1]!;
+  const rows = () => page().split('id="classProgressList"')[1]!;
+  expect(page()).toContain(formatCopy(c.progressSummary, { total: 2, submitted: 1, graded: 0 }));
+  expect(rows()).toContain('data-v="new"');
+  expect(rows()).not.toMatch(/S2402|S2403|data-v="work"/);
+  ui.studentFilter = 's2402';
+  expect(rows()).not.toMatch(/S2401|S2402/);
+  ui.progressFilter = 'none';
+  expect(rows()).toContain('S2402');
+  ui.studentFilter = 'alex';
+  expect(rows()).not.toContain('S2401');
+  ui.monitor = 'editing';
+  expect(rows()).toContain('S2401');
+});
+it('B2 progress keeps in-flight, unsubmitted and abnormal attempts distinct from zero scores', () => {
+  const ui = { ...state('detail'), progressFilter: 'graded' };
+  const peer = { ...run, id: 'peer', studentId: 'internal-b' };
+  const item = { ...space, runs: [peer, ...space.runs] };
+  const rows = () =>
+    presentation(teacher, ui, { ...data, items: [item] })
+      .page()
+      .split('id="classProgressList"')[1]!;
+  expect(rows()).toContain('S2401');
+  expect(rows()).not.toContain('S2402');
+  for (const [status, group] of [
+    ['QUEUED', 'active'],
+    ['RUNNING', 'active'],
+    ['TRANSFERRING', 'active'],
+    ['SUCCEEDED', 'ready'],
+    ['FAILED', 'issue'],
+    ['UNKNOWN_TIMEOUT', 'issue'],
+    ['CANCELLED', 'issue'],
+    ['PARTIAL_SUCCEEDED', 'issue'],
+  ] as const) {
+    peer.status = status;
+    ui.progressFilter = group;
+    expect(rows()).toContain('S2402');
+    expect(rows()).not.toContain('S2401');
+    ui.progressFilter = 'pending';
+    expect(rows()).not.toContain('S2402');
+  }
+});

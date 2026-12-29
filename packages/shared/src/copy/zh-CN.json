@@ -443,7 +443,17 @@
     "action": "调整方式",
     "assignment": "教学作业",
     "classProgress": "全班任务进度",
-    "notStarted": "尚未开工",
+    "notStarted": "暂无可见进度",
+    "progressGroups": {
+      "all": "全部",
+      "none": "未见记录",
+      "active": "生成中",
+      "ready": "生成完成未提交",
+      "issue": "生成异常",
+      "pending": "待评分",
+      "graded": "已评分"
+    },
+    "progressEmpty": "没有符合条件的学生",
     "submitted": "已提交，待评分",
     "graded": "已评分 · {score} 分",
     "archivedReadOnly": "空间已结项，可在审片墙查看历史评分和已交付的原件。",

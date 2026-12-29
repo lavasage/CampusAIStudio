@@ -220,6 +220,19 @@ html[data-theme='dark'] .campus-workspace .meter-panel.hard {
   color: var(--water-color);
   font-weight: 650;
 }
+.campus-workspace .progress-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.campus-workspace .progress-groups [aria-pressed='true'] {
+  color: var(--red);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.campus-workspace .progress-groups strong {
+  font-variant-numeric: tabular-nums;
+}
 .campus-workspace .class-progress .row,
 .campus-workspace .class-progress .actions {
   flex-wrap: wrap;

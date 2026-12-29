@@ -474,7 +474,7 @@ export function registerLedgerRoutes(
             spaceId: req.params.spaceId,
             ...(actor.role === 'STUDENT' ? { studentId: actor.userId } : {}),
           },
-          orderBy: { submittedAt: 'desc' },
+          orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
           select: {
             id: true,
             studentId: true,
@@ -505,7 +505,7 @@ export function registerLedgerRoutes(
             spaceId,
             ...(actor.role === 'STUDENT' && { studentId: actor.userId }),
           },
-          orderBy: { enqueuedAt: 'desc' },
+          orderBy: [{ enqueuedAt: 'desc' }, { id: 'desc' }],
           select: {
             id: true,
             studentId: true,

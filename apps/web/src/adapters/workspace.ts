@@ -544,6 +544,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     state.page = page;
     state.query = '';
     state.studentFilter = '';
+    state.progressFilter = 'all';
     state.filter = 'all';
     state.filterEvent = state.filterActor = state.filterSpace = 'all';
     state.ledgerSort = 'time_desc';
@@ -1697,6 +1698,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     if (!view) return;
     const { s, v, records } = view;
     switch (a) {
+      case 'progressFilter':
+        state.progressFilter = value;
+        break;
       case 'nav':
         if ((menus[role] as readonly string[]).includes(value)) {
           await refresh();
@@ -2425,8 +2429,12 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           case 'assignPick':
             draftFor(state.k, el.value);
             break;
-          case 'filter':
           case 'monitor':
+            state.monitor = el.value;
+            state.studentFilter = '';
+            state.progressFilter = 'all';
+            break;
+          case 'filter':
           case 'accountRoleFilter':
           case 'accountStatusFilter':
           case 'filterSpace':

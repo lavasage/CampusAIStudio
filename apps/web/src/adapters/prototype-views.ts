@@ -98,6 +98,7 @@ export function initialUI() {
     filter: 'all',
     query: '',
     studentFilter: '',
+    progressFilter: 'all',
     accountRoleFilter: 'all',
     accountStatusFilter: 'all',
     accountQuery: '',
@@ -685,67 +686,110 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       (teacher && s.canManage ? '<div id="space-admission-host"></div>' : '')
     );
   }
-  function classProgressRows(space: Space) {
+  function progressFor(space: Space) {
     const selected = space.assignments.find((a) => a.id === ui.monitor) ?? space.assignments[0];
-    if (!selected) return '';
-    const roster = (space.view.members ?? []).filter(
-      (m) => m.status === space.status || m.status === 'PENDING_EXIT',
+    if (!selected) return;
+    const submissions = new Map<string, Space['submissions'][number]>();
+    const latest = new Map<string, CampusRun>();
+    const byId = new Map<string, CampusRun>();
+    // The API returns newest first. Each student contributes at most one
+    // submission and its own delivery, even when a later run is visible.
+    for (const work of space.submissions)
+      if (work.assignmentId === selected.id && !submissions.has(work.studentId))
+        submissions.set(work.studentId, work);
+    for (const run of space.runs) {
+      if (run.assignmentId !== selected.id) continue;
+      byId.set(run.id, run);
+      if (!latest.has(run.studentId)) latest.set(run.studentId, run);
+    }
+    const counts = { all: 0, none: 0, active: 0, ready: 0, issue: 0, pending: 0, graded: 0 };
+    const roster = new Map(
+      (space.view.members ?? [])
+        .filter((m) => m.status === space.status || m.status === 'PENDING_EXIT')
+        .map((m) => [m.userId, m]),
     );
-    const filterTerm = ui.studentFilter.trim().toLowerCase();
-    const visibleRoster = filterTerm
-      ? roster.filter((m) =>
-          (m.displayName + ' ' + (m.studentNumber ?? '')).toLowerCase().includes(filterTerm),
-        )
-      : roster;
-    const submissions = space.submissions.filter((w) => w.assignmentId === selected.id);
-    const runs = space.runs.filter((r) => r.assignmentId === selected.id);
-    const rows = visibleRoster.map((m) => {
-      // Both lists are newest first. Keep a submitted version and its review
-      // together even if the same student has since started another run.
-      const work = submissions.find((w) => w.studentId === m.userId);
+    const rows = Array.from(roster.values(), (m) => {
+      const work = submissions.get(m.userId);
       const run = work
-        ? runs.find((r) => r.id === work.workflowRunId)
-        : runs.find((r) => r.studentId === m.userId);
-      const delivery = run?.nodes.flatMap((n) => n.assets).at(-1);
-      const status = work?.review
-        ? formatCopy(c.graded, { score: work.review.score })
-        : work
-          ? c.submitted
-          : run
-            ? c.runStatus[run.status]
-            : c.notStarted;
-      const number = sanitizePublicIdentifier(m.studentNumber, c.absent);
-      return row(
-        m.displayName,
-        m.status === 'PENDING_EXIT' ? number + ' · ' + c.pendingExit : number,
-        actions(
-          badge(status, work?.review ? 'good' : 'neutral'),
-          run ? btn(c.task, 'task', run.id, 'ghost small') : '',
-          delivery ? btn(c.viewResult, 'asset', delivery.id, 'ghost small') : '',
-          work ? btn(c.reviewNote, 'work', work.id, 'ghost small') : '',
-        ),
-      );
+        ? work.workflowRunId
+          ? byId.get(work.workflowRunId)
+          : undefined
+        : latest.get(m.userId);
+      const group = work
+        ? work.review
+          ? 'graded'
+          : 'pending'
+        : !run
+          ? 'none'
+          : run.status === 'SUCCEEDED'
+            ? 'ready'
+            : ['QUEUED', 'RUNNING', 'TRANSFERRING'].includes(run.status)
+              ? 'active'
+              : 'issue';
+      counts[group]++;
+      counts.all++;
+      return { m, work, run, group };
     });
-    return rows.join('') || empty(c.emptyRoster);
+    return { selected, rows, counts };
+  }
+  function classProgressRows(space: Space, progress = progressFor(space)) {
+    if (!progress) return '';
+    const filterTerm = ui.studentFilter.trim().toLowerCase();
+    const rows = progress.rows
+      .filter(
+        ({ m, group }) =>
+          (ui.progressFilter === 'all' || ui.progressFilter === group) &&
+          (m.displayName + ' ' + (m.studentNumber ?? '')).toLowerCase().includes(filterTerm),
+      )
+      .map(({ m, work, run, group }) => {
+        const delivery = run?.nodes.flatMap((n) => n.assets).at(-1);
+        const status = work?.review
+          ? formatCopy(c.graded, { score: work.review.score })
+          : work
+            ? c.submitted
+            : run
+              ? c.runStatus[run.status]
+              : c.notStarted;
+        const number = sanitizePublicIdentifier(m.studentNumber, c.absent);
+        return row(
+          m.displayName,
+          m.status === 'PENDING_EXIT' ? number + ' · ' + c.pendingExit : number,
+          actions(
+            badge(
+              group === 'ready' ? c.progressGroups.ready : status,
+              work?.review ? 'good' : group === 'issue' ? 'warn' : 'neutral',
+            ),
+            run ? btn(c.task, 'task', run.id, 'ghost small') : '',
+            delivery ? btn(c.viewResult, 'asset', delivery.id, 'ghost small') : '',
+            work ? btn(c.reviewNote, 'work', work.id, 'ghost small') : '',
+          ),
+        );
+      });
+    return rows.join('') || empty(progress.counts.all ? c.progressEmpty : c.emptyRoster);
   }
   function classProgress(space: Space) {
-    const selected = space.assignments.find((a) => a.id === ui.monitor) ?? space.assignments[0];
-    if (!selected) return '';
-    const roster = (space.view.members ?? []).filter(
-      (m) => m.status === space.status || m.status === 'PENDING_EXIT',
-    );
-    const submissions = space.submissions.filter((w) => w.assignmentId === selected.id);
-    const submittedCount = roster.filter((m) =>
-      submissions.some((w) => w.studentId === m.userId),
-    ).length;
-    const gradedCount = roster.filter((m) =>
-      submissions.some((w) => w.studentId === m.userId && Boolean(w.review)),
-    ).length;
+    const progress = progressFor(space);
+    if (!progress) return '';
+    const { selected, counts } = progress;
     const summaryText = formatCopy(c.progressSummary, {
-      total: roster.length,
-      submitted: submittedCount,
-      graded: gradedCount,
+      total: counts.all,
+      submitted: counts.pending + counts.graded,
+      graded: counts.graded,
     });
+    const groups = (Object.keys(counts) as (keyof typeof counts)[])
+      .map(
+        (key) =>
+          '<button type="button" class="ghost small" data-a="progressFilter" data-v="' +
+          key +
+          '" aria-pressed="' +
+          (ui.progressFilter === key) +
+          '">' +
+          esc(c.progressGroups[key]) +
+          ' <strong>' +
+          counts[key] +
+          '</strong></button>',
+      )
+      .join('');
     return card(
       c.classProgress,
       filters(
@@ -767,10 +811,14 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             ),
           ),
       ) +
-        '<p class="scope-note">' +
+        '<div class="progress-groups" role="group" aria-label="' +
+        esc(c.classProgress) +
+        '">' +
+        groups +
+        '</div><p class="scope-note">' +
         esc(c.visibilityScope) +
         '</p><div id="classProgressList">' +
-        classProgressRows(space) +
+        classProgressRows(space, progress) +
         '</div>',
       badge(summaryText, 'neutral'),
       'class-progress',
