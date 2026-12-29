@@ -1,4 +1,5 @@
 import { registerTeams, assignNamed, teamSnapshot } from './teams.js';
+import { registerBoards } from './boards.js';
 import { registerInvitations } from './invitations.js';
 import { registerIdentity } from './identity.js';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -76,6 +77,7 @@ export function registerSchoolControls(
   registerIdentity(instance, db);
   registerInvitations(instance, db);
   registerTeams(instance, db);
+  registerBoards(instance, db);
   const app = instance.withTypeProvider<ZodTypeProvider>();
   async function actor(req: FastifyRequest, role?: SessionUser['role']) {
     const user = await requireSession(db, req.headers.cookie);

@@ -258,6 +258,16 @@ it('serializes final group place, isolates leader authority, locks and releases 
   const userId = (await ok(leader, '/auth/me')).user.userId;
   await ok(s.teacher, url, { action: 'LEADER', groupId, userId });
   await ok(leader, url, { action: 'CONFIGURE', rules }, 403);
+  await ok(leader, url, { action: 'RENAME', groupId, name: 'New team' }, 403);
+  await ok(s.teacher, url, { action: 'RENAME', groupId, name: 'New team' });
+  expect((await ok(leader, url)).teams[0]).toMatchObject({
+    name: 'New team',
+    id: groupId,
+    leaderId: userId,
+  });
+  expect(
+    (await fixture.db.spaceMember.findFirstOrThrow({ where: { groupId, userId } })).groupName,
+  ).toBe('New team');
   await ok(
     leader,
     course + '/members/' + userId + '/allowance',

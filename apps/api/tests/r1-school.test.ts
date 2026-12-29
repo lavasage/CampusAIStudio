@@ -266,3 +266,61 @@ it('separates assistant membership from student funds, serializes rejection agai
   expect((await db.space.findUniqueOrThrow({ where: { id: c.spaceId } })).budgetPoints).toBe(1000n);
   await invariant(db, a);
 }, 30000);
+
+it('keeps studio drafts private, rejects stale writes and exposes only explicit or submitted immutable versions', async () => {
+  const { db } = fixture,
+    a = await school(db, 'BOARDS'),
+    b = await school(db, 'OTHERBOARDS');
+  const c = await space(db, a, 'COURSE', 1000);
+  const student = a.students[0]!,
+    peer = a.students[1]!,
+    ops = await a.person('operator', 'PLATFORM_OPS');
+  const url = c.path + '/assignments/' + c.assignmentId + '/board',
+    list = c.path + '/teaching-snapshots';
+  const content = {
+    draft: 'First',
+    shots: ['One', 'Two'],
+    styleRef: '',
+    lockStyle: true,
+    camera: 'zoom',
+    ratio: '16:9',
+    narration: '',
+    soundtrack: '',
+  };
+  const save = (version: number, draft: string, share = false) =>
+    request(student, url, { content: { ...content, draft }, version, share });
+  expect(await json(request(student, url))).toBeNull();
+  expect(await json(save(0, 'Private'))).toMatchObject({ version: 1 });
+  expect((await json(request(student, url))).content.draft).toBe('Private');
+  expect(await json(request(peer, url))).toBeNull();
+  for (const u of [ops, a.teacher, b.teacher, a.admin]) await json(request(u, url), 403);
+  for (const u of [ops, b.teacher, a.admin]) await json(request(u, list), 403);
+  expect(await json(request(a.teacher, list))).toEqual([]);
+  await json(save(0, 'Stale'), 409);
+  await json(save(1, 'Shared', true));
+  await json(save(1, 'Shared', true));
+  await json(save(2, 'Next private'));
+  expect(await json(request(a.teacher, list))).toEqual([
+    expect.objectContaining({ source: 'TEACHING', content: { ...content, draft: 'Shared' } }),
+  ]);
+  expect(await json(request(peer, list))).toEqual([]);
+  const grant = c.path + '/members/' + student.userId + '/allowance';
+  await json(request(a.teacher, grant, { action: 'GRANT', points: 400, reason: 'board' }));
+  const { runId } = await json(submit(student, { ...c.input, board: content }, randomUUID()), 202);
+  expect(await json(request(a.teacher, list))).toHaveLength(1);
+  await db.submission.create({
+    data: {
+      tenantId: a.tenantId,
+      spaceId: c.spaceId,
+      studentId: student.userId,
+      assignmentId: c.assignmentId,
+      workflowRunId: runId,
+    },
+  });
+  await json(save(3, 'Revised'));
+  const visible = await json(request(a.teacher, list));
+  expect(visible).toHaveLength(2);
+  expect(visible).toContainEqual(expect.objectContaining({ source: 'SUBMISSION', content }));
+  expect(JSON.stringify(visible)).not.toContain('Revised');
+  await invariant(db, a);
+}, 40000);

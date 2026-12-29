@@ -42,6 +42,9 @@ const op = z.discriminatedUnion('action', [
   z.object({ action: z.literal('CREATE'), name: z.string().trim().min(1).max(80) }).strict(),
   z.object({ action: z.literal('JOIN'), groupId: id }).strict(),
   z.object({ action: z.literal('LEAVE') }).strict(),
+  z
+    .object({ action: z.literal('RENAME'), groupId: id, name: z.string().trim().min(1).max(80) })
+    .strict(),
   z.object({ action: z.literal('DISSOLVE'), groupId: id }).strict(),
   z.object({ action: z.literal('LEADER'), groupId: id, userId: id }).strict(),
 ]);
@@ -242,6 +245,19 @@ export function registerTeams(instance: FastifyInstance, db: PrismaClient) {
           if (input.action === 'JOIN') {
             if (!student) denied();
             await move(tx, scope, rules, userId, group);
+          } else if (input.action === 'RENAME') {
+            const name = input.name;
+            if (
+              await tx.studioGroup.count({
+                where: { ...scope, name, id: { not: group.id }, setKey: group.setKey },
+              })
+            )
+              conflict('GROUP_EXISTS');
+            await tx.studioGroup.update({ where: { id: group.id }, data: { name } });
+            await tx.spaceMember.updateMany({
+              where: { ...scope, groupId: group.id, status: 'ACTIVE' },
+              data: { groupName: name },
+            });
           } else if (input.action === 'LEADER') {
             await tx.spaceMember.updateMany({
               where: { ...scope, groupId: group.id },

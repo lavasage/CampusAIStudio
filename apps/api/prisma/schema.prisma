@@ -384,6 +384,7 @@ model SpaceBalance {
 }
 
 model SpaceMember {
+  studioRevisions StudioRevision[]
   id                String        @id @default(cuid())
   tenantId          String
   spaceId           String
@@ -427,6 +428,7 @@ model UserConcurrencyLock {
 }
 
 model Assignment {
+  studioRevisions StudioRevision[]
   id              String        @id @default(cuid())
   tenantId        String
   spaceId         String
@@ -813,4 +815,19 @@ model BillingAppeal {
 
   @@unique([tenantId, runId])
   @@index([tenantId, createdAt])
+}
+
+model StudioRevision {
+  id String @id @default(cuid())
+  tenantId String
+  spaceId String
+  assignmentId String
+  studentId String
+  slot String
+  version Int
+  content Json
+  updatedAt DateTime @updatedAt
+  assignment Assignment @relation(fields:[tenantId,spaceId,assignmentId],references:[tenantId,spaceId,id])
+  member SpaceMember @relation(fields:[tenantId,spaceId,studentId],references:[tenantId,spaceId,userId])
+  @@unique([tenantId,spaceId,assignmentId,studentId,slot])
 }
