@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Queue } from 'bullmq';
+import type { PrismaClient } from '@prisma/client';
+import { workerHeartbeat } from './worker-health.js';
 import type { PatrolStatus, SessionUser } from '@campus-ai/shared';
 import { ApiError, denied } from '../auth-edu/session.js';
 
@@ -31,6 +33,15 @@ export function manualPatrolQueue(env = process.env) {
   return {
     async ping() {
       return (await getQueue().getWaitingCount()) >= 0;
+    },
+    async generationReady(db: PrismaClient) {
+      const client = await getQueue().client;
+      const { key, meta, now } = await workerHeartbeat(db, env.WORKER_QUEUE_PREFIX || 'campus-ai');
+      const [latest, paused] = await Promise.all([
+        client.zrevrange(key, 0, 0, { WITHSCORES: true }),
+        client.hexists(meta, 'paused'),
+      ]);
+      return !paused && Number(latest[1]) > now;
     },
     async submit(actor: SessionUser, key: string) {
       const id = createHash('sha256')

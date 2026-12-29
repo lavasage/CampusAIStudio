@@ -149,7 +149,12 @@ if (mode === 'health') {
     check(response.ok, path);
     return response.json();
   };
-  const [health, ready] = await Promise.all([get('/health'), get('/ready')]);
+  const [health, ready, worker] = await Promise.all([
+    get('/health'),
+    get('/ready'),
+    get('/ready/worker'),
+  ]);
+  check(worker.ready === true, '/ready/worker');
   check(
     health.service === 'campus-ai-api' &&
       health.status === 'ok' &&

@@ -36,30 +36,38 @@ export function registerOpsRoutes(
   const queue = manualPatrolQueue(env);
   app.addHook('onClose', () => queue.close());
   const health = z.object({ ready: z.boolean() });
-  app.get(
-    '/ready',
-    { schema: { tags: ['system'], response: { 200: health, 503: health } } },
-    async (_req, reply) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const result = await Promise.race([
-          Promise.all([
-            db.assignment.findFirst({ select: { manualSubmission: true } }),
-            queue.ping(),
-          ]),
-          new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), 3000);
-          }),
-        ]);
-        if (result?.[1]) return reply.code(200).send({ ready: true });
-      } catch {
-        // No connection strings or upstream service details in public health responses.
-      } finally {
-        clearTimeout(timer);
-      }
-      return reply.code(503).send({ ready: false });
-    },
-  );
+  function readiness(path: string, check: () => Promise<boolean>) {
+    app.get(
+      path,
+      { schema: { tags: ['system'], response: { 200: health, 503: health } } },
+      async (_req, reply) => {
+        reply.header('cache-control', 'no-store');
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const result = await Promise.race([
+            check(),
+            new Promise<null>((resolve) => {
+              timer = setTimeout(() => resolve(null), 3000);
+            }),
+          ]);
+          if (result) return reply.code(200).send({ ready: true });
+        } catch {
+          // No connection strings or upstream service details in public health responses.
+        } finally {
+          clearTimeout(timer);
+        }
+        return reply.code(503).send({ ready: false });
+      },
+    );
+  }
+  readiness('/ready', async () => {
+    const [, ok] = await Promise.all([
+      db.assignment.findFirst({ select: { manualSubmission: true } }),
+      queue.ping(),
+    ]);
+    return ok;
+  });
+  readiness('/ready/worker', () => queue.generationReady(db));
   const base = '/api/v1/ops';
   const secured = { tags: ['operations'], security: [{ cookieSession: [] }] };
   const errors = {
