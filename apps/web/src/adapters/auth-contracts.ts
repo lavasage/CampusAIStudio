@@ -11,7 +11,7 @@ const baseString = SpaceListSchema.element.shape.name;
 const baseBoolean = BudgetControlSchema.shape.paused;
 const emptyObject = IdResultSchema.omit({ id: true });
 
-export const SingleSchoolLoginSchema = LoginRequestSchema.omit({ tenantCode: true });
+export const SingleSchoolLoginSchema = LoginRequestSchema;
 export type SingleSchoolLoginRequest = ReturnType<typeof SingleSchoolLoginSchema.parse>;
 
 export const CHALLENGE_PURPOSES = [

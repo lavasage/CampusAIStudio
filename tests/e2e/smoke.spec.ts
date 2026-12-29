@@ -65,11 +65,11 @@ async function expectLayout(page: Page, role: Role, size: { width: number; heigh
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
   } else expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
 
+  await expect(page.getByLabel(copy.login.fields.tenantCode.label)).toHaveCount(0);
   for (const control of [
     ...campusRoles.map((option) => roleButton(page, option)),
     page.getByRole('banner'),
     panel,
-    page.getByLabel(copy.login.fields.tenantCode.label),
     page.getByLabel(copy.login.identifiers[role === 'STUDENT' ? 'student' : 'staff'].label, {
       exact: true,
     }),
@@ -134,22 +134,24 @@ test('focuses invalid fields and clears stale credentials and errors on a role c
   const tenant = page.getByLabel(copy.login.fields.tenantCode.label);
   const password = page.getByLabel(copy.login.fields.password.label, { exact: true });
   const submit = page.getByRole('button', { name: copy.login.submit, exact: true });
-  await expect(tenant).toHaveValue('BFA');
-  await tenant.fill('  ');
+  await expect(tenant).toHaveCount(0);
+  const contact = page.getByLabel(copy.login.identifiers.student.label, { exact: true });
+  await contact.fill('  ');
   await submit.click();
-  await expect(tenant).toBeFocused();
-  await expect(tenant).toHaveAccessibleDescription(copy.login.fields.tenantCode.required);
+  await expect(contact).toBeFocused();
+  await expect(contact).toHaveAttribute('aria-invalid', 'true');
   await expect(
     page.getByLabel(copy.login.identifiers.student.label, { exact: true }),
   ).toHaveAccessibleDescription(copy.login.identifiers.student.required);
   await expect(password).toHaveAccessibleDescription(copy.login.fields.password.required);
-  await tenant.fill('CAMPUS2');
-  await expect(tenant).toHaveAttribute('aria-invalid', 'false');
+  await contact.fill('student@example.test');
+  await expect(contact).toHaveAttribute('aria-invalid', 'false');
   await password.fill('previous-role-password');
   await page.getByRole('button', { name: copy.login.passwordVisibility.show.ariaLabel }).click();
   await roleButton(page, 'TA').click();
   const account = page.getByLabel(copy.login.identifiers.staff.label, { exact: true });
-  await expect(tenant).toHaveValue('CAMPUS2');
+  await expect(tenant).toHaveCount(0);
+  await expect(account).toHaveValue('');
   await expect(account).toHaveAttribute('aria-invalid', 'false');
   await expect(password).toHaveValue('');
   await expect(password).toHaveAttribute('type', 'password');
@@ -188,6 +190,11 @@ test('four campus roles switch the form, demo only fills it, and the server dete
       });
     }
   });
+  await page.route('**/api/v1/student/identity', (r) =>
+    r.fulfill({
+      json: { status: 'VERIFIED', studentNumber: 'A1024', name: 'Lin He', reason: null },
+    }),
+  );
   for (const path of ['/spaces', '/ledger'])
     await page.route('**/api/v1' + path, (r) => r.fulfill({ json: [] }));
   await page.goto('/');
@@ -242,7 +249,7 @@ test('four campus roles switch the form, demo only fills it, and the server dete
   await roleButton(page, 'TEACHER').click();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(account).toHaveValue('');
-  await page.getByLabel(copy.login.fields.tenantCode.label).fill(' CAMPUS2 ');
+  await expect(page.getByLabel(copy.login.fields.tenantCode.label)).toHaveCount(0);
   await account.fill(' A1024 ');
   await password.fill(' another password ');
   await login.click();
@@ -253,11 +260,11 @@ test('four campus roles switch the form, demo only fills it, and the server dete
   expect(requests).toEqual([
     {
       method: 'POST',
-      data: { tenantCode: 'BFA', account: accounts.SCHOOL_ADMIN, password: 'CampusDemo2026' },
+      data: { account: accounts.SCHOOL_ADMIN, password: 'CampusDemo2026' },
     },
     {
       method: 'POST',
-      data: { tenantCode: 'CAMPUS2', account: 'A1024', password: ' another password ' },
+      data: { account: 'A1024', password: ' another password ' },
     },
   ]);
 });

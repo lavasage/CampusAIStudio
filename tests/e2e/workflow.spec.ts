@@ -390,7 +390,7 @@ test('independent ops route, school guard and leased manual patrol through the w
   await page.goto('/ops');
   await expect(page).toHaveURL(/\/ops\/login$/);
   await expect(page.locator('#nav,.role-picker')).toHaveCount(0);
-  await page.getByLabel(copy.ops.account, { exact: true }).fill('BFA/OPS01');
+  await page.getByLabel(copy.ops.account, { exact: true }).fill('OPS01');
   await page.getByLabel(copy.ops.password, { exact: true }).fill('CampusDemo2026');
   await page.getByRole('button', { name: copy.login.submit, exact: true }).click();
   await expect(page).toHaveURL(/\/ops$/);

@@ -8,7 +8,7 @@ import {
 } from '@campus-ai/shared';
 import { submitLogin } from './login.js';
 
-const credentials = { tenantCode: 'BFA', account: 'S2401', password: ' demo password ' };
+const credentials = { account: 'S2401', password: ' demo password ' };
 const user = {
   userId: 'user-24',
   tenantId: 'tenant-bfa',
@@ -20,20 +20,22 @@ const user = {
 
 describe('shared authentication contracts', () => {
   it('normalizes identifiers, preserves the exact password and rejects client-supplied roles', () => {
-    expect(
-      LoginRequestSchema.parse({ ...credentials, tenantCode: ' BFA ', account: ' S2401 ' }),
-    ).toEqual(credentials);
+    expect(LoginRequestSchema.parse({ ...credentials, account: ' S2401 ' })).toEqual(credentials);
     expect(LoginRequestSchema.safeParse({ ...credentials, role: 'SCHOOL_ADMIN' }).success).toBe(
       false,
     );
   });
 
-  it.each([{ tenantCode: '  ' }, { account: '\t' }, { password: '' }, { password: 1234 }])(
-    'rejects incomplete or mistyped credentials %o',
-    (change) => {
-      expect(LoginRequestSchema.safeParse({ ...credentials, ...change }).success).toBe(false);
-    },
-  );
+  it.each([
+    { tenantCode: 'BFA' },
+    { tenantId: 'other' },
+    { tenantCode: '  ' },
+    { account: '\t' },
+    { password: '' },
+    { password: 1234 },
+  ])('rejects incomplete or mistyped credentials %o', (change) => {
+    expect(LoginRequestSchema.safeParse({ ...credentials, ...change }).success).toBe(false);
+  });
 
   it.each(RoleSchema.options)(
     'accepts a server session for %s and projects only public fields',
@@ -63,11 +65,10 @@ describe('login form submission', () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     const pending = vi.fn();
-    const result = await submitLogin({ tenantCode: ' ', account: '', password: '' }, pending);
+    const result = await submitLogin({ account: '', password: '' }, pending);
     expect(result).toEqual({
       status: 'invalid',
       errors: {
-        tenantCode: [COPY.login.fields.tenantCode.required],
         account: [COPY.login.fields.account.required],
         password: [COPY.login.fields.password.required],
       },

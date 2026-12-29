@@ -15,6 +15,19 @@ export default async function setup() {
   const dest = new URL(redisUrl);
   if (dest.hostname !== '127.0.0.1' || dest.port !== '48171')
     throw Error('Browser tests require local Redis on 48171');
+  if (
+    process.env.NODE_ENV === 'production' ||
+    (process.env.AI_GATEWAY_PROVIDER && process.env.AI_GATEWAY_PROVIDER !== 'mock')
+  )
+    throw Error('Use isolated tests only');
+  Object.assign(process.env, {
+    NODE_ENV: 'test',
+    CAS_TENANT_CODE: 'BFA',
+    CAS_DEMO_ACCOUNTS: '1',
+    CAS_VERIFICATION_MODE: 'mock',
+    CAS_TEST_INBOX: '1',
+    CAS_VERIFICATION_SECRET: randomUUID() + randomUUID(),
+  });
   const port = Number(process.env.API_PORT ?? 48152);
   const db = await createTestDatabase('wp5'),
     prefix = 'cais-wp5-' + randomUUID();

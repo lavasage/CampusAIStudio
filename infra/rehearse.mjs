@@ -184,7 +184,6 @@ async function request(cookie, path, body, expected = 200, extra = {}) {
 }
 async function login(account) {
   const res = await request('', (account === 'OPS01' ? '/ops' : '') + '/auth/login', {
-    tenantCode: 'R1',
     account,
     password,
   });
@@ -352,10 +351,18 @@ async function waitFor(runId, condition, seconds = 70) {
   throw new Error('Workflow wait expired');
 }
 async function exercise() {
+  Object.assign(env, {
+    CAS_TENANT_CODE: 'R1',
+    CAS_VERIFICATION_MODE: 'mock',
+    CAS_DEMO_ACCOUNTS: '1',
+    CAS_VERIFICATION_SECRET: randomBytes(48).toString('hex'),
+  });
+  const seed = new PrismaClient({ datasourceUrl: uri(original) });
+  const { id: tenantId } = await seed.tenant.create({ data: { code: 'R1', name: 'R1' } });
+  await seed.$disconnect();
   await open(original);
   const ready = await (await fetch(origin + '/ready')).json();
   assert.equal(ready.ready, true);
-  const { id: tenantId } = await db.tenant.create({ data: { code: 'R1', name: 'R1' } });
   const users = {
     ADM: 'SCHOOL_ADMIN',
     T01: 'TEACHER',
@@ -378,6 +385,16 @@ async function exercise() {
     Object.keys(users).map(login),
   );
   const me = (await api(student, '/auth/me')).user;
+  await db.identityClaim.create({
+    data: {
+      tenantId,
+      userId: me.userId,
+      studentNumber: me.account,
+      name: me.displayName,
+      status: 'VERIFIED',
+      reason: 'ISOLATED_FIXTURE',
+    },
+  });
   const { id: semesterId } = await api(admin, '/semesters', {
     termCode: 'R1',
     regularPoints: 9000,
@@ -389,7 +406,7 @@ async function exercise() {
     name: 'Studio',
   });
   const path = '/spaces/' + spaceId;
-  await api(teacher, path + '/roster/import', { csv: 'S2401,One\nS2402,Two' });
+  await api(teacher, path + '/roster/import', { csv: 'S2401,S2401\nS2402,S2402' });
   await api(teacher, path + '/assistants', { account: 'TA01' });
   assert.equal((await api(ta, path + '/roster')).length, 2);
   await api(admin, path + '/allocations', { points: 1200, reason: 'R1' });

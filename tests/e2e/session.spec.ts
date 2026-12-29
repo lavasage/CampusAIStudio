@@ -16,7 +16,7 @@ for (const role of Object.keys(accounts) as (keyof typeof accounts)[]) {
       if (role === 'PLATFORM_OPS') {
         await page.goto('/ops');
         await expect(page).toHaveURL(/\/ops\/login$/);
-        await page.getByLabel(copy.ops.account, { exact: true }).fill('BFA/OPS01');
+        await page.getByLabel(copy.ops.account, { exact: true }).fill('OPS01');
         await page.getByLabel(copy.ops.password, { exact: true }).fill('CampusDemo2026');
       } else {
         await page.goto('/');
