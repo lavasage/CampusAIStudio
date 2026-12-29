@@ -1,3 +1,4 @@
+import { gatewayParams } from '../../adapters/ai-gateway/capabilities.js';
 import type { NodeRun, PrismaClient } from '@prisma/client';
 import {
   MODEL_CATALOG,
@@ -138,7 +139,13 @@ export async function claimNode(
       return null;
     const snapshot = run.intentSnapshot as {
       prompt: string;
-      steps: { stepIndex: number; unitPoints: number; quantity: number }[];
+      steps: {
+        stepIndex: number;
+        unitPoints: number;
+        quantity: number;
+        resolution?: string;
+        durationSeconds?: number;
+      }[];
     };
     const step = snapshot.steps.find((s) => s.stepIndex === node.stepIndex);
     const model = MODEL_CATALOG.find((m) => m.id === node.modelId);
@@ -232,6 +239,10 @@ export async function claimNode(
       prompt: snapshot.prompt,
       unitPricePoints: step.unitPoints,
       quantity: step.quantity,
+      params: gatewayParams(model.category, {
+        resolution: step.resolution,
+        durationSeconds: step.durationSeconds,
+      }),
       traceId: run.traceId,
     };
     return { node: claimed, run, request, quantity: step.quantity, fence, action };

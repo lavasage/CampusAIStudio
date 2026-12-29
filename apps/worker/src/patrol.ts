@@ -23,7 +23,7 @@ export async function patrol(
     () => db.$executeRaw`UPDATE "PatrolLease" SET "leaseExpiresAt"=timezone('UTC',NOW())+interval '60 seconds'
     WHERE "tenantId"=${tenantId} AND name='provider-timeout' AND "leaseToken"=${token}::uuid AND "leaseExpiresAt">timezone('UTC',NOW())`;
   const heartbeat = setInterval(() => {
-    void renew().catch((error) => console.error('Patrol lease renewal', error));
+    void renew().catch(() => console.error('Patrol lease renewal failed'));
   }, 20_000);
   try {
     const rows = await db.$queryRaw<
