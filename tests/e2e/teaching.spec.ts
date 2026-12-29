@@ -181,7 +181,13 @@ test.describe('Class progress, feedback and portfolio', () => {
           expect(status).toBe(409);
           expect(before.review).toMatchObject(peer);
           await expect(t.locator('#review-change')).toContainText(peer.comment);
-          await act(t, 'refresh');
+          const refreshed = t.waitForResponse((r) => r.url().endsWith(f.base + '/submissions'));
+          await t
+            .locator('dialog')
+            .getByRole('button', { name: c.refreshReviews, exact: true })
+            .click({ timeout: 10000 });
+          expect((await refreshed).status()).toBe(200);
+          await expect(t.locator('[aria-busy="true"] dialog')).toHaveCount(0);
           await expect(save).toBeHidden();
           await expect(score).toHaveValue('93');
           await expect(comment).toHaveValue('First local note');
