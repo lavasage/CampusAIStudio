@@ -35,6 +35,7 @@ function providerKind(env: NodeJS.ProcessEnv): AiGatewayProviderKind {
     env.NODE_ENV === 'production' ||
     env.VOLC_ARK_API_KEY?.trim() ||
     env.CAS_ARK_MODELS !== undefined ||
+    env.CAS_ARK_ARTIFACT_HOSTS !== undefined ||
     (name === undefined && env.VOLC_ARK_BASE_URL)
   )
     throw new Error('Explicit real AI_GATEWAY_PROVIDER is required');
