@@ -310,6 +310,8 @@ test('teacher to budget to mobile generation and protected review, then archive'
       await expect(student.locator('.quote-line strong')).toContainText(String(points));
       await act(student, 'generate');
       const response = await request;
+      if (response.status() !== 202)
+        throw Error('Run failed ' + response.status() + ' ' + (await response.json()).code);
       expect(response.status()).toBe(202);
       const body = response.request().postDataJSON();
       expect(body.spaceId).toBe(space);
@@ -435,7 +437,18 @@ test('teacher to budget to mobile generation and protected review, then archive'
     const appeal = admin.locator('.appeals-item').filter({ hasText: appealReason });
     await appeal.getByRole('button', { name: c.appeals.acceptBtn }).click();
     await appeal.locator('textarea').fill(resolution);
+    const confirmed = admin.waitForResponse(
+      (r) => r.request().method() === 'POST' && /\/api\/v1\/appeals\/[^/]+\/resolve$/.test(r.url()),
+    );
     await appeal.getByRole('button', { name: c.appeals.resolveBtn }).click();
+    const completed = await confirmed;
+    expect(completed.status()).toBe(200);
+    expect(await completed.json()).toMatchObject({ status: 'RESOLVED', result: resolution });
+    await expect(appeal.locator('.appeals-pill.good')).toHaveText(c.appeals.statuses.RESOLVED);
+    await expect(appeal.locator('textarea')).toHaveCount(0);
+    await expect(
+      appeal.locator('.appeals-body-block').filter({ hasText: c.appeals.resultDisplayLabel }),
+    ).toContainText(resolution);
     await expect(appeal).toContainText(resolution);
     await student
       .locator('.appeals-panel')
@@ -444,6 +457,12 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await expect(student.locator('.appeals-item').filter({ hasText: appealReason })).toContainText(
       resolution,
     );
+    await expect(
+      student
+        .locator('.appeals-item')
+        .filter({ hasText: appealReason })
+        .locator('.appeals-pill.good'),
+    ).toHaveText(c.appeals.statuses.RESOLVED);
     await student.screenshot({ path: info.outputPath('student-appeal.png') });
     await student.locator('#billing-appeals summary').click();
     await student.locator('#filterSpace').selectOption(space);
@@ -533,6 +552,7 @@ test('TA registers a reserve request and the funded project exposes its shared b
   await page.locator('#points').fill('150');
   await page.locator('#why').fill('First project session');
   await confirm(page);
+  await expect(page.locator('dialog')).not.toBeVisible();
   await expect(page.locator('.member-avail')).toContainText('150');
   await leave();
   await signIn(page, 'STUDENT');
