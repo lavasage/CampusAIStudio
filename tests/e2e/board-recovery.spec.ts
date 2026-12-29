@@ -412,6 +412,61 @@ test('another student in the same course cannot read or receive an old tab draft
   await expect.poll(async () => (await read(p, f.path)).version).toBe(2);
   await verify(p, f, 'private first owner', 2);
 });
+for (const status of [403, 503]) {
+  test(
+    'stale tab keeps the draft alert distinct from a later run poll ' + status,
+    async ({ page: p, f, browser, baseURL }) => {
+      const incident = process.env.CAIS_E2E_INCIDENT;
+      expect(incident).toBeTruthy();
+      const path = '/api/v1/workflows/runs/' + incident;
+      const release = Promise.withResolvers<void>();
+      // The isolated incident is still pending. Deliver its next poll after the
+      // rejected draft, even if the test machine would normally reverse the order.
+      await p.route('**' + path, async (route) => {
+        await release.promise;
+        if (status === 403) {
+          const denied = await p.request.get(path);
+          expect(denied.status()).toBe(403);
+          await route.fulfill({ response: denied });
+        } else {
+          await route.fulfill({ status, json: { code: 'REQUEST_FAILED' } });
+        }
+      });
+      const other = await browser.newPage({ baseURL });
+      try {
+        await login(other, 'STUDENT', 'S2403');
+        await p.reload();
+        await open(p, f);
+        await p.context().addCookies(await other.context().cookies());
+        const reject = p.waitForResponse((r) => r.url().endsWith(f.path) && r.status() === 403);
+        await prompt(p).fill('old owner local only');
+        await act(p, 'savePrivate');
+        await reject;
+        await draftError(p, copy.errors.api.FORBIDDEN, copy.campus.boards.retrySave);
+        const polled = p.waitForResponse((r) => r.url().endsWith(path));
+        release.resolve();
+        const response = await polled;
+        expect(response.status()).toBe(status);
+        await response.finished();
+        expect(await read(other, f.path)).toBeNull();
+        await expect(prompt(p)).toHaveValue('old owner local only');
+        await expect(p.locator('#draft-notice')).toContainText(copy.errors.api.FORBIDDEN);
+        await expect(button(p, 'retryDraft')).toBeEnabled();
+        if (status === 403) {
+          await expect(p.locator('#toast')).toBeEmpty();
+          await expect(
+            p.getByRole('alert').filter({ hasText: copy.errors.api.FORBIDDEN }),
+          ).toHaveCount(1);
+        } else {
+          await expect(p.locator('#toast')).toHaveText(copy.errors.api.REQUEST_FAILED);
+        }
+      } finally {
+        release.resolve();
+        await other.close();
+      }
+    },
+  );
+}
 test('failed GET and new input recover via explicit retry without publishing', async ({
   page: p,
   f,

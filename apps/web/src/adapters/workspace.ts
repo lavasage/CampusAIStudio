@@ -1567,6 +1567,19 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       } catch (e) {
         polls.delete(id);
         pausedPolls.add(id);
+        // A changed session can deny both the save and this background poll.
+        // Keep the actionable alert, but still surface unrelated poll failures.
+        const draftError = boards.status(state.k, state.asgn)?.error;
+        if (
+          e instanceof RequestError &&
+          e.status === 403 &&
+          draftError instanceof RequestError &&
+          draftError.status === 403 &&
+          draftError.message === e.message &&
+          !dialog.open &&
+          $('draft-notice')?.hidden === false
+        )
+          return;
         failure(e);
       }
     };
