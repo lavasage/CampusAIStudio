@@ -1,8 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { COPY, formatCopy, type SessionUser } from '@campus-ai/shared';
 import type { BrandConfig } from '../brand.js';
 import { sanitizePublicIdentifier, type StudentIdentityView } from '../adapters/auth-contracts.js';
+import { formatDueAt } from '../adapters/contracts.js';
+import { isValidGuestName, type StudentInvitationItem } from '../adapters/admission-contracts.js';
 import { errorText, RequestError } from '../adapters/http.js';
+import { fetchStudentProjectOffers, respondStudentInvitation } from '../admission-actions.js';
 import { submitStudentIdentity } from '../auth-actions.js';
 import { getPendingInvite } from '../invite-context.js';
 import { AccountSecurityPanel } from '../components/AccountSecurityPanel.js';
@@ -10,6 +13,7 @@ import { Icon } from '../components/Icon.js';
 import './student-gate.css';
 
 const gateCopy = COPY.campus.studentGate;
+const invCopy = COPY.campus.invites;
 const STUDENT_NUMBER_RE = /^[A-Za-z0-9_-]{2,24}$/;
 
 export function StudentGate({
@@ -38,16 +42,54 @@ export function StudentGate({
   onExpired: () => void;
 }) {
   const [tab, setTab] = useState<'identity' | 'security'>('identity');
-  const [studentNumber, setStudentNumber] = useState(identity.studentNumber ?? '');
+  const [studentNumber, setStudentNumber] = useState(
+    sanitizePublicIdentifier(identity.studentNumber),
+  );
   const [name, setName] = useState(identity.name ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  // External project offers bound to current student's phone
+  const [offers, setOffers] = useState<StudentInvitationItem[]>([]);
+  const [offerNames, setOfferNames] = useState<Record<string, string>>({});
+  const [offerBusyCode, setOfferBusyCode] = useState('');
+  const [offerNotice, setOfferNotice] = useState('');
+  const [offerError, setOfferError] = useState('');
+  const [offerReloadTick, setOfferReloadTick] = useState(0);
+
+  const offerInFlight = useRef(false);
+  const onExpiredRef = useRef(onExpired);
+  onExpiredRef.current = onExpired;
+
   const pendingInvite = getPendingInvite();
+  const safeStudentNumber = sanitizePublicIdentifier(identity.studentNumber);
 
   useEffect(() => {
-    if (identity.studentNumber && !studentNumber) setStudentNumber(identity.studentNumber);
+    if (safeStudentNumber && !studentNumber) setStudentNumber(safeStudentNumber);
     if (identity.name && !name) setName(identity.name);
-  }, [identity.studentNumber, identity.name, studentNumber, name]);
+  }, [safeStudentNumber, identity.name, studentNumber, name]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchStudentProjectOffers(controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) {
+          setOffers(list.filter((item) => item.status === 'OPEN'));
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        if (
+          err instanceof RequestError &&
+          (err.status === 401 || err.code === 'ACCOUNT_DISABLED')
+        ) {
+          onExpiredRef.current();
+          return;
+        }
+        setOffers([]);
+      });
+    return () => controller.abort();
+  }, [identity.status, offerReloadTick]);
 
   const canEdit =
     identity.status === 'UNBOUND' ||
@@ -60,6 +102,42 @@ export function StudentGate({
       : identity.status === 'REJECTED' || identity.status === 'CONFLICT'
         ? 'err'
         : 'neutral';
+
+  async function handleOfferRespond(offer: StudentInvitationItem, accept: boolean) {
+    if (offerInFlight.current || offerBusyCode) return;
+    setOfferError('');
+    setOfferNotice('');
+    const guestNameValue = (offerNames[offer.code] ?? '').trim();
+    if (accept && !isValidGuestName(guestNameValue)) {
+      setOfferError(gateCopy.projectOfferNameInvalid);
+      return;
+    }
+    offerInFlight.current = true;
+    setOfferBusyCode(offer.code);
+    try {
+      const res = await respondStudentInvitation(
+        accept
+          ? { code: offer.code, accept: true, name: guestNameValue }
+          : { code: offer.code, accept: false },
+      );
+      if (accept && res.status === 'ACCEPTED') {
+        setOfferNotice(gateCopy.projectOfferAccepted);
+        onRefreshIdentity();
+        return;
+      }
+      setOfferNotice(gateCopy.projectOfferRejected);
+      setOfferReloadTick((n) => n + 1);
+    } catch (err) {
+      if (err instanceof RequestError && (err.status === 401 || err.code === 'ACCOUNT_DISABLED')) {
+        onExpiredRef.current();
+        return;
+      }
+      setOfferError(errorText(err));
+    } finally {
+      offerInFlight.current = false;
+      setOfferBusyCode('');
+    }
+  }
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -121,7 +199,10 @@ export function StudentGate({
             type="button"
             className="sec-ghost"
             disabled={refreshing}
-            onClick={onRefreshIdentity}
+            onClick={() => {
+              setOfferReloadTick((n) => n + 1);
+              onRefreshIdentity();
+            }}
           >
             {COPY.campus.refresh}
           </button>
@@ -147,6 +228,103 @@ export function StudentGate({
             <span>{formatCopy(gateCopy.pendingInviteCode, { code: pendingInvite })}</span>
             <small>{gateCopy.pendingInviteHint}</small>
           </div>
+        )}
+
+        {(offers.length > 0 || offerNotice || offerError) && (
+          <section className="sec-card" data-panel="project-offers">
+            <div className="gate-card-head">
+              <div>
+                <h2>{gateCopy.projectOffersTitle}</h2>
+                <p className="sec-muted">{gateCopy.projectOffersSubtitle}</p>
+              </div>
+              <span className="sec-pill good">{COPY.campus.project}</span>
+            </div>
+            {offerError && (
+              <p className="sec-banner err" role="alert">
+                {offerError}
+              </p>
+            )}
+            {offerNotice && (
+              <p className="sec-banner ok" role="status">
+                {offerNotice}
+              </p>
+            )}
+            {offers.length > 0 && (
+              <div className="panel-list">
+                {offers.map((offer) => (
+                  <article key={offer.id} className="panel-item">
+                    <div className="panel-item-head">
+                      <div className="panel-item-title">
+                        <strong>{offer.name}</strong>
+                        <span className="sec-pill">{COPY.campus.project}</span>
+                      </div>
+                      <span className="sec-pill good">{COPY.campus.admission.statuses.OPEN}</span>
+                    </div>
+                    <dl className="gate-summary">
+                      <div>
+                        <dt>{invCopy.ownerLabel}</dt>
+                        <dd>{offer.ownerName || COPY.campus.absent}</dd>
+                      </div>
+                      <div>
+                        <dt>{invCopy.quotaRuleLabel}</dt>
+                        <dd>{invCopy.quotaRules[offer.quotaRule]}</dd>
+                      </div>
+                      <div>
+                        <dt>{invCopy.expiresLabel}</dt>
+                        <dd>{formatDueAt(offer.expiresAt)}</dd>
+                      </div>
+                      {offer.identity && (
+                        <div>
+                          <dt>{invCopy.identityLabel}</dt>
+                          <dd>{offer.identity}</dd>
+                        </div>
+                      )}
+                      {offer.description && (
+                        <div>
+                          <dt>{invCopy.descriptionLabel}</dt>
+                          <dd>{offer.description}</dd>
+                        </div>
+                      )}
+                    </dl>
+                    <div className="panel-inline-form">
+                      <label className="sec-field">
+                        <span>{gateCopy.projectOfferNameLabel}</span>
+                        <input
+                          type="text"
+                          maxLength={25}
+                          value={offerNames[offer.code] ?? ''}
+                          placeholder={gateCopy.projectOfferNamePlaceholder}
+                          disabled={Boolean(offerBusyCode)}
+                          onChange={(e) => {
+                            setOfferNames((prev) => ({ ...prev, [offer.code]: e.target.value }));
+                            if (offerError) setOfferError('');
+                          }}
+                        />
+                      </label>
+                      <div className="panel-actions">
+                        <button
+                          type="button"
+                          className="sec-primary"
+                          disabled={Boolean(offerBusyCode)}
+                          onClick={() => void handleOfferRespond(offer, true)}
+                        >
+                          {gateCopy.projectOfferAccept}
+                        </button>
+                        <button
+                          type="button"
+                          className="sec-ghost danger-outline"
+                          disabled={Boolean(offerBusyCode)}
+                          onClick={() => void handleOfferRespond(offer, false)}
+                        >
+                          {gateCopy.projectOfferReject}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
         )}
 
         <nav className="gate-tabs" aria-label={gateCopy.title}>
@@ -182,16 +360,16 @@ export function StudentGate({
               {gateCopy.statusDescriptions[identity.status]}
             </p>
 
-            {(identity.studentNumber || identity.name || identity.reason) && (
+            {(safeStudentNumber || identity.name || identity.reason) && (
               <dl className="gate-summary">
                 <div>
                   <dt>{gateCopy.statusLabel}</dt>
                   <dd>{gateCopy.statuses[identity.status]}</dd>
                 </div>
-                {identity.studentNumber && (
+                {safeStudentNumber && (
                   <div>
                     <dt>{gateCopy.studentNumberLabel}</dt>
-                    <dd>{identity.studentNumber}</dd>
+                    <dd>{safeStudentNumber}</dd>
                   </div>
                 )}
                 {identity.name && (

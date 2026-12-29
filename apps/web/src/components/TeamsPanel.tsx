@@ -17,6 +17,7 @@ import {
   fetchSpaceTeams,
   joinSpaceTeam,
   leaveSpaceTeam,
+  renameSpaceTeam,
   setSpaceTeamLeader,
 } from '../admission-actions.js';
 
@@ -68,9 +69,11 @@ export function TeamsPanel({
   const [locked, setLocked] = useState(false);
   const [deadlineLocal, setDeadlineLocal] = useState('');
 
-  // Teacher auto-group & leader pickers
+  // Teacher auto-group, leader & rename state
   const [autoSize, setAutoSize] = useState('4');
   const [leaderPick, setLeaderPick] = useState<Record<string, string>>({});
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
 
   // Student create team form
   const [newTeamName, setNewTeamName] = useState('');
@@ -90,6 +93,8 @@ export function TeamsPanel({
     setNotice('');
     setError('');
     setNewTeamName('');
+    setRenamingId(null);
+    setRenameValue('');
   }, [spaceId]);
 
   useEffect(() => {
@@ -216,6 +221,30 @@ export function TeamsPanel({
       await setSpaceTeamLeader(spaceId, { userId, groupId });
       setNotice(teamCopy.leaderSaved);
       setReloadTick((n) => n + 1);
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function handleRename(groupId: string) {
+    if (busy || !isTeacher || !isActive) return;
+    setError('');
+    setNotice('');
+    const nextName = renameValue.trim();
+    if (!nextName) {
+      setError(teamCopy.renameRequired);
+      return;
+    }
+    setBusy('rename:' + groupId);
+    try {
+      await renameSpaceTeam(spaceId, { groupId, name: nextName });
+      setRenamingId(null);
+      setRenameValue('');
+      setNotice(teamCopy.renamed);
+      setReloadTick((n) => n + 1);
+      onWorkspaceRefresh();
     } catch (err) {
       handleError(err);
     } finally {
@@ -576,44 +605,102 @@ export function TeamsPanel({
                       )}
 
                       {isTeacher && isActive && (
-                        <div className="panel-actions team-teacher-actions">
-                          {activeMembers.length > 0 && (
-                            <div className="code-input-row team-leader-row">
-                              <select
-                                aria-label={teamCopy.setLeaderSelect}
-                                value={leaderPick[team.id] ?? team.leaderId ?? ''}
-                                disabled={Boolean(busy)}
-                                onChange={(e) =>
-                                  setLeaderPick((prev) => ({ ...prev, [team.id]: e.target.value }))
-                                }
-                              >
-                                <option value="">{teamCopy.setLeaderSelect}</option>
-                                {activeMembers.map((m) => (
-                                  <option key={m.userId} value={m.userId}>
-                                    {m.displayName} (
-                                    {sanitizePublicIdentifier(m.studentNumber, COPY.campus.absent)})
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                type="button"
-                                className="sec-ghost"
-                                disabled={Boolean(busy) || !(leaderPick[team.id] ?? '')}
-                                onClick={() => void handleSetLeader(team.id)}
-                              >
-                                {teamCopy.setLeaderBtn}
-                              </button>
+                        <>
+                          {renamingId === team.id && (
+                            <div className="panel-inline-form">
+                              <div className="code-input-row">
+                                <input
+                                  type="text"
+                                  maxLength={80}
+                                  value={renameValue}
+                                  placeholder={teamCopy.renamePlaceholder}
+                                  disabled={Boolean(busy)}
+                                  onChange={(e) => setRenameValue(e.target.value)}
+                                />
+                                <button
+                                  type="button"
+                                  className="sec-primary"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => void handleRename(team.id)}
+                                >
+                                  {teamCopy.renameSave}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sec-ghost"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => {
+                                    setRenamingId(null);
+                                    setRenameValue('');
+                                  }}
+                                >
+                                  {COPY.campus.cancel}
+                                </button>
+                              </div>
                             </div>
                           )}
-                          <button
-                            type="button"
-                            className="sec-ghost danger-outline"
-                            disabled={Boolean(busy)}
-                            onClick={() => void handleDissolve(team.id)}
-                          >
-                            {teamCopy.dissolve}
-                          </button>
-                        </div>
+                          <div className="panel-actions team-teacher-actions">
+                            {activeMembers.length > 0 && (
+                              <div className="code-input-row team-leader-row">
+                                <select
+                                  aria-label={teamCopy.setLeaderSelect}
+                                  value={leaderPick[team.id] ?? team.leaderId ?? ''}
+                                  disabled={Boolean(busy)}
+                                  onChange={(e) =>
+                                    setLeaderPick((prev) => ({
+                                      ...prev,
+                                      [team.id]: e.target.value,
+                                    }))
+                                  }
+                                >
+                                  <option value="">{teamCopy.setLeaderSelect}</option>
+                                  {activeMembers.map((m) => (
+                                    <option key={m.userId} value={m.userId}>
+                                      {m.displayName} (
+                                      {sanitizePublicIdentifier(
+                                        m.studentNumber,
+                                        COPY.campus.absent,
+                                      )}
+                                      )
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  className="sec-ghost"
+                                  disabled={Boolean(busy) || !(leaderPick[team.id] ?? '')}
+                                  onClick={() => void handleSetLeader(team.id)}
+                                >
+                                  {teamCopy.setLeaderBtn}
+                                </button>
+                              </div>
+                            )}
+                            <div className="panel-actions">
+                              {renamingId !== team.id && (
+                                <button
+                                  type="button"
+                                  className="sec-ghost"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => {
+                                    setRenamingId(team.id);
+                                    setRenameValue(team.name);
+                                    setError('');
+                                  }}
+                                >
+                                  {teamCopy.renameBtn}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="sec-ghost danger-outline"
+                                disabled={Boolean(busy)}
+                                onClick={() => void handleDissolve(team.id)}
+                              >
+                                {teamCopy.dissolve}
+                              </button>
+                            </div>
+                          </div>
+                        </>
                       )}
                     </article>
                   );
