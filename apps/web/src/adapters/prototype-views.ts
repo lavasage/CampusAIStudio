@@ -94,6 +94,11 @@ export function initialUI() {
     asgn: '',
     monitor: '',
     task: '',
+    gallerySpace: 'all',
+    galleryType: 'all',
+    galleryExpiry: 'all',
+    gallerySelected: false,
+    gallerySelection: new Set<string>(),
     tab: 'jobs',
     filter: 'all',
     query: '',
@@ -822,6 +827,144 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         '</div>',
       badge(summaryText, 'neutral'),
       'class-progress',
+    );
+  }
+  function gallery() {
+    const g = c.galleryTools;
+    const now = Date.now();
+    const expiry = (until?: string) => {
+      const left = Date.parse(until ?? '') - now;
+      return !Number.isFinite(left)
+        ? 'unknown'
+        : left <= 0
+          ? 'expired'
+          : left <= 7 * 86400000
+            ? 'soon'
+            : 'later';
+    };
+    const kinds: Record<string, string> = { image: c.image, audio: c.audio, video: c.video };
+    const all = records.flatMap((r) =>
+      assets(r).map(({ asset, model }) => ({
+        asset,
+        model,
+        r,
+        kind: mediaKind(asset) ?? '',
+        period: expiry(asset.retainUntil),
+      })),
+    );
+    const selected = all.filter((x) => ui.gallerySelection.has(x.asset.id));
+    const scoped = (ui.gallerySelected ? selected : all).filter(
+      ({ r, kind }) =>
+        (ui.gallerySpace === 'all' || r.space === ui.gallerySpace) &&
+        (ui.galleryType === 'all' || kind === ui.galleryType),
+    );
+    const visible = scoped.filter(
+      (x) => ui.galleryExpiry === 'all' || x.period === ui.galleryExpiry,
+    );
+    const periods = ['all', 'soon', 'expired', 'later', 'unknown'] as const;
+    const chips = periods
+      .map((period) => {
+        const count =
+          period === 'all' ? scoped.length : scoped.filter((x) => x.period === period).length;
+        if (period === 'unknown' && !count && ui.galleryExpiry !== period) return '';
+        return (
+          '<button class="ghost small" type="button" data-a="galleryExpiry" data-v="' +
+          period +
+          '" aria-pressed="' +
+          (ui.galleryExpiry === period) +
+          '">' +
+          esc(g[period]) +
+          ' <strong>' +
+          count +
+          '</strong></button>'
+        );
+      })
+      .join('');
+    const toolbar =
+      filters(
+        field(c.selectSpace, sel('gallerySpace', optionsSpace(true), ui.gallerySpace)) +
+          field(
+            g.media,
+            sel('galleryType', [['all', c.all], ...Object.entries(kinds)], ui.galleryType),
+          ),
+      ) +
+      '<div class="gallery-periods" role="group" aria-label="' +
+      esc(g.period) +
+      '">' +
+      chips +
+      btn(g.reset, 'galleryReset', '', 'ghost small') +
+      '</div>';
+    const tiles = visible
+      .map(({ asset, model, r, kind, period }) => {
+        const sp = data.items.find((item) => item.id === r.space);
+        const task = sp?.assignments.find((a) => a.id === r.assignmentId);
+        const ext = asset.contentType.split('/')[1];
+        const name =
+          asset.id + '.' + (!kind ? 'bin' : ext === 'jpeg' ? 'jpg' : ext === 'mpeg' ? 'mp3' : ext);
+        const label = (kinds[kind] ?? c.delivery) + ' · ' + modelName(model);
+        return (
+          '<article class="worktile" data-asset="' +
+          esc(asset.id) +
+          '">' +
+          (kind === 'image' ? media(asset, label) : '') +
+          '<div>' +
+          v.textCell(label, [spaceTitle(r.space), task?.title].filter(Boolean).join(' · ')) +
+          '<div class="gallery-metadata">' +
+          (asset.createdAt ? esc(formatDueAt(asset.createdAt)) + ' · ' : '') +
+          esc(asset.byteLength) +
+          ' B</div>' +
+          (period === 'unknown'
+            ? badge(g.unknown)
+            : '<div class="gallery-expiry">' +
+              esc(c.boards.retain + ' ' + formatDueAt(asset.retainUntil)) +
+              '</div>') +
+          (period === 'expired' || period === 'soon' ? badge(c.boards[period], 'warn') : '') +
+          actions(
+            runSubmitted(sp, r.id) ? badge(c.submittedWorkBadge, 'good') : '',
+            canSubmitManual(sp, r)
+              ? btn(c.submitWork, 'submitWork', r.space + '|' + r.id, 'btn small')
+              : '',
+            btn(c.preview, 'asset', asset.id, 'ghost small'),
+            '<a class="ghost small" href="' +
+              esc(assetUrl(asset.id)) +
+              '" download="' +
+              esc(name) +
+              '">' +
+              esc(c.download) +
+              '</a>',
+            '<label class="check-option"><input type="checkbox" data-gallery-id="' +
+              esc(asset.id) +
+              '" ' +
+              (ui.gallerySelection.has(asset.id) ? 'checked' : '') +
+              '>' +
+              esc(g.add) +
+              '</label>',
+          ) +
+          '</div></article>'
+        );
+      })
+      .join('');
+    return (
+      heading(
+        c.gallery,
+        actions(
+          btn(
+            ui.gallerySelected ? g.back : g.selected + ' (' + selected.length + ')',
+            'gallerySelected',
+            '',
+            'btn small',
+            !selected.length && !ui.gallerySelected,
+          ),
+          selected.length ? btn(g.clear, 'galleryClear', '', 'ghost small') : '',
+        ),
+      ) +
+      card(
+        ui.gallerySelected ? g.selected : c.artifacts,
+        toolbar +
+          '<div class="works">' +
+          (tiles || empty(!all.length ? c.noRuns : g.empty)) +
+          '</div>',
+      )
     );
   }
   function detail() {
@@ -1721,41 +1864,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           '</div>'
         );
       case 'gallery':
-        return (
-          heading(c.gallery) +
-          card(
-            c.artifacts,
-            '<div class="works">' +
-              (records
-                .flatMap((r) => {
-                  const sp = data.items.find((item) => item.id === r.space);
-                  const isSubmitted = runSubmitted(sp, r.id);
-                  const canManual = canSubmitManual(sp, r);
-                  return assets(r).map(
-                    ({ asset, model }) =>
-                      '<article class="worktile">' +
-                      (mediaKind(asset) === 'image' ? media(asset, modelName(model)) : '') +
-                      '<div>' +
-                      v.textCell(modelName(model), spaceTitle(r.space)) +
-                      actions(
-                        isSubmitted ? badge(c.submittedWorkBadge, 'good') : '',
-                        canManual
-                          ? btn(c.submitWork, 'submitWork', r.space + '|' + r.id, 'btn small')
-                          : '',
-                        btn(c.preview, 'asset', asset.id, 'ghost small'),
-                        '<a class="ghost small" href="' +
-                          esc(assetUrl(asset.id)) +
-                          '" download>' +
-                          esc(c.download) +
-                          '</a>',
-                      ) +
-                      '</div></article>',
-                  );
-                })
-                .join('') || empty(c.noRuns)) +
-              '</div>',
-          )
-        );
+        return gallery();
       case 'claims':
         return heading(c.claimsNav) + '<div id="identity-claims-host"></div>';
       case 'invites':
