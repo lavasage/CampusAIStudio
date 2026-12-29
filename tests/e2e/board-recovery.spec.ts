@@ -627,3 +627,149 @@ test('Chromium renderer crash recovers pending changes in the same tab', async (
   await fresh.goto('/');
   await verify(fresh, f, 'renderer recovery', 2);
 });
+
+test.describe('R1 independent draft regressions', () => {
+  test.use({ ownCourse: true });
+  for (const condition of ['delayed', '503']) {
+    test(
+      'protects saved work when sharing during the first read: ' + condition,
+      async ({ page: p, f }) => {
+        const release = Promise.withResolvers<void>();
+        const dialog = p.locator('dialog');
+        const confirm = dialog.locator('#workspace-form button[type=submit]');
+        await p.route(
+          '**' + f.path,
+          async (route) => {
+            if (condition === '503') return route.fulfill({ status: 503 });
+            const response = await route.fetch();
+            await release.promise;
+            await route.fulfill({ response });
+          },
+          { times: 1 },
+        );
+        try {
+          await enter(p, f);
+          if (condition === '503') await expect(button(p, 'retryDraft')).toBeVisible();
+          const share = button(p, 'shareBoard');
+          if ((await share.isVisible()) && (await share.isEnabled())) await act(p, 'shareBoard');
+        } finally {
+          release.resolve();
+        }
+        if (condition === '503') {
+          if ((await confirm.isVisible()) && (await confirm.isEnabled())) await confirm.click();
+          else if ((await button(p, 'retryDraft').isVisible()) && !(await dialog.isVisible()))
+            await act(p, 'retryDraft');
+          await idle(p);
+        }
+        await expect(prompt(p)).toHaveValue(prefill.draft);
+        // A stale confirmation must be invalidated or bound to the recovered document.
+        if ((await confirm.isVisible()) && (await confirm.isEnabled())) {
+          await confirm.click();
+          await idle(p);
+        }
+        const saved = await read(p, f.path);
+        const snapshots = await read(p, '/api/v1/spaces/' + f.space + '/teaching-snapshots');
+        expect.soft(saved.content).toMatchObject(prefill);
+        for (const snapshot of snapshots) expect.soft(snapshot.content).toMatchObject(prefill);
+        if ((await p.locator('#toast').textContent()) === copy.campus.boards.sent)
+          expect(snapshots).toHaveLength(1);
+        await p.reload();
+        await open(p, f);
+      },
+    );
+  }
+  test('saving A cannot silently route work for B to A', async ({ page: p, f }) => {
+    await open(p, f);
+    const release = Promise.withResolvers<void>(),
+      sent = Promise.withResolvers<void>();
+    await p.route(
+      '**' + f.path,
+      async (route) => {
+        const response = await route.fetch();
+        sent.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const task = p.locator('#assignPick');
+    try {
+      await prompt(p).fill('finish A');
+      await act(p, 'savePrivate');
+      await sent.promise;
+      if (await task.isEnabled()) await task.selectOption(f.other);
+    } finally {
+      release.resolve();
+    }
+    await idle(p);
+    if ((await task.inputValue()) !== f.other) await task.selectOption(f.other);
+    await expect(task).toHaveValue(f.other);
+    await expect.soft(prompt(p)).toHaveValue('');
+    await prompt(p).fill('B only');
+    await act(p, 'savePrivate');
+    await idle(p);
+    expect.soft((await read(p, f.path)).content.draft).toBe('finish A');
+    expect.soft((await read(p, f.path.replace(f.task, f.other)))?.content.draft).toBe('B only');
+  });
+  test('after reload and failed home logout, discard leaves the server revision unchanged', async ({
+    page: p,
+    f,
+  }) => {
+    await open(p, f);
+    await p.route('**' + f.path, (r) => r.abort());
+    await prompt(p).fill('unsaved pending');
+    await p.reload();
+    await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
+    await p.unroute('**' + f.path);
+    let attempts = 0;
+    await p.route('**' + f.path, async (r) => {
+      if (r.request().method() === 'POST' && ++attempts === 1) return r.fulfill({ status: 503 });
+      return r.continue();
+    });
+    await act(p, 'logout');
+    await expect(p.locator('dialog')).toContainText(copy.campus.boards.unsaved);
+    // Let a stray write triggered by the editor render arrive before choosing discard.
+    await p.waitForTimeout(1000);
+    expect.soft(attempts).toBe(1);
+    await act(p, 'discardExit');
+    await expect(loginButton(p)).toBeVisible();
+    await login(p, 'STUDENT');
+    expect.soft(attempts).toBe(1);
+    expect(await read(p, f.path)).toMatchObject({ version: 1, content: prefill });
+  });
+  test('choosing a remote document with no outputMode clears the abandoned mode', async ({
+    page: p,
+    f,
+  }) => {
+    const release = Promise.withResolvers<void>();
+    await p.route(
+      '**' + f.path,
+      async (r) => {
+        const response = await r.fetch();
+        await release.promise;
+        await r.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const mode = p.locator('#outputMode');
+    let initial = '';
+    let changed = '';
+    try {
+      await enter(p, f);
+      initial = await mode.inputValue();
+      changed = initial === 'vid' ? 'img' : 'vid';
+      await mode.selectOption(changed);
+    } finally {
+      release.resolve();
+    }
+    await expect(button(p, 'keepRemote')).toBeVisible();
+    await act(p, 'keepRemote');
+    await expect(prompt(p)).toHaveValue(prefill.draft);
+    expect.soft(await mode.inputValue()).toBe(initial);
+    await prompt(p).fill('text only');
+    await act(p, 'savePrivate');
+    await idle(p);
+    const doc = await read(p, f.path);
+    expect(doc.content.outputMode ?? initial).toBe(initial);
+  });
+});
