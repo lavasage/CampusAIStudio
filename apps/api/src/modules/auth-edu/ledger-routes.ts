@@ -1,3 +1,4 @@
+import { retentionDates } from './media.js';
 import type { PrismaClient } from '@prisma/client';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -526,7 +527,7 @@ export function registerLedgerRoutes(
                 status: true,
                 accountingFinalized: true,
                 assets: {
-                  select: { id: true, contentType: true, byteLength: true },
+                  select: { id: true, contentType: true, byteLength: true, createdAt: true },
                   orderBy: { id: 'asc' },
                 },
               },
@@ -547,7 +548,11 @@ export function registerLedgerRoutes(
                   (run.status === 'SUCCEEDED' &&
                     (actor.role !== 'STUDENT' || (orderFinalized && accountingFinalized)) &&
                     node.id === nodes.at(-1)?.id))
-                  ? assets.map((a) => ({ ...a, byteLength: String(a.byteLength) }))
+                  ? assets.map(({ createdAt, ...a }) => ({
+                      ...a,
+                      byteLength: String(a.byteLength),
+                      ...retentionDates(createdAt),
+                    }))
                   : [],
             })),
           }),
