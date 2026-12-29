@@ -12,6 +12,7 @@ import {
   AccountInputSchema,
   AccountSummarySchema,
   SchoolPolicySchema,
+  SpacePolicyResponseSchema,
   DefaultSchoolPolicy,
   ApiErrorSchema,
   IdResultSchema,
@@ -29,7 +30,7 @@ import { hashPassword } from './password.js';
 import { csvCell } from '../ledger/audit.js';
 import { lockSpace, lockActiveMember, requireAction, spaceReadScope } from './access.js';
 import { teacherSpace, completeExit } from './enrollment.js';
-import { supportsGatewayStep } from '../../adapters/ai-gateway/index.js';
+import { gatewayRoutes } from '../../adapters/ai-gateway/index.js';
 import { assignmentModels } from '../workflow/admission.js';
 import {
   lockMember,
@@ -311,7 +312,11 @@ export function registerSchoolControls(
   app.get(
     scoped + '/policy',
     {
-      schema: { ...secure, params: spaceParams, response: { 200: SchoolPolicySchema, ...errors } },
+      schema: {
+        ...secure,
+        params: spaceParams,
+        response: { 200: SpacePolicyResponseSchema, ...errors },
+      },
     },
     async (req) => {
       const a = await actor(req);
@@ -321,22 +326,15 @@ export function registerSchoolControls(
       >`SELECT b.policy FROM "Space" s JOIN "SemesterBudget" b ON b.id=s."semesterId" AND b."tenantId"=s."tenantId" WHERE s.id=${req.params.spaceId} AND s."tenantId"=${a.tenantId} AND ${spaceReadScope(a)}`;
       if (!row) denied();
       const base = SchoolPolicySchema.parse(row.policy ?? DefaultSchoolPolicy);
+      const routes = gatewayRoutes(process.env);
+      if (!routes) return base;
       for (const model of MODEL_CATALOG) {
-        if (
-          model.id === 'none' ||
-          supportsGatewayStep(process.env, { modelId: model.id, quantity: 1 }) ||
-          supportsGatewayStep(process.env, {
-            modelId: model.id,
-            quantity: 1,
-            referenceAssetId: 'selection',
-          })
-        )
-          continue;
+        if (model.id === 'none' || routes.some((route) => route.modelId === model.id)) continue;
         const conf = base.models.find((m) => m.modelId === model.id);
         if (conf) conf.enabled = false;
         else base.models.push({ modelId: model.id, enabled: false });
       }
-      return base;
+      return { ...base, gatewayRoutes: routes };
     },
   );
   app.post(

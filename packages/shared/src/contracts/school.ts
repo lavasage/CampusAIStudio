@@ -73,6 +73,21 @@ export const SchoolPolicySchema = z
       new Set(p.stages.map((s) => s.name)).size === p.stages.length &&
       !p.models.some((m) => m.modelId === 'none' && m.unitPoints !== undefined),
   );
+// Available to an authorized member only. This response field is never a policy write.
+export const GatewayRoutesSchema = z.array(
+  z
+    .object({
+      modelId,
+      reference: z.boolean(),
+      maxQuantity: positive.max(100),
+      resolutions: z.string().min(1).max(32).array(),
+      durations: positive.array(),
+    })
+    .strict(),
+);
+export const SpacePolicyResponseSchema = SchoolPolicySchema.innerType().extend({
+  gatewayRoutes: GatewayRoutesSchema.optional(),
+});
 export type SchoolPolicy = z.infer<typeof SchoolPolicySchema>;
 export const DefaultSchoolPolicy: SchoolPolicy = {
   version: 'baseline',

@@ -360,3 +360,60 @@ it('shares a daily cap across assignments, with independent students, spaces and
   expect((await json(request(p, c.path))).dailyRunLimit).toBeUndefined();
   await invariant(db, a);
 }, 40000);
+
+it('opens and revokes final models without repricing a prior receipt', async () => {
+  const { db } = fixture,
+    a = await school(db, 'STAGES'),
+    c = await space(db, a, 'PROJECT', 5000),
+    p = a.students[0]!;
+  const url = '/semesters/' + a.semesterId + '/policy',
+    edit = c.path + '/assignments/' + c.assignmentId + '/update';
+  const policy = {
+    ...DefaultSchoolPolicy,
+    version: 'art1',
+    models: [
+      {
+        modelId: video,
+        enabled: true,
+        unitPoints: 21,
+        resolutions: ['720p', '1080p'],
+        maxSeconds: 10,
+      },
+    ],
+    stages: [
+      { name: 'Draft', allowedModelIds: [image] },
+      { name: 'Final', allowedModelIds: [image, video] },
+    ],
+  };
+  await json(request(a.admin, url, { previousVersion: 'baseline', policy }));
+  await json(request(a.teacher, edit, { stage: 'Draft' }));
+  const step = { modelId: video, quantity: 1, resolution: '720p', durationSeconds: 5 },
+    clip = { ...c.input, steps: [step] };
+  expect(await json(submit(p, clip, 'draft'), 409)).toEqual({ code: 'MODEL_NOT_ALLOWED' });
+  await json(
+    request(a.teacher, edit, { stage: 'Final', limits: { maxSeconds: 5, resolutions: ['720p'] } }),
+  );
+  for (const [name, delta, error] of [
+    ['duration', { durationSeconds: 10 }, 'DURATION_LIMIT'],
+    ['resolution', { resolution: '1080p' }, 'RESOLUTION_LIMIT'],
+    ['too-long', { durationSeconds: 15 }, 'UNSUPPORTED_DURATION'],
+  ] as const)
+    expect(await json(submit(p, { ...clip, steps: [{ ...step, ...delta }] }, name), 409)).toEqual({
+      code: error,
+    });
+  const receipt = await json(submit(p, clip, 'granted'), 202);
+  expect(receipt.frozenPoints).toBe(21);
+  await json(
+    request(a.admin, url, {
+      previousVersion: 'art1',
+      policy: { ...policy, version: 'art2', models: [{ ...policy.models[0], unitPoints: 42 }] },
+    }),
+  );
+  await json(request(a.teacher, edit, { stage: 'Draft', limits: null }));
+  expect(await json(submit(p, clip, 'revoked'), 409)).toEqual({ code: 'MODEL_NOT_ALLOWED' });
+  expect(await json(submit(p, clip, 'granted'), 202)).toEqual(receipt);
+  expect(
+    (await db.workflowRun.findUniqueOrThrow({ where: { id: receipt.runId } })).intentSnapshot,
+  ).toMatchObject({ priceVersion: 'art1', stage: 'Final', steps: [{ ...step, unitPoints: 21 }] });
+  await invariant(db, a);
+}, 30000);

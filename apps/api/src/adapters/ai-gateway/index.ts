@@ -42,6 +42,20 @@ function providerKind(env: NodeJS.ProcessEnv): AiGatewayProviderKind {
   return 'mock';
 }
 
+export function gatewayRoutes(env: NodeJS.ProcessEnv) {
+  if (resolveAiGatewayProvider(env) === 'mock') return undefined;
+  return Array.from(configuredModels(env), ([key, binding]) => {
+    const [id, ability] = key.split(':');
+    return {
+      modelId: id!,
+      reference: ability!.startsWith('image-'),
+      maxQuantity: binding.maxQuantity ?? 1,
+      resolutions: binding.resolutions ?? [],
+      durations: binding.durations ?? [],
+    };
+  });
+}
+
 export function supportsGatewayStep(env: NodeJS.ProcessEnv, step: GatewayStep): boolean {
   const entry = MODEL_CATALOG.find((m) => m.id === step.modelId);
   const reference = step.referenceAssetId !== undefined;

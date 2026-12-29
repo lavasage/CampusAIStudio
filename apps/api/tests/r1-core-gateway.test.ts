@@ -1,6 +1,7 @@
 import { afterEach, it, expect, vi } from 'vitest';
 import {
   createAiProviderAdapter,
+  gatewayRoutes,
   resolveAiGatewayProvider,
   supportsGatewayStep,
   VolcengineArkAdapter,
@@ -24,6 +25,16 @@ const env = {
     [clip + ':image-to-video']: 'ep-i2v',
   }),
 };
+it('publishes only per-mode limits, without endpoints or credentials', () => {
+  const routes = gatewayRoutes(env);
+  expect(routes).toEqual([
+    { modelId: photo, reference: false, resolutions: ['2K'], durations: [], maxQuantity: 2 },
+    { modelId: photo, reference: true, resolutions: [], durations: [], maxQuantity: 1 },
+    { modelId: clip, reference: false, resolutions: ['720p'], durations: [5], maxQuantity: 1 },
+    { modelId: clip, reference: true, resolutions: [], durations: [], maxQuantity: 1 },
+  ]);
+  expect(gatewayRoutes({ NODE_ENV: 'test' })).toBeUndefined();
+});
 const request = {
   tenantId: 't',
   spaceId: 's',
