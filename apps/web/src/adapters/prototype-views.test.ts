@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { COPY, formatCopy, type CampusRun, type SessionUser } from '@campus-ai/shared';
 import { c, type CampusData, type Space } from './campus-data.js';
 import { initialUI, ledgerFilters, presentation, type Page } from './prototype-views.js';
@@ -532,4 +532,62 @@ it('forbids CSV roster import on projects while preserving members and targeted 
   expect(studentHome).toContain(c.project);
   expect(studentHome).not.toContain('class="spacecode">db-proj-cuid-987654<');
   expect(studentHome).not.toContain('class="spacecode">db-course-cuid-123456<');
+});
+
+it('B2 gallery filters by exact expiry, scope and media while preserving original file identity', () => {
+  const now = Date.parse('2026-12-31T18:10:00.000Z');
+  const until = (delta: number) => new Date(now + delta).toISOString();
+  const week = 7 * 86400000;
+  const make = (id: string, contentType: string, delta: number) => ({
+    id,
+    contentType,
+    byteLength: '321',
+    retainUntil: until(delta),
+  });
+  const node = run.nodes[0]!;
+  const media = [
+    make('old', 'video/mp4', 0),
+    make('soon', 'image/png', week),
+    make('later', 'audio/wav', week + 1),
+  ];
+  const here = { ...space, runs: [{ ...run, nodes: [{ ...node, assets: media }] }] };
+  const there = {
+    ...space,
+    id: 'project',
+    name: 'Project',
+    runs: [{ ...run, id: 'next', nodes: [{ ...node, assets: [make('other', 'image/png', 1)] }] }],
+  };
+  const ui = {
+    ...state('gallery'),
+    gallerySpace: 'all',
+    galleryType: 'all',
+    galleryExpiry: 'all',
+    gallerySelection: new Set(['old', 'missing']),
+    gallerySelected: false,
+  };
+  const html = () => presentation(student, ui, { ...data, items: [here, there] }).page();
+  const files = () =>
+    [...html().matchAll(/href="\/api\/v1\/assets\/([^/]+)\/content"/g)].map((m) => m[1]).sort();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    expect(files()).toEqual(['later', 'old', 'other', 'soon']);
+    expect(html()).toContain('2027/01/01');
+    ui.galleryExpiry = 'soon';
+    expect(files()).toEqual(['other', 'soon']);
+    ui.gallerySpace = space.id;
+    expect(files()).toEqual(['soon']);
+    ui.galleryType = 'audio';
+    expect(files()).toEqual([]);
+    ui.galleryExpiry = 'later';
+    expect(files()).toEqual(['later']);
+    ui.galleryExpiry = 'expired';
+    ui.galleryType = 'video';
+    expect(files()).toEqual(['old']);
+    ui.gallerySelected = true;
+    ui.galleryExpiry = ui.galleryType = 'all';
+    expect(files()).toEqual(['old']);
+    expect(html()).not.toContain('missing');
+  } finally {
+    clock.mockRestore();
+  }
 });

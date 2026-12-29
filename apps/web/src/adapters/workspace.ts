@@ -538,9 +538,14 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         for (const run of space.runs)
           if (!terminal(run.status) && !pausedPolls.has(run.id)) poll(run.id);
   }
+  function resetGallery(selected = false) {
+    state.galleryType = state.gallerySpace = state.galleryExpiry = 'all';
+    state.gallerySelected = selected;
+  }
   function go(page: Page, k?: string, a?: string) {
     dialog.close();
     if (k) draftFor(k, a);
+    if (page === 'gallery') resetGallery();
     state.page = page;
     state.query = '';
     state.studentFilter = '';
@@ -2138,6 +2143,19 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'work':
         openReview(value);
         return;
+      case 'galleryExpiry':
+        state.galleryExpiry = value;
+        break;
+      case 'gallerySelected':
+        resetGallery(!state.gallerySelected);
+        break;
+      case 'galleryReset':
+        resetGallery(state.gallerySelected);
+        break;
+      case 'galleryClear':
+        state.gallerySelection.clear();
+        resetGallery();
+        break;
       case 'sharedWorks': {
         if (!s || value !== s.id) return;
         const list = await api(spacePath(s) + '/shared-assets', SharedAssetsSchema, { signal });
@@ -2402,9 +2420,20 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     'change',
     (e) => {
       const el = e.target as HTMLInputElement;
+      if (el.dataset.galleryId && state.page === 'gallery') {
+        const id = el.dataset.galleryId;
+        if (el.checked) state.gallerySelection.add(id);
+        else state.gallerySelection.delete(id);
+        render();
+        for (const option of main.querySelectorAll<HTMLInputElement>('[data-gallery-id]'))
+          if (option.dataset.galleryId === id) option.focus({ preventScroll: true });
+        return;
+      }
       void dispatch(async () => {
         switch (el.id) {
           case 'termPick':
+            state.gallerySelection.clear();
+            resetGallery();
             term = el.value;
             await refresh();
             return;
@@ -2427,6 +2456,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             break;
           case 'filter':
           case 'monitor':
+          case 'gallerySpace':
+          case 'galleryType':
           case 'accountRoleFilter':
           case 'accountStatusFilter':
           case 'filterSpace':
