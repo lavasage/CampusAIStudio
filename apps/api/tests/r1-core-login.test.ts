@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { hashPassword } from '../src/modules/auth-edu/password.js';
-import { takeTestCode } from '../src/modules/auth-edu/verification.js';
+import {
+  takeTestCode,
+  challenge,
+  verificationConfig,
+} from '../src/modules/auth-edu/verification.js';
 import { lookup, requireContact } from '../src/modules/auth-edu/auth-security.js';
 import { createTestDatabase } from './database.js';
 import { school, type School } from './ledger-fixture.js';
@@ -207,3 +211,34 @@ it('separates login and reset codes, enforces expiry and attempts, and accepts a
     await database.db.session.count({ where: { tenantId: s.tenantId, userId: me.userId } }),
   ).toBe(2);
 });
+
+it('keeps the public login acknowledgment uniform on a channel budget stop and a delivery error', async () => {
+  const phone = '13900008042',
+    other = '13900008043';
+  await register(phone);
+  const config = verificationConfig(process.env);
+  let sent = 0;
+  config.SMS!.send = async () => {
+    sent++;
+    return 'providerErrors';
+  };
+  for (const limit of [0, 10000]) {
+    config.SMS!.limit = limit;
+    for (const contact of [phone, other]) {
+      await resend(contact);
+      expect(
+        await challenge(
+          database.db,
+          config,
+          s.tenantId,
+          requireContact(contact),
+          'LOGIN',
+          '127.0.0.1',
+        ),
+      ).toEqual({ sent: true });
+      expect(takeTestCode(contact, 'LOGIN')).toBeUndefined();
+    }
+    expect(sent).toBe(limit ? 1 : 0);
+  }
+  expect((await verify(phone, '000000')).statusCode).toBe(400);
+}, 30000);

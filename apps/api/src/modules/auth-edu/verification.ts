@@ -224,14 +224,14 @@ export async function challenge(
     consumedAt: null,
     sent: false,
   };
-  await db.$transaction(async (tx) => {
+  const deliver = await db.$transaction(async (tx) => {
     await admit(tx, tenantId, 'otp-source:' + lookup(source), 3600, config.source);
     await admit(tx, tenantId, 'otp-contact:' + contactHash, 3600, config.contact);
     await admit(tx, tenantId, 'otp-owner:' + (owner?.id ?? contactHash), 3600, config.account);
     await admit(tx, tenantId, 'otp-cooldown:' + contactHash + ':' + purpose, config.resend, 1);
     // Unknown / disabled phones receive the same public acknowledgment and
     // cooldown. No billable request or usable proof is created for them.
-    if (purpose === 'LOGIN' && !owner) return;
+    if (purpose === 'LOGIN' && !owner) return false;
     await tx.verificationStat.upsert({
       where,
       create: key,
@@ -245,7 +245,11 @@ export async function challenge(
       },
       data: { requested: { increment: 1 }, costMicros: { increment: route.price } },
     });
-    if (!allowed.count) throw new ApiError(429, 'RATE_LIMITED');
+    if (!allowed.count) {
+      // The public login challenge must not disclose whether this number is bound.
+      if (purpose === 'LOGIN') return false;
+      throw new ApiError(429, 'RATE_LIMITED');
+    }
     const challengeKey = { tenantId_contactHash_purpose_subject: scope };
     const prior = await tx.verificationChallenge.findUnique({ where: challengeKey });
     // Even a coincidental draw of the same six digits must not revive the previous proof.
@@ -261,8 +265,9 @@ export async function challenge(
       create: { ...scope, ...payload },
       update: payload,
     });
+    return true;
   });
-  if (purpose === 'LOGIN' && !owner) return { sent: true as const };
+  if (!deliver) return { sent: true as const };
   const outcome = await route.send({
     channel,
     purpose,
@@ -280,7 +285,7 @@ export async function challenge(
     });
     return !!current.count;
   });
-  if (outcome !== 'sent') throw new ApiError(503, 'DELIVERY_UNAVAILABLE');
+  if (outcome !== 'sent' && purpose !== 'LOGIN') throw new ApiError(503, 'DELIVERY_UNAVAILABLE');
   if (active && config.inboxEnabled && canReadInbox() && loopback.has(source)) {
     const k = inboxKey(contact.address, purpose);
     const message = { code, expires: expiresAt.getTime() };
