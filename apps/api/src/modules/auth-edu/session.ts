@@ -130,7 +130,7 @@ export async function login(
       900,
       setting(process.env, 'CAS_LOGIN_LIMIT', 8),
     );
-    return [sourceKey, accountKey];
+    return { sourceKey, accountKey };
   });
   const matches = await verifyPassword(input.password, expected);
   if (!matches || !userId) {
@@ -172,11 +172,13 @@ export async function login(
       await appendAudit(tx, 'AUTH_CHANNEL_DENIED', traceId, tenantId, userId, channel);
       return channel === 'ops' ? 'CAMPUS_CHANNEL_REQUIRED' : 'OPS_CHANNEL_REQUIRED';
     }
-    for (const key of reserved)
-      await tx.securityBucket.updateMany({
-        where: { ...key, used: { gt: 0 } },
-        data: { used: { decrement: 1 } },
-      });
+    // A valid login clears this account's failures, never those of a shared campus IP.
+    // Match the exact reservation window in case it rolled over during password verification.
+    await tx.securityBucket.updateMany({
+      where: { ...reserved.sourceKey, used: { gt: 0 } },
+      data: { used: { decrement: 1 } },
+    });
+    await tx.securityBucket.deleteMany({ where: reserved.accountKey });
     return issueSession(
       tx,
       {
