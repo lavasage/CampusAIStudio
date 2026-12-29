@@ -32,7 +32,12 @@ import {
   type SpaceGroupItem,
   type SpacePolicy,
 } from './contracts.js';
-import { buildStepSpecs, computeStepQuote, isModelAllowedForAssignment } from './policy.js';
+import {
+  buildStepSpecs,
+  computeStepQuote,
+  isModelAllowedForAssignment,
+  gatewayRoute,
+} from './policy.js';
 
 function isOptionalEndpointError(error: unknown) {
   return (
@@ -244,7 +249,15 @@ export const modules = [
 
 export function createDraft(assignment?: Assignment, policy: SpacePolicy = DEFAULT_SPACE_POLICY) {
   const allowed = MODEL_CATALOG.filter((m) => isModelAllowedForAssignment(m, assignment, policy));
-  const model = (cat: Category) => allowed.find((m) => m.category === cat)?.id ?? '';
+  const model = (cat: Category) =>
+    (
+      allowed.find((m) => m.category === cat && gatewayRoute(policy, m.id, false)) ??
+      allowed.find((m) => m.category === cat)
+    )?.id ?? '';
+  const single = policy.gatewayRoutes !== undefined;
+  const primary =
+    allowed.find((m) => gatewayRoute(policy, m.id, false))?.category ??
+    (model('img') ? 'img' : 'vid');
   return {
     draft: '',
     shots: ['', '', '', ''],
@@ -256,10 +269,10 @@ export function createDraft(assignment?: Assignment, policy: SpacePolicy = DEFAU
     soundtrack: c.ambience,
     studioMod: 'canvas',
     node: 'img',
-    modelGroup: 'img' as Category,
+    modelGroup: (single ? primary : 'img') as Category,
     previewStep: 0,
     source: '',
-    outputMode: 'all',
+    outputMode: single ? primary : 'all',
     referenceAssetId: '',
     imgModel: model('img'),
     vidModel: model('vid'),
@@ -288,7 +301,7 @@ function draftSteps(
       {
         modelId,
         quantity: 1,
-        ...buildStepSpecs(modelId, selected, assignment, policy),
+        ...buildStepSpecs(modelId, selected, assignment, policy, !!draft.referenceAssetId),
         ...(draft.referenceAssetId ? { referenceAssetId: draft.referenceAssetId } : {}),
       },
     ];

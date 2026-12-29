@@ -22,6 +22,14 @@ export function boardContent(d: Draft) {
     ratio,
     narration,
     soundtrack,
+    outputMode: d.outputMode,
+    referenceAssetId: d.referenceAssetId,
+    imgModel: d.imgModel,
+    vidModel: d.vidModel,
+    audModel: d.audModel,
+    imgResolution: d.imgResolution,
+    vidResolution: d.vidResolution,
+    vidDuration: d.vidDuration,
   });
 }
 
@@ -117,6 +125,20 @@ export async function teachingSnapshots(space: string, signal: AbortSignal) {
           content.camera,
           content.narration,
           content.soundtrack,
+          content.outputMode ? labels[content.outputMode] : '',
+          content.outputMode === 'vid'
+            ? ''
+            : [content.imgModel, content.imgResolution].filter(Boolean).join(' '),
+          content.outputMode === 'img'
+            ? ''
+            : [
+                content.vidModel,
+                content.vidResolution,
+                content.vidDuration ? content.vidDuration + ' s' : '',
+              ]
+                .filter(Boolean)
+                .join(' '),
+          content.referenceAssetId ? labels.ref : '',
         ].filter(Boolean);
         return (
           '<details class="board-version"><summary>' +

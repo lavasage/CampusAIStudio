@@ -40,6 +40,76 @@ describe('space policy pricing, whitelist and spec matching', () => {
     }
   });
 
+  it('limits single-image and video modes to configured reference bindings, supported specs and quoted prices', () => {
+    const photo = 'seedream-5.5',
+      clip = 'seedance-2.0-mini';
+    const policy: SpacePolicy = {
+      ...DEFAULT_SPACE_POLICY,
+      models: [
+        { modelId: photo, enabled: true, unitPoints: 12 },
+        {
+          modelId: clip,
+          enabled: true,
+          unitPoints: 98,
+          maxSeconds: 10,
+          resolutions: ['480p', '720p', '1080p'],
+        },
+      ],
+      gatewayRoutes: [false, true].flatMap((reference) => [
+        { modelId: photo, reference, maxQuantity: 1, durations: [], resolutions: [] },
+        {
+          modelId: clip,
+          reference,
+          maxQuantity: 1,
+          durations: reference ? [5] : [5, 10],
+          resolutions: ['720p'],
+        },
+      ]),
+    };
+    const draft = { ...createDraft(baseAssignment, policy), draft: 'Courtyard' };
+    expect(draft.outputMode).toBe('img');
+    expect(effectiveModelSpecs(clip, baseAssignment, policy, true).allowedResolutions).toEqual([
+      '720p',
+    ]);
+    for (const mode of ['img', 'vid']) {
+      for (const ref of ['', 'reference-id']) {
+        const video = mode === 'vid',
+          options = video ? { vidResolution: '720p', vidDuration: '5' } : {};
+        const d = { ...draft, ...options, outputMode: mode, referenceAssetId: ref };
+        const order = generationIntent('sp-1', baseAssignment, d, policy);
+        expect(order.steps).toEqual([
+          {
+            modelId: video ? clip : photo,
+            quantity: 1,
+            ...(video ? { resolution: '720p', durationSeconds: 5 } : {}),
+            ...(ref ? { referenceAssetId: ref } : {}),
+          },
+        ]);
+        expect(order.board).toMatchObject({ outputMode: mode, referenceAssetId: ref });
+        expect(quote(d, baseAssignment, policy).points).toBe(video ? 98 : 12);
+        expect(
+          safeQuote(d, baseAssignment, {
+            ...policy,
+            gatewayRoutes: policy.gatewayRoutes!.filter((route) => route.reference !== !!ref),
+          }).error,
+        ).toBe('GATEWAY_UNAVAILABLE');
+      }
+    }
+    const video = { ...draft, outputMode: 'vid', referenceAssetId: 'reference-id' };
+    expect(safeQuote({ ...video, vidDuration: '10' }, baseAssignment, policy).error).toBe(
+      'SPEC_NOT_ALLOWED',
+    );
+    expect(safeQuote({ ...video, vidResolution: '1080p' }, baseAssignment, policy).error).toBe(
+      'SPEC_NOT_ALLOWED',
+    );
+    expect(safeQuote(video, { ...baseAssignment, limits: { maxSeconds: 5 } }, policy).error).toBe(
+      'SPEC_NOT_ALLOWED',
+    );
+    expect(safeQuote({ ...draft, outputMode: 'all' }, baseAssignment, policy).error).toBe(
+      'GATEWAY_UNAVAILABLE',
+    );
+  });
+
   it('applies policy unitPoints for display quote without sending prices to backend', () => {
     const policy: SpacePolicy = {
       ...DEFAULT_SPACE_POLICY,

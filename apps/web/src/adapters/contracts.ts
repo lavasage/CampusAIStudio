@@ -4,6 +4,7 @@ import {
   COPY,
   CreateSpaceSchema,
   HealthResponseSchema,
+  GatewayRoutesSchema,
   IdentifierSchema,
   IdResultSchema,
   MemberChangeSchema,
@@ -189,6 +190,7 @@ export const SpacePolicySchema = IdResultSchema.omit({ id: true })
     stopPercent: nonNegativeInt.min(1).max(98),
     models: PolicyModelSchema.array(),
     stages: PolicyStageSchema.array(),
+    gatewayRoutes: GatewayRoutesSchema.optional(),
   })
   .passthrough();
 

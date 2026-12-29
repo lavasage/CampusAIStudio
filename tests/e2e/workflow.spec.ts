@@ -41,6 +41,11 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await confirm(teacher);
     const { id: space } = await (await made).json();
     await expect(teacher.locator('#main')).toHaveAttribute('data-page', 'detail');
+    await act(teacher, 'dailyLimit');
+    await teacher.locator('#dailyLimit').fill('5');
+    await confirm(teacher);
+    await expect(teacher.locator('dialog')).not.toBeVisible();
+    await expect(teacher.locator('#main')).toContainText(c.spaceDaily + '5');
     await act(teacher, 'publish');
     await teacher.locator('#title').fill(assignment);
     await confirm(teacher);
@@ -48,6 +53,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     const anotherAssignment = 'Editing ' + title;
     await act(teacher, 'publish');
     await teacher.locator('#title').fill(anotherAssignment);
+    await teacher.locator('#manualSubmission').check();
     await confirm(teacher);
     await expect(teacher.getByRole('heading', { name: anotherAssignment })).toBeVisible();
     await act(teacher, 'nav', 'members');
@@ -56,6 +62,11 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await confirm(teacher);
     await expect(teacher.locator('.member-row')).toHaveCount(2);
     await expect(teacher.locator('.member-id .spacecode')).toHaveText(['S2401', 'S2402']);
+    const author = teacher.locator('.member-row').filter({ hasText: 'S2401' });
+    await author.locator('[data-a=assignGroup]').click();
+    await teacher.locator('#groupName').fill('Camera');
+    await confirm(teacher);
+    await expect(author).toContainText('Camera');
     await signIn(admin, 'SCHOOL_ADMIN');
     await act(admin, 'nav', 'wallet');
     await admin.locator('#spacePick').selectOption(space);
@@ -104,6 +115,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await student.locator('#prompt').fill('A sunlit courtyard');
     await expect(student.locator('.quote-line strong')).toContainText('287');
     await expect(student.locator('.billing-space')).toHaveText(title);
+    await expect(student.locator('.assignment-brief')).toContainText(c.spaceDaily + ' · 5');
     await act(student, 'savePrivate');
     await expect(student.locator('#toast')).toContainText(c.boards.saved);
     await student.reload();
@@ -143,6 +155,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await expect(student.locator('#toast')).toContainText('313');
     await expect(student.locator('#main')).toContainText(c.runStatus.SUCCEEDED, { timeout: 60000 });
     await act(student, 'asset');
+    await expect(student.locator('dialog')).toContainText(c.boards.retain);
     const image = student.locator('dialog img');
     await expect(image).toBeVisible();
     expect(
@@ -229,6 +242,20 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await expect(teacher.locator('#comment')).toHaveValue('Light and shadow');
     await expect(teacher.locator('#recommend')).toBeChecked();
     await act(teacher, 'close');
+    await act(student, 'shareGroup');
+    await confirm(student);
+    await expect(student.locator('dialog')).not.toBeVisible();
+    await act(student, 'nav', 'spaces');
+    await act(student, 'space', space);
+    await act(student, 'sharedWorks');
+    await expect(student.locator('#sharedResults')).toContainText(assignment);
+    await student.locator('#mediaType').selectOption('audio');
+    await expect(student.locator('#sharedResults')).toContainText(c.boards.noMatch);
+    await student.locator('#mediaType').selectOption('image');
+    await expect(student.locator('#sharedResults a[download]')).toHaveAttribute('href', url!);
+    await expect(student.locator('#sharedResults')).toContainText(c.boards.retain);
+    await expect(student.locator('#sharedResults img')).toBeVisible();
+    await student.screenshot({ path: info.outputPath('shared-image-390.png') });
     await act(student, 'close');
     // A navigation selected during a slow refresh must reach its destination.
     let releaseRead!: () => void;
@@ -256,6 +283,68 @@ test('teacher to budget to mobile generation and protected review, then archive'
       .locator('[data-a=work]')
       .click();
     await expect(student.locator('dialog')).toContainText('Light and shadow');
+    await act(student, 'close');
+    const reopen = async () => {
+      await act(student, 'nav', 'spaces');
+      await act(student, 'space', space);
+      await expect(student.locator('#main')).toHaveAttribute('data-page', 'detail');
+      await expect(student.locator('#main h1')).toHaveText(title);
+      await student
+        .locator('.asgn-card')
+        .filter({ hasText: anotherAssignment })
+        .locator('[data-a=launch]')
+        .click();
+      await expect(student.locator('#prompt')).toBeVisible();
+    };
+    const runSingle = async (points: number, balance: number, referenceAssetId?: string) => {
+      const request = student.waitForResponse(
+        (r) => r.url().endsWith('/workflows/runs') && r.request().method() === 'POST',
+      );
+      await expect(student.locator('.billing-space')).toHaveText(title);
+      await expect(student.locator('.quote-line strong')).toContainText(String(points));
+      await act(student, 'generate');
+      const response = await request;
+      expect(response.status()).toBe(202);
+      const body = response.request().postDataJSON();
+      expect(body.spaceId).toBe(space);
+      expect(body.steps).toEqual([
+        {
+          modelId: referenceAssetId ? 'seedance-2.0-mini' : 'seedream-5.5',
+          quantity: 1,
+          ...(referenceAssetId ? { referenceAssetId } : {}),
+        },
+      ]);
+      expect(await response.json()).toMatchObject({
+        frozenPoints: points,
+        availablePoints: String(balance),
+      });
+      await expect(student.locator('#main')).toHaveAttribute('data-page', 'task');
+      await expect(student.locator('#main')).toContainText(c.runStatus.SUCCEEDED, {
+        timeout: 30000,
+      });
+    };
+    await reopen();
+    await student.locator('#outputMode').selectOption('img');
+    await student.locator('#prompt').fill('Courtyard at dusk');
+    await runSingle(13, 300);
+    await reopen();
+    await student.locator('#outputMode').selectOption('vid');
+    const refs = student.locator('#referenceAsset');
+    await expect(refs.locator('option')).toHaveCount(2);
+    await refs.selectOption({ index: 1 });
+    const refId = await refs.inputValue();
+    expect(refId).toBeTruthy();
+    await act(student, 'savePrivate');
+    await expect(student.locator('#toast')).toContainText(c.boards.saved);
+    await student.reload();
+    await expect(student.locator('#main')).toHaveAttribute('data-page', 'home');
+    await reopen();
+    await expect(student.locator('#outputMode')).toHaveValue('vid');
+    await expect(refs).toHaveValue(refId);
+    await student.screenshot({ path: info.outputPath('reference-to-video-390.png') });
+    await runSingle(248, 52, refId);
+    await act(student, 'asset');
+    await expect(student.locator('dialog video')).toHaveAttribute('src', /preview=1/);
     await act(admin, 'nav', 'ledger');
     for (const code of ['FROZEN', 'SETTLED', 'REGULAR_ALLOCATION'] as const) {
       await expect(admin.locator('#filterEvent option[value="' + code + '"]')).toHaveText(

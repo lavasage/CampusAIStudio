@@ -57,7 +57,7 @@ export function stageAllowedModelIds(
   const trimmed = stageName?.trim();
   if (!trimmed) return null;
   const stage = policy.stages.find((s) => s.name.trim() === trimmed);
-  return stage ? stage.allowedModelIds : null;
+  return stage ? stage.allowedModelIds : [];
 }
 
 export function isModelAllowedForAssignment(
@@ -76,15 +76,25 @@ export function isModelAllowedForAssignment(
   return true;
 }
 
+export function gatewayRoute(policy: SpacePolicy, modelId: string, reference: boolean) {
+  return policy.gatewayRoutes?.find(
+    (route) => route.modelId === modelId && route.reference === reference,
+  );
+}
 export function effectiveModelSpecs(
   modelId: string,
   assignment: ExtendedAssignment | undefined,
   policy: SpacePolicy = DEFAULT_SPACE_POLICY,
+  reference = false,
 ): EffectiveModelSpecs {
   const entry = policyModelOf(modelId, policy);
-  const policyRes = (entry?.resolutions ?? []).filter(Boolean);
+  const route = gatewayRoute(policy, modelId, reference);
+  const policyRes = (entry?.resolutions ?? []).filter(
+    (v) => !!v && (!policy.gatewayRoutes || route?.resolutions.includes(v)),
+  );
   const asgnRes = (assignment?.limits?.resolutions ?? []).filter(Boolean);
-  const policyConfiguredResolutions = policyRes.length > 0;
+  const policyConfiguredResolutions =
+    policyRes.length > 0 || !!(policy.gatewayRoutes && asgnRes.length);
   let allowedResolutions: string[] = [];
   let resolutionConflict = false;
   if (policyConfiguredResolutions) {
@@ -102,7 +112,8 @@ export function effectiveModelSpecs(
     typeof assignment?.limits?.maxSeconds === 'number' && assignment.limits.maxSeconds > 0
       ? assignment.limits.maxSeconds
       : null;
-  const policyConfiguredMaxSeconds = policyMax !== null;
+  const policyConfiguredMaxSeconds =
+    policyMax !== null && (!policy.gatewayRoutes || !!route?.durations.length);
   const maxSeconds =
     policyMax !== null ? (asgnMax !== null ? Math.min(policyMax, asgnMax) : policyMax) : null;
 
@@ -120,8 +131,17 @@ export function buildStepSpecs(
   selected: { resolution?: string; durationSeconds?: string },
   assignment: ExtendedAssignment,
   policy: SpacePolicy = DEFAULT_SPACE_POLICY,
+  reference = false,
 ): { resolution?: string; durationSeconds?: number } {
-  const specs = effectiveModelSpecs(modelId, assignment, policy);
+  if (policy.gatewayRoutes && !gatewayRoute(policy, modelId, reference))
+    throw Error('GATEWAY_UNAVAILABLE');
+  const specs = effectiveModelSpecs(modelId, assignment, policy, reference);
+  if (
+    policy.gatewayRoutes &&
+    ((selected.resolution && !specs.policyConfiguredResolutions) ||
+      (selected.durationSeconds && !specs.policyConfiguredMaxSeconds))
+  )
+    throw Error('SPEC_NOT_ALLOWED');
   const out: { resolution?: string; durationSeconds?: number } = {};
 
   if (specs.policyConfiguredResolutions) {
@@ -182,6 +202,17 @@ export function computeStepQuote(
   }
   const parts = steps.map((step) => {
     const spec = MODEL_CATALOG.find((m) => m.id === step.modelId);
+    if (policy.gatewayRoutes) {
+      const route = gatewayRoute(policy, step.modelId, step.referenceAssetId !== undefined);
+      if (!route || route.maxQuantity < step.quantity) throw Error('GATEWAY_UNAVAILABLE');
+      if (
+        (step.resolution && !route.resolutions.includes(step.resolution)) ||
+        (step.durationSeconds && !route.durations.includes(step.durationSeconds)) ||
+        (assignment.limits?.resolutions?.length && !step.resolution) ||
+        (spec?.category === 'vid' && assignment.limits?.maxSeconds && !step.durationSeconds)
+      )
+        throw Error('SPEC_NOT_ALLOWED');
+    }
     if (!spec) throw new Error('MODEL_NOT_ALLOWED');
     if (!isModelEnabledByPolicy(spec.id, policy)) throw new Error('MODEL_DISABLED');
     if (!assignment.allowedModelIds.includes(spec.id)) throw new Error('MODEL_NOT_ALLOWED');

@@ -30,6 +30,7 @@ import {
   canManuallySubmitRun,
   effectiveModelSpecs,
   effectiveModelUnitPoints,
+  gatewayRoute,
   formatAssignmentLimitBadges,
   isModelAllowedForAssignment,
   isModelEnabledByPolicy,
@@ -797,6 +798,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         c.detail,
         row(c.owner, s.ownerName ?? c.absent) +
           row(c.kind, s.type === 'COURSE' ? c.course : c.project) +
+          (s.view.dailyRunLimit ? row(c.spaceDaily, String(s.view.dailyRunLimit)) : '') +
           (student && !s.groupsUnavailable ? row(c.myGroup, myGroup || c.ungrouped) : ''),
         badge(s.status === 'ACTIVE' ? c.active : c.archived),
       ) +
@@ -1224,13 +1226,19 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       d = ui as Draft,
       policy = s.policy,
       price = safeQuote(d, a, policy);
-    const group = ui.modelGroup,
+    const group = d.outputMode === 'img' || d.outputMode === 'vid' ? d.outputMode : ui.modelGroup,
       buttons = MODEL_CATALOG.filter((m) => m.category === group)
         .map((m) => {
           const enabledByPolicy = isModelEnabledByPolicy(m.id, policy);
-          const allowed = isModelAllowedForAssignment(m, a, policy);
+          const available =
+            !policy.gatewayRoutes || !!gatewayRoute(policy, m.id, !!d.referenceAssetId);
+          const allowed = available && isModelAllowedForAssignment(m, a, policy);
           const unitPoints = effectiveModelUnitPoints(m.id, policy);
-          const suffix = enabledByPolicy ? '' : ' · ' + c.modelDisabledTag;
+          const suffix = !available
+            ? ' · ' + c.boards.noGateway
+            : enabledByPolicy
+              ? ''
+              : ' · ' + c.modelDisabledTag;
           return btn(
             m.name + ' · ' + formatPoints(unitPoints) + ' ' + c.pay + suffix,
             'model',
@@ -1246,14 +1254,22 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       '</strong><div class="model-tabs">' +
       categories
         .map((cat, i) =>
-          btn([c.image, c.video, c.audio][i]!, 'modelGroup', cat, cat === group ? 'on' : ''),
+          d.outputMode !== 'all'
+            ? ''
+            : btn([c.image, c.video, c.audio][i]!, 'modelGroup', cat, cat === group ? 'on' : ''),
         )
         .join('') +
       '</div></div><div class="model-grid">' +
       buttons +
       '</div></section>';
-    const imgSpecs = a && ui.imgModel ? effectiveModelSpecs(ui.imgModel, a, policy) : undefined;
-    const vidSpecs = a && ui.vidModel ? effectiveModelSpecs(ui.vidModel, a, policy) : undefined;
+    const imgSpecs =
+      d.outputMode !== 'vid' && a && ui.imgModel
+        ? effectiveModelSpecs(ui.imgModel, a, policy, !!d.referenceAssetId)
+        : undefined;
+    const vidSpecs =
+      d.outputMode !== 'img' && a && ui.vidModel
+        ? effectiveModelSpecs(ui.vidModel, a, policy, !!d.referenceAssetId)
+        : undefined;
     const specControls: string[] = [];
     if (imgSpecs?.policyConfiguredResolutions) {
       if (imgSpecs.resolutionConflict) {
@@ -1297,16 +1313,27 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       specControls.push(
         field(
           c.durationSeconds + ' (' + formatCopy(c.specMaxHint, { max: vidSpecs.maxSeconds }) + ')',
-          inp(
-            'vidDuration',
-            ui.vidDuration,
-            'number',
-            'min="1" max="' +
-              vidSpecs.maxSeconds +
-              '" step="1" placeholder="' +
-              esc(c.specDefault) +
-              '"',
-          ),
+          policy.gatewayRoutes
+            ? sel(
+                'vidDuration',
+                [
+                  ['', c.specDefault],
+                  ...(gatewayRoute(policy, ui.vidModel, !!d.referenceAssetId)?.durations ?? [])
+                    .filter((n) => n <= vidSpecs.maxSeconds!)
+                    .map((n): [string, string] => [String(n), String(n)]),
+                ],
+                ui.vidDuration,
+              )
+            : inp(
+                'vidDuration',
+                ui.vidDuration,
+                'number',
+                'min="1" max="' +
+                  vidSpecs.maxSeconds +
+                  '" step="1" placeholder="' +
+                  esc(c.specDefault) +
+                  '"',
+              ),
         ),
       );
     }
@@ -1403,7 +1430,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                 sel(
                   'outputMode',
                   [
-                    ['all', c.boards.all],
+                    ...(policy.gatewayRoutes ? [] : [['all', c.boards.all] as [string, string]]),
                     ['img', c.boards.img],
                     ['vid', c.boards.vid],
                   ],

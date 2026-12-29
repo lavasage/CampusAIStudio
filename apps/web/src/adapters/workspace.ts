@@ -88,6 +88,7 @@ import {
   initialUI,
   ledgerFilters,
   media,
+  mediaKind,
   menuLabels,
   menus,
   presentation,
@@ -134,7 +135,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   let data: CampusData,
     view: ReturnType<typeof presentation>,
     busy = false,
-    pendingPage: Page | undefined,
+    pendingPage: { action: 'nav' | 'space'; value: string } | undefined,
     refreshVersion = 0,
     term = '';
   if (role === 'STUDENT')
@@ -411,7 +412,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         boards.load(state.k, state.asgn, (content) => {
           if (signal.aborted) return;
           const target = key === contextKey() ? state : drafts.get(key);
-          if (target) Object.assign(target, content);
+          if (target) {
+            const current = data.items.find((item) => item.id === state.k);
+            Object.assign(target, content);
+            if (target === state && current?.policy.gatewayRoutes && target.outputMode === 'all') {
+              target.outputMode = target.imgModel ? 'img' : 'vid';
+              target.referenceAssetId = '';
+            }
+            if (target.outputMode === 'img' || target.outputMode === 'vid')
+              target.modelGroup = target.outputMode;
+          }
           if (target === state && state.page === 'studio') render();
         });
       }
@@ -472,15 +482,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   }
   async function saved(path: string, body?: unknown, successText = c.saved) {
     await write(path, body);
-    dialog.close();
-    message(successText);
     try {
       await refresh();
+      if (!signal.aborted) message(successText);
     } catch (error) {
       if (signal.aborted) return;
       main.innerHTML = retryCard();
       if (error instanceof RequestError && error.status === 401) failure(error);
       else message(c.savedRefreshFailed, true);
+    } finally {
+      dialog.close();
     }
   }
   const input = (id: string, label: string, type = 'text', initial = '', extra = '') =>
@@ -1365,15 +1376,37 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         : undefined,
     );
   }
+  function retention(until?: string) {
+    if (!until) return '';
+    const date = new Date(until);
+    const remaining = date.getTime() - Date.now();
+    return view.v.row(
+      c.boards.retain,
+      date.toLocaleString('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        hour12: false,
+      }),
+      remaining <= 7 * 86400000
+        ? view.v.badge(remaining <= 0 ? c.boards.expired : c.boards.soon, 'warn')
+        : '',
+    );
+  }
   function openAsset(id: string) {
     const r = view.records.find((r) => r.nodes.some((n) => n.assets.some((a) => a.id === id))),
       a = r?.nodes.flatMap((n) => n.assets).find((a) => a.id === id);
     if (!a || !r) return;
     const space = data.items.find((s) => s.id === r.space);
-    const share = role === 'STUDENT' && space?.status === 'ACTIVE' && r.status === 'SUCCEEDED';
+    const share =
+      role === 'STUDENT' &&
+      space?.status === 'ACTIVE' &&
+      ['SUCCEEDED', 'PARTIAL_SUCCEEDED'].includes(r.status) &&
+      !!mediaKind(a);
     modal(
       c.preview,
       media(a, c.delivery) +
+        retention(a.retainUntil) +
         view.v.row(c.byteSize, a.byteLength + ' B') +
         '<div class="actions"><a class="btn" href="' +
         esc(assetUrl(id)) +
@@ -1807,7 +1840,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (m) {
           state.studioMod = m[0];
           state.node = m[2];
-          state.modelGroup = m[2] === 'vid' ? 'vid' : m[2] === 'aud' ? 'aud' : 'img';
+          if (state.outputMode === 'all')
+            state.modelGroup = m[2] === 'vid' ? 'vid' : m[2] === 'aud' ? 'aud' : 'img';
           if (m[0] === 'director') state.previewStep = 2;
         }
         break;
@@ -1906,25 +1940,83 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (!s || value !== s.id) return;
         const list = await api(spacePath(s) + '/shared-assets', SharedAssetsSchema, { signal });
         if (signal.aborted || view.s?.id !== value) return;
+        if (!list.length) {
+          modal(c.sharedWorks, v.empty(c.noneShared));
+          return;
+        }
+        const kinds = { image: c.image, audio: c.audio, video: c.video };
         modal(
           c.sharedWorks,
-          list
-            .map(
-              (item) =>
-                '<article>' +
-                v.row(
-                  item.title,
-                  item.author + ' · ' + (item.scope === 'GROUP' ? c.teamScope : c.projectScope),
-                ) +
-                media(item, item.title) +
-                '<a class="btn ghost" href="' +
-                esc(assetUrl(item.id)) +
-                '" download>' +
-                esc(c.download) +
-                '</a></article>',
-            )
-            .join('') || '<p>' + esc(c.noneShared) + '</p>',
+          v.field(
+            c.boards.mediaType,
+            v.sel('mediaType', [['', c.boards.allMedia], ...Object.entries(kinds)], ''),
+          ) +
+            (s.type === 'PROJECT'
+              ? v.field(
+                  c.boards.scope,
+                  v.sel(
+                    'mediaScope',
+                    [
+                      ['', c.boards.allScope],
+                      ['PROJECT', c.projectScope],
+                      ['GROUP', c.teamScope],
+                    ],
+                    '',
+                  ),
+                )
+              : '') +
+            '<section id="sharedResults" aria-live="polite"></section>',
         );
+        const results = $('sharedResults');
+        const filter = () => {
+          if (view.s?.id !== value || signal.aborted) {
+            results.replaceChildren();
+            return;
+          }
+          const type = val('mediaType'),
+            scope = val('mediaScope');
+          const matches = list.filter(
+            (item) => (!type || mediaKind(item) === type) && (!scope || item.scope === scope),
+          );
+          const total = matches.reduce((sum, item) => sum + BigInt(item.byteLength), 0n);
+          results.innerHTML = !matches.length
+            ? v.empty(c.boards.noMatch)
+            : v.row(
+                s.name,
+                matches.length +
+                  ' / ' +
+                  list.length +
+                  ' · ' +
+                  formatPoints(total.toString()) +
+                  ' B',
+              ) +
+              matches
+                .map(
+                  (item) =>
+                    '<article>' +
+                    v.row(
+                      item.title,
+                      item.author + ' · ' + (item.scope === 'GROUP' ? c.teamScope : c.projectScope),
+                      v.badge(
+                        kinds[mediaKind(item) as keyof typeof kinds] ?? c.noPreview,
+                        'neutral',
+                      ),
+                    ) +
+                    media(item, item.title) +
+                    retention(item.retainUntil) +
+                    '<a class="btn ghost" href="' +
+                    esc(assetUrl(item.id)) +
+                    '" download>' +
+                    esc(c.download) +
+                    ' · ' +
+                    esc(formatPoints(item.byteLength)) +
+                    ' B</a></article>',
+                )
+                .join('');
+        };
+        $('mediaType').addEventListener('change', filter);
+        $('mediaScope')?.addEventListener('change', filter);
+        filter();
         return;
       }
       case 'shareGroup':
@@ -1970,7 +2062,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       default:
         return;
     }
-    if (['setRatio', 'setCamera', 'toggleLock', 'storyboard', 'useAgain'].includes(a)) queueBoard();
+    if (['setRatio', 'setCamera', 'toggleLock', 'storyboard', 'useAgain', 'model'].includes(a))
+      queueBoard();
     render();
   }
   async function dispatch(fn: () => Promise<void>) {
@@ -1999,7 +2092,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       if (pendingPage && !signal.aborted) {
         const page = pendingPage;
         pendingPage = undefined;
-        void dispatch(() => action('nav', page));
+        if (page.action === 'nav' || data?.items.some((space) => space.id === page.value))
+          void dispatch(() => action(page.action, page.value));
       }
     }
   }
@@ -2014,7 +2108,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         el.dataset.a === 'nav' &&
         (menus[role] as readonly string[]).includes(el.dataset.v ?? '')
       ) {
-        pendingPage = el.dataset.v as Page;
+        pendingPage = { action: 'nav', value: el.dataset.v! };
+        return;
+      }
+      if (
+        busy &&
+        el.dataset.a === 'space' &&
+        el.dataset.v &&
+        data?.items.some((space) => space.id === el.dataset.v)
+      ) {
+        pendingPage = { action: 'space', value: el.dataset.v };
         return;
       }
       void dispatch(() => action(el.dataset.a!, el.dataset.v ?? ''));
@@ -2089,9 +2192,12 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             state.outputMode = el.value;
             if (el.value === 'img' || el.value === 'vid') state.modelGroup = el.value;
             if (el.value === 'all') state.referenceAssetId = '';
+            queueBoard();
             break;
           case 'referenceAsset':
             state.referenceAssetId = el.value;
+            state.imgResolution = state.vidResolution = state.vidDuration = '';
+            queueBoard();
             break;
           case 'assignPick':
             draftFor(state.k, el.value);
@@ -2109,7 +2215,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           case 'vidResolution':
           case 'vidDuration':
             state[el.id] = el.value;
-            if (el.id === 'soundtrack') queueBoard();
+            if (['soundtrack', 'imgResolution', 'vidResolution', 'vidDuration'].includes(el.id))
+              queueBoard();
             break;
           case 'rosterFile': {
             const file = el.files?.[0];
