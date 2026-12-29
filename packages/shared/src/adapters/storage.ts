@@ -25,6 +25,13 @@ export interface StorageObjectVerification {
 export interface StorageAdapter {
   readonly provider: StorageProviderKind;
   upload(input: StoragePutInput): Promise<StorageObjectVerification>;
+  openDownload(
+    key: string,
+    signal: AbortSignal,
+  ): Promise<{
+    body: AsyncIterable<Uint8Array> & { destroy(): void };
+    byteLength?: number;
+  }>;
   download(key: string): Promise<Uint8Array>;
   getPresignedUrl(key: string, expiresInSeconds: number): Promise<string>;
   delete(key: string): Promise<void>;

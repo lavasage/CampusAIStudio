@@ -42,14 +42,29 @@ export class S3StorageAdapter implements StorageAdapter {
     return this.verifyObject(input.key);
   }
 
-  private async get(key: string) {
-    const response = await this.client.send(new GetObjectCommand(this.object(key)));
+  private async get(key: string, signal?: AbortSignal) {
+    const response = await this.client.send(new GetObjectCommand(this.object(key)), {
+      abortSignal: signal,
+    });
     if (!response.Body) throw new Error('S3 returned no object body');
     return {
       body: response.Body,
       contentType: response.ContentType,
       contentLength: response.ContentLength,
     };
+  }
+
+  async openDownload(key: string, signal: AbortSignal) {
+    try {
+      const { body, contentLength } = await this.get(key, signal);
+      return {
+        body: Readable.fromWeb(body.transformToWebStream(), { signal }),
+        byteLength: contentLength,
+      };
+    } catch (error) {
+      if (isMissingKey(error)) throw Object.assign(new Error('Object missing'), { code: 'ENOENT' });
+      throw error;
+    }
   }
 
   async download(key: string) {

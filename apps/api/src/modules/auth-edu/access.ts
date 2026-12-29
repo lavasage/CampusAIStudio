@@ -187,8 +187,10 @@ export async function readableAsset(
           AND ticket."assetReadUntil">timezone('UTC', statement_timestamp())
       )`
         : Prisma.empty;
-  const [asset] = await db.$queryRaw<{ objectKey: string; contentType: string }[]>`
-    SELECT a."objectKey", a."contentType" FROM "AssetObject" a
+  const [asset] = await db.$queryRaw<
+    { objectKey: string; contentType: string; byteLength: bigint; sha256: string }[]
+  >`
+    SELECT a."objectKey", a."contentType", a."byteLength", a.sha256 FROM "AssetObject" a
     JOIN "NodeRun" n ON (n."tenantId", n.id) = (a."tenantId", a."nodeRunId")
     JOIN "WorkflowRun" r ON (r."tenantId", r.id) = (n."tenantId", n."workflowRunId")
     JOIN "Space" s ON (s."tenantId", s.id) = (r."tenantId", r."spaceId")
