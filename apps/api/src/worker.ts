@@ -1,6 +1,11 @@
 import './environment.js';
 export { redisOptions, patrolQueueName } from './modules/ops/patrol-queue.js';
 export {
+  generationQueueName,
+  workerHeartbeat,
+  workerLeaseMs,
+} from './modules/ops/worker-health.js';
+export {
   createAiProviderAdapter,
   MockAiProviderAdapter,
   GatewayError,

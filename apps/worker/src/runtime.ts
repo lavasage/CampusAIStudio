@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
-import { createAiProviderAdapter, createStorageAdapter, redisOptions } from '@campus-ai/api/worker';
+import {
+  createAiProviderAdapter,
+  createStorageAdapter,
+  redisOptions,
+  workerHeartbeat,
+  workerLeaseMs,
+} from '@campus-ai/api/worker';
 import { RedisMockProvider } from './mock-upstream.js';
 import { transferLimits } from './transfer.js';
 import { Consumer } from './consumer.js';
@@ -89,13 +95,46 @@ export async function startWorker(env = process.env) {
     };
   };
   const send = publisher(queue);
-  const stopRelay = loop(500, () => relayOnce(db, owner, send));
+  let lastRelay = -Infinity;
+  const stopRelay = loop(500, async () => {
+    await relayOnce(db, owner, send);
+    lastRelay = performance.now();
+  });
+  // The probe must not hold up the relay. Only renew after progress and
+  // with both the blocking and command connections of the consumer ready.
+  let connected = () => false;
+  void Promise.all([worker.waitUntilReady(), worker.client, queue.client])
+    .then((clients) => {
+      connected = () => clients.every((c) => c.status === 'ready') && redis.status === 'ready';
+    })
+    .catch(report);
+  const active = () =>
+    performance.now() - lastRelay <= 2000 &&
+    worker.isRunning() &&
+    !worker.isPaused() &&
+    connected();
+  let leaseKey: string | undefined;
+  const stopHeartbeat = loop(1000, async () => {
+    if (!active()) return;
+    const { key, now } = await workerHeartbeat(db, prefix);
+    if (!active()) return;
+    leaseKey = key;
+    await redis
+      .multi()
+      .zremrangebyscore(key, '-inf', now)
+      .zadd(key, now + workerLeaseMs, owner)
+      .pexpire(key, workerLeaseMs)
+      .exec();
+  });
   const stopPatrol = loop(TIMEOUT_PATROL_THRESHOLD_MS, async () => {
     for (const { id } of await db.tenant.findMany({ select: { id: true } }))
       await patrol(db, id, owner, consumer).catch(report);
   });
   return async () => {
-    await Promise.all([stopRelay(), stopPatrol()]);
+    const stopped = Promise.all([stopRelay(), stopPatrol()]);
+    await stopHeartbeat();
+    if (leaseKey) await redis.zrem(leaseKey, owner).catch(report);
+    await stopped;
     await Promise.all([worker.close(), manualPatrol.close()]);
     await queue.close();
     await redis.quit();
