@@ -19,6 +19,22 @@
   object-fit: contain;
   margin: auto;
 }
+.campus-workspace dialog {
+  margin: auto;
+}
+.campus-workspace .review-choices {
+  flex-wrap: wrap;
+}
+.campus-workspace .review-choices [aria-pressed='true'] {
+  outline: 2px solid var(--red);
+  outline-offset: 1px;
+}
+.campus-workspace #review-preview:not(:empty) {
+  margin-block: 0.8rem;
+}
+.campus-workspace #review-preview .delivery-preview {
+  max-height: 30dvh;
+}
 .campus-workspace .check-option {
   display: flex;
   gap: 0.6rem;

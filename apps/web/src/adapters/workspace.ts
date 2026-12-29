@@ -125,6 +125,14 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>('#' + id)!;
   const dialog = $<HTMLDialogElement>('dlg'),
     main = $('main');
+  dialog.addEventListener(
+    'close',
+    () => {
+      if (!dialog.open)
+        dialog.querySelectorAll<HTMLMediaElement>('audio, video').forEach((item) => item.pause());
+    },
+    { signal },
+  );
   const state = initialUI(),
     keys = new IntentKeys(),
     drafts = new Map<string, Draft>(),
@@ -1347,7 +1355,20 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       can = s.canManage && role === 'TEACHER';
     const delivered =
       s.runs.find((r) => r.id === sub.workflowRunId)?.nodes.flatMap((n) => n.assets) ?? [];
-    const body = delivered.map((a) => view.v.btn(c.preview, 'asset', a.id, 'ghost small')).join('');
+    const mediaLabels: Record<string, string> = { image: c.image, video: c.video, audio: c.audio };
+    const choices = delivered
+      .map((a, i) => {
+        const kind = mediaLabels[mediaKind(a) ?? ''] ?? c.delivery;
+        const label = delivered.length > 1 ? c.preview + ' ' + (i + 1) + ' · ' + kind : c.preview;
+        return view.v.btn(label, 'asset', a.id, 'ghost small');
+      })
+      .join('');
+    const body = choices
+      ? '<div class="actions review-choices">' +
+        choices +
+        '</div>' +
+        (can ? '<section id="review-preview" aria-live="polite"></section>' : '')
+      : '';
     modal(
       c.reviewNote,
       body +
@@ -1424,30 +1445,35 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const r = view.records.find((r) => r.nodes.some((n) => n.assets.some((a) => a.id === id))),
       a = r?.nodes.flatMap((n) => n.assets).find((a) => a.id === id);
     if (!a || !r) return;
-    modal(
-      c.preview,
+    const content =
       media(a, c.delivery) +
-        retention(a.retainUntil) +
-        view.v.row(c.byteSize, a.byteLength + ' B') +
-        '<div class="actions"><a class="btn" href="' +
-        esc(assetUrl(id)) +
-        '" download>' +
-        esc(c.download) +
-        '</a>' +
-        '<span class="actions" data-sharing-for="' +
-        esc(id) +
-        '">' +
-        sharingActions(id) +
-        '</span>' +
-        (role === 'STUDENT' &&
-        assignmentOpen(
-          data.items.find((space) => space.id === r.space),
-          r.assignmentId,
-        )
-          ? view.v.btn(c.useAgain, 'useAgain', r.id, 'ghost')
-          : '') +
-        '</div>',
-    );
+      retention(a.retainUntil) +
+      view.v.row(c.byteSize, a.byteLength + ' B') +
+      '<div class="actions"><a class="btn" href="' +
+      esc(assetUrl(id)) +
+      '" download>' +
+      esc(c.download) +
+      '</a>' +
+      '<span class="actions" data-sharing-for="' +
+      esc(id) +
+      '">' +
+      sharingActions(id) +
+      '</span>' +
+      (role === 'STUDENT' &&
+      assignmentOpen(
+        data.items.find((space) => space.id === r.space),
+        r.assignmentId,
+      )
+        ? view.v.btn(c.useAgain, 'useAgain', r.id, 'ghost')
+        : '') +
+      '</div>';
+    // Replacing the grading form with a second modal discards the teacher's unsaved edits.
+    const preview = dialog.open && dialog.querySelector<HTMLElement>('#review-preview');
+    if (!preview) return modal(c.preview, content);
+    for (const choice of dialog.querySelectorAll<HTMLElement>('.review-choices [data-a="asset"]')) {
+      choice.setAttribute('aria-pressed', String(choice.dataset.v === id));
+    }
+    preview.innerHTML = content;
   }
   function poll(id: string) {
     if (polls.has(id)) return;

@@ -211,6 +211,30 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await teacher.locator('#score').fill('93');
     await teacher.locator('#comment').fill('Light and shadow');
     await teacher.locator('#recommend').check();
+    const reviewMedia = teacher.locator('dialog [data-a=asset]');
+    const titles = await reviewMedia.allTextContents();
+    expect(titles.length).toBeGreaterThan(1);
+    await reviewMedia.first().click();
+    await expect(teacher.locator('dialog img')).toHaveAttribute('src', url + '?preview=1');
+    await expect(teacher.locator('#score')).toHaveValue('93');
+    expect(new Set(titles).size).toBe(titles.length);
+    const videoPreview = reviewMedia.filter({ hasText: c.video }).first();
+    const videoId = await videoPreview.getAttribute('data-v');
+    await videoPreview.click();
+    await expect(videoPreview).toHaveAttribute('aria-pressed', 'true');
+    await expect(reviewMedia.first()).toHaveAttribute('aria-pressed', 'false');
+    await expect(teacher.locator('dialog video')).toHaveAttribute(
+      'src',
+      '/api/v1/assets/' + videoId + '/content?preview=1',
+    );
+    await expect(teacher.locator('dialog a[download]')).toHaveAttribute(
+      'href',
+      '/api/v1/assets/' + videoId + '/content',
+    );
+    await expect(teacher.locator('#score')).toHaveValue('93');
+    await expect(teacher.locator('#comment')).toHaveValue('Light and shadow');
+    await expect(teacher.locator('#recommend')).toBeChecked();
+    await teacher.screenshot({ path: info.outputPath('review-preview.png') });
     await confirm(teacher);
     await expect(teacher.locator('.review-card').filter({ hasText: assignment })).toContainText(
       '93',
