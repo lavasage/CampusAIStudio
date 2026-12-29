@@ -6,6 +6,8 @@ import {
   finalizeNode,
   GatewayError,
   saveUpstream,
+  withWork,
+  WORKER_LEASE_MS,
   type Work,
 } from '@campus-ai/api/worker';
 import { eventNode } from './relay.js';
@@ -36,6 +38,31 @@ export class Consumer {
     else await this.contactProvider(work);
     return true;
   }
+  // Provider deadlines and multi-image batches can outlive one worker lease.
+  // Never reacquire an expired lease or renew across a conflicting callback.
+  private async keepLease<T>(work: Work, request: () => Promise<T>) {
+    let renewal: Promise<unknown> | undefined;
+    const timer = setInterval(() => {
+      if (!renewal)
+        renewal = withWork(this.db, work, (tx, node, now) =>
+          tx.nodeRun.update({
+            where: { id: node.id },
+            data: { workerLeaseExpiresAt: new Date(now.getTime() + WORKER_LEASE_MS) },
+            select: { id: true },
+          }),
+        )
+          .catch(() => null)
+          .finally(() => {
+            renewal = undefined;
+          });
+    }, WORKER_LEASE_MS / 3);
+    try {
+      return await request();
+    } finally {
+      clearInterval(timer);
+      await renewal;
+    }
+  }
   private async contactProvider(work: Work) {
     const { db, provider } = this;
     let id = work.node.upstreamTaskId;
@@ -51,7 +78,7 @@ export class Consumer {
             await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'UNCONFIRMED_PROVIDER_ACCEPTANCE');
             return;
           }
-          receipt = await provider.submit(work.request);
+          receipt = await this.keepLease(work, () => provider.submit(work.request));
         }
         // An inconclusive POST has no confirmed upstream identity. A later signed callback can bind it.
         if (receipt.status === 'UNKNOWN' && !provider.idempotentSubmit) {
@@ -61,16 +88,19 @@ export class Consumer {
         id = receipt.upstreamTaskId;
         if (!(await saveUpstream(db, work, id))) return;
       }
-      if (work.node.cancelRequested) await provider.cancelTask(id);
-      result = await provider.pollTask(id, {
-        unitPricePoints: work.request.unitPricePoints!,
-        traceId: work.run.traceId,
-        category: work.request.category,
-        requireFresh:
-          work.node.conflictDetected ||
-          work.node.evidenceVersion > 0 ||
-          work.node.status === 'UNKNOWN_TIMEOUT' ||
-          work.node.cancelRequested,
+      const taskId = id;
+      result = await this.keepLease(work, async () => {
+        if (work.node.cancelRequested) await provider.cancelTask(taskId);
+        return provider.pollTask(taskId, {
+          unitPricePoints: work.request.unitPricePoints!,
+          traceId: work.run.traceId,
+          category: work.request.category,
+          requireFresh:
+            work.node.conflictDetected ||
+            work.node.evidenceVersion > 0 ||
+            work.node.status === 'UNKNOWN_TIMEOUT' ||
+            work.node.cancelRequested,
+        });
       });
     } catch (error) {
       if (
@@ -91,7 +121,15 @@ export class Consumer {
       return;
     }
     if (result.upstreamTaskId !== id || result.status === 'UNKNOWN') {
-      await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'PROVIDER_OUTCOME_UNKNOWN');
+      await deferWork(
+        db,
+        work,
+        'UNKNOWN_TIMEOUT',
+        null,
+        result.errorCode === 'DISPUTED_PROVIDER_CHARGE'
+          ? 'DISPUTED_PROVIDER_CHARGE'
+          : 'PROVIDER_OUTCOME_UNKNOWN',
+      );
     } else if (result.status === 'FAILED' || result.status === 'TIMEOUT') {
       // A failed batch can still contain paid units. Do not infer a refund split.
       if (

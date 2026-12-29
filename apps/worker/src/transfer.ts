@@ -3,6 +3,8 @@ import type { PrismaClient } from '@prisma/client';
 import type { AiPollResult, StorageAdapter, StorageObjectVerification } from '@campus-ai/shared';
 import { assertSafeIntegerPoints } from '@campus-ai/shared';
 import {
+  arkOrigins,
+  allowedArkArtifact,
   beginTransfer,
   claimRepair,
   deferWork,
@@ -59,7 +61,11 @@ export async function planDelivery(db: PrismaClient, work: Work, result: AiPollR
     Number.isFinite(expiry) ? new Date(expiry) : undefined,
   );
 }
-export type TransferLimits = { storageMaxBytes?: number; sourceMaxBytes: number };
+export type TransferLimits = {
+  storageMaxBytes?: number;
+  sourceMaxBytes: number;
+  artifactHosts?: ReadonlySet<string>;
+};
 export function transferLimits(env: NodeJS.ProcessEnv): TransferLimits {
   function maximum(key: string) {
     if (env[key] === undefined) return;
@@ -68,6 +74,7 @@ export function transferLimits(env: NodeJS.ProcessEnv): TransferLimits {
     return n;
   }
   return {
+    artifactHosts: env.AI_GATEWAY_PROVIDER === 'volcengine-ark' ? arkOrigins(env).hosts : undefined,
     storageMaxBytes: maximum('CAS_STORAGE_MAX_BYTES'),
     sourceMaxBytes: maximum('CAS_TRANSFER_MAX_BYTES') ?? 128 * 1024 * 1024,
   };
@@ -172,6 +179,16 @@ async function verifyDelivery(
         return;
       }
       if (!matchesSource(object, unit) && !work.fence.expiryProbe) {
+        // Re-validate persisted URLs after restart and domain rotation, even for old manifests.
+        if (
+          limits.artifactHosts &&
+          (!unit.source.artifactUrl ||
+            !allowedArkArtifact(limits.artifactHosts, unit.source.artifactUrl))
+        ) {
+          // A missing host approval is reversible. Retain the existing manifest for patrol.
+          await deferWork(db, work, 'TRANSFERRING', null, 'DISPUTED_PROVIDER_CHARGE');
+          return;
+        }
         const { bytes, contentType } = await sourceBytes(unit, signal, limits.sourceMaxBytes);
         if (bytes.length > limits.sourceMaxBytes) throw new SourceTooLarge();
         const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -227,6 +244,11 @@ async function verifyDelivery(
     // Both missing and corrupt copies can be repaired while the source is available.
     const repair = await claimRepair(db, work);
     if (repair) return repair;
+    // An expired signed URL is not evidence that Ark refunded a completed job.
+    if (limits.artifactHosts) {
+      await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'DISPUTED_PROVIDER_CHARGE');
+      return;
+    }
   }
   if (!verified && !work.fence.expiryProbe) {
     await deferWork(db, work, 'TRANSFERRING', retryMs);

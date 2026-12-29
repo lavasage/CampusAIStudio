@@ -59,11 +59,20 @@ export class GatewayControls {
     this.requests++;
   }
 
+  retryAfter(header: string | null) {
+    if (!header) return;
+    const now = Date.now();
+    const until = /^\d+$/.test(header) ? now + Number(header) * 1000 : Date.parse(header);
+    if (Number.isFinite(until) && until > now)
+      this.blockedUntil = Math.max(this.blockedUntil, Math.min(until, now + 86_400_000));
+  }
+
   succeeded() {
     this.failures = 0;
   }
 
   failed() {
-    if (++this.failures >= this.threshold) this.blockedUntil = Date.now() + this.cooldownMs;
+    if (++this.failures >= this.threshold)
+      this.blockedUntil = Math.max(this.blockedUntil, Date.now() + this.cooldownMs);
   }
 }

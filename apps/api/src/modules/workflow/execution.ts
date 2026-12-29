@@ -7,6 +7,7 @@ import {
 } from '@campus-ai/shared';
 import { lockRunAndNodes, type Tx } from '../ledger/locks.js';
 
+export { arkOrigins, allowedArkArtifact } from '../../adapters/ai-gateway/origins.js';
 export const WORKER_LEASE_MS = 60_000;
 export const SOURCE_LIFETIME_MS = 24 * 60 * 60 * 1000;
 export type LockedRun = Awaited<ReturnType<typeof lockRunAndNodes>>;
