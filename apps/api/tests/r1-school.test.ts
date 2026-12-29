@@ -297,8 +297,13 @@ it('keeps studio drafts private, rejects stale writes and exposes only explicit 
   for (const u of [ops, b.teacher, a.admin]) await json(request(u, list), 403);
   expect(await json(request(a.teacher, list))).toEqual([]);
   await json(save(0, 'Stale'), 409);
+  // Same text with stale consent cannot publish a previously private revision.
+  expect(await json(save(0, 'Private', true), 409)).toEqual({ code: 'DRAFT_CHANGED' });
+  expect(await json(request(a.teacher, list))).toEqual([]);
   await json(save(1, 'Shared', true));
   await json(save(1, 'Shared', true));
+  expect(await json(request(student, url))).toMatchObject({ version: 2 });
+  expect(await json(save(0, 'Shared', true), 409)).toEqual({ code: 'DRAFT_CHANGED' });
   await json(save(2, 'Next private'));
   expect(await json(request(a.teacher, list))).toEqual([
     expect.objectContaining({ source: 'TEACHING', content: { ...content, draft: 'Shared' } }),

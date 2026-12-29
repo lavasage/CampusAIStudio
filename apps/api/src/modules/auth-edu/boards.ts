@@ -86,8 +86,23 @@ export function registerBoards(instance: FastifyInstance, db: PrismaClient) {
         });
         const same =
           current && JSON.stringify(board.parse(current.content)) === JSON.stringify(content);
-        // Consent to publish is tied to a revision, including after a change and revert.
-        if ((share || !same) && version !== (current?.version ?? 0)) conflict('DRAFT_CHANGED');
+        if (version !== (current?.version ?? 0)) {
+          if (!same) conflict('DRAFT_CHANGED');
+          // A lost response to a combined save/share can be replayed. Only
+          // acknowledge the snapshot already created by that revision, never
+          // publish a new one on the strength of an outdated confirmation.
+          if (share) {
+            if (
+              !current ||
+              current.version !== version + 1 ||
+              !(await tx.studioRevision.count({
+                where: { ...scope, slot: 'share-' + current.version },
+              }))
+            )
+              conflict('DRAFT_CHANGED');
+            return revision.parse({ ...current, updatedAt: current.updatedAt.toISOString() });
+          }
+        }
         const next = same
           ? current
           : current
