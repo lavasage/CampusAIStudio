@@ -312,7 +312,23 @@
     "operator": "运维身份",
     "ticketReason": "请填写排查依据",
     "awaitWorker": "巡检仍在排队，可刷新查看进度。",
-    "capacity": "剩余可用算力"
+    "capacity": "剩余可用算力",
+    "monitor": "任务与资源",
+    "jobs": "任务",
+    "jobsOk": "成功",
+    "inFlight": "处理中",
+    "toCheck": "待核费",
+    "p95": "P95 耗时（毫秒）",
+    "disk": "已存原件",
+    "byModel": "按模型查看",
+    "modelSample": "共 {total} 次，失败 {failed}，结果未知 {unknown}，待核费 {feeReview}",
+    "sending": "近 30 天验证码发送情况",
+    "sms": "短信",
+    "email": "邮件",
+    "simulated": "模拟渠道",
+    "live": "真实渠道",
+    "sendSample": "供应商确认 {sent} / {requested}（{rate}），待确认 {pending}，失败 {failed}",
+    "sendErrors": "服务异常 {provider}，超时 {timeout}，限流 {limited}，预计占用 ¥{cost}"
   },
   "campus": {
     "home": "工作台",
@@ -1096,7 +1112,17 @@
       "lockedBadge": "组队已锁定",
       "openBadge": "开放组队",
       "teacherAssignHint": "如需按成员逐一指定小组，也可在“成员与额度”页使用分组操作。"
-    }
+    },
+    "sharedWorks": "共享作品",
+    "shareGroup": "共享到我的小组",
+    "shareProject": "共享到整个项目",
+    "makePrivate": "取消共享",
+    "teamScope": "本组可见",
+    "projectScope": "全项目可见",
+    "noneShared": "暂无共享作品",
+    "withdrawScope": "取消共享后，已提交的作业仍可供授权教师评阅。",
+    "confirmScope": "授权范围内的成员可以查看并下载这份原件。",
+    "visibilitySaved": "作品可见范围已更新"
   },
   "prototype": {
     "业务导航": "业务导航",

@@ -120,8 +120,12 @@ export async function registerRoutes(
     '/api/v1/auth/me',
     { schema: { ...auth, ...secured, response: { 200: LoginResponseSchema, ...errors } } },
     async (req, reply) => ({
-      user: await requireSession(db, req.headers.cookie, (cookie) =>
-        reply.header('set-cookie', cookie),
+      user: await requireSession(
+        db,
+        req.headers.cookie,
+        (cookie) => reply.header('set-cookie', cookie),
+        false,
+        'account',
       ),
     }),
   );
@@ -141,6 +145,7 @@ export async function registerRoutes(
         req.headers.cookie,
         (cookie) => reply.header('set-cookie', cookie),
         true,
+        'account',
       ),
     }),
   );

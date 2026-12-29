@@ -843,6 +843,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           '</div>',
         s.canManage ? btn(c.publish, 'publish') : '',
       ) +
+      (student && s.status === 'ACTIVE' ? btn(c.sharedWorks, 'sharedWorks', s.id, 'ghost') : '') +
       (teacher && s.canManage ? '<div id="space-admission-host"></div>' : '') +
       ((teacher && s.canManage) || student ? '<div id="space-teams-host"></div>' : '')
     );

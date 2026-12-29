@@ -18,7 +18,7 @@ const invitation = z
     memberLimit: z.number().int().positive().max(100000).optional(),
     targetId: id.optional(),
     description: z.string().trim().max(600).optional(),
-    identity: z.string().trim().max(60).optional(),
+    identity: z.string().trim().max(80).optional(),
   })
   .strict();
 const code = z

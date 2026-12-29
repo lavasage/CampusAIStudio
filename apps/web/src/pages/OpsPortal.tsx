@@ -6,6 +6,8 @@ import {
   LoginResponseSchema,
   OpenTicketSchema,
   OpsOverviewSchema,
+  OpsMetricsSchema,
+  type OpsMetrics,
   TicketDetailSchema,
   PatrolStatusSchema,
   IdResultSchema,
@@ -75,6 +77,7 @@ export function OpsLogin({ onAuthenticated }: { onAuthenticated: (user: SessionU
 }
 export function OpsConsole({ user, onExpired }: { user: SessionUser; onExpired: () => void }) {
   const [data, setData] = useState<OpsOverview>(),
+    [metrics, setMetrics] = useState<OpsMetrics>(),
     [detail, setDetail] = useState<TicketDetail>(),
     [patrol, setPatrol] = useState<PatrolStatus>();
   const [error, setError] = useState(''),
@@ -103,6 +106,16 @@ export function OpsConsole({ user, onExpired }: { user: SessionUser; onExpired: 
   }
   useEffect(() => {
     const abort = new AbortController();
+    void api('/ops/metrics', OpsMetricsSchema, { signal: abort.signal })
+      .then((d) => {
+        if (!abort.signal.aborted) setMetrics(d);
+      })
+      .catch((e) => {
+        if (!abort.signal.aborted) {
+          setMetrics(undefined);
+          fault(e);
+        }
+      });
     void api('/ops/overview', OpsOverviewSchema, { signal: abort.signal })
       .then((d) => {
         if (!abort.signal.aborted) {
@@ -224,6 +237,69 @@ export function OpsConsole({ user, onExpired }: { user: SessionUser; onExpired: 
             })}
             {!data.semesters.length && <p>{c.empty}</p>}
           </section>
+          {metrics && (
+            <section>
+              <h2>{c.monitor}</h2>
+              <div className="ops-summary">
+                <span>
+                  {c.jobs} <b>{metrics.tasks.total}</b>
+                </span>
+                <span>
+                  {c.jobsOk} <b>{metrics.tasks.succeeded}</b>
+                </span>
+                <span>
+                  {c.inFlight} <b>{metrics.tasks.inFlight}</b>
+                </span>
+                <span>
+                  {c.toCheck} <b>{metrics.tasks.feeReview}</b>
+                </span>
+                <span>
+                  {c.p95} <b>{metrics.tasks.p95Ms ?? '—'}</b>
+                </span>
+                <span>
+                  {c.disk} <b>{Number(metrics.storage.bytes).toLocaleString('zh-CN')} B</b>
+                </span>
+              </div>
+              <details>
+                <summary>{c.byModel}</summary>
+                {metrics.models.map((m) => (
+                  <p key={m.model}>
+                    {m.model} · {formatCopy(c.modelSample, m)}
+                  </p>
+                ))}
+                {!metrics.models.length && <p>{c.empty}</p>}
+              </details>
+              <details>
+                <summary>{c.sending}</summary>
+                {metrics.verification.map((r) => (
+                  <div className="ops-term" key={[r.day, r.channel, r.simulated].join(':')}>
+                    <h3>
+                      {r.day} · {r.channel === 'SMS' ? c.sms : c.email} ·{' '}
+                      {r.simulated ? c.simulated : c.live}
+                    </h3>
+                    <p>
+                      {formatCopy(c.sendSample, {
+                        sent: r.sent,
+                        requested: r.requested,
+                        pending: r.pending,
+                        rate: r.requested ? ((100 * r.sent) / r.requested).toFixed(1) + '%' : '—',
+                        failed: r.failed,
+                      })}
+                    </p>
+                    <p>
+                      {formatCopy(c.sendErrors, {
+                        provider: r.providerErrors,
+                        timeout: r.timeouts,
+                        limited: r.throttled,
+                        cost: (Number(r.costMicros) / 1000000).toFixed(6),
+                      })}
+                    </p>
+                  </div>
+                ))}
+                {!metrics.verification.length && <p>{c.empty}</p>}
+              </details>
+            </section>
+          )}
           <section>
             <h2>{c.exceptions}</h2>
             {data.incidents.map((i) => (

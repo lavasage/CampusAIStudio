@@ -93,7 +93,7 @@ it('binds one verified contact to two prior rosters, preserves old IDs, rejects 
   expect(earlier.passwordHash).toBe('UNPROVISIONED');
   const me = await register('ada@campus.test');
   expect((await ok(me, identity)).status).toBe('UNBOUND');
-  expect((await ok(me, '/spaces')).length).toBe(0);
+  await ok(me, '/spaces', undefined, 403);
   await ok(me, one, undefined, 403);
   await ok(
     me,

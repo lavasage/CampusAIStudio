@@ -203,19 +203,23 @@ export async function requireSession(
   header?: string,
   renew?: (cookie: string) => void,
   force = false,
+  scope: 'business' | 'account' = 'business',
 ): Promise<SessionUser> {
   const key = tokenFrom(header);
   const code = configuredTenant() ?? null;
   if (key) {
-    const [row] = await db.$queryRaw<(SessionUser & { status: string; expiresAt: Date })[]>`
-      SELECT u.id AS "userId", u."tenantId", t.name AS "tenantName", u.account, u."displayName", u.role, u.status, s."expiresAt"
+    const [row] = await db.$queryRaw<
+      (SessionUser & { status: string; expiresAt: Date; verified: boolean })[]
+    >`
+      SELECT u.id AS "userId", u."tenantId", t.name AS "tenantName", u.account, u."displayName", u.role, u.status, s."expiresAt", (u.role <> 'STUDENT' OR EXISTS (SELECT 1 FROM "IdentityClaim" c WHERE c."tenantId"=u."tenantId" AND c."userId"=u.id AND c.status='VERIFIED')) AS verified
       FROM "Session" s JOIN "User" u ON (u."tenantId", u.id) = (s."tenantId", s."userId")
       JOIN "Tenant" t ON t.id = s."tenantId"
       WHERE s."tenantId" = ${key.tenantId} AND s."tokenHash" = ${key.tokenHash}
         AND (${code}::text IS NULL OR t.code=${code})
         AND s."revokedAt" IS NULL AND s."expiresAt" > timezone('UTC', statement_timestamp())`;
     if (row) {
-      const { status, expiresAt, ...user } = row;
+      const { status, expiresAt, verified, ...user } = row;
+      if (status === 'ACTIVE' && scope === 'business' && code && !verified) denied();
       if (status !== 'ACTIVE') throw new ApiError(403, 'ACCOUNT_DISABLED');
       if (renew && (force || expiresAt.getTime() - Date.now() <= 3600000)) {
         const updated = await db.session.updateMany({

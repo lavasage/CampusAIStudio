@@ -12,6 +12,7 @@ import {
   ReserveAllocationSchema,
   SupplementSchema,
   ReviewSchema,
+  SharedAssetsSchema,
   RunAcceptedSchema,
   RunViewSchema,
   BudgetControlSchema,
@@ -1321,6 +1322,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const r = view.records.find((r) => r.nodes.some((n) => n.assets.some((a) => a.id === id))),
       a = r?.nodes.flatMap((n) => n.assets).find((a) => a.id === id);
     if (!a || !r) return;
+    const space = data.items.find((s) => s.id === r.space);
+    const share = role === 'STUDENT' && space?.status === 'ACTIVE' && r.status === 'SUCCEEDED';
     modal(
       c.preview,
       media(a, c.delivery) +
@@ -1330,6 +1333,13 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         '" download>' +
         esc(c.download) +
         '</a>' +
+        (share
+          ? view.v.btn(c.shareGroup, 'shareGroup', id, 'ghost small') +
+            (space.type === 'PROJECT'
+              ? view.v.btn(c.shareProject, 'shareProject', id, 'ghost small')
+              : '') +
+            view.v.btn(c.makePrivate, 'makePrivate', id, 'ghost small')
+          : '') +
         (role === 'STUDENT' &&
         assignmentOpen(
           data.items.find((space) => space.id === r.space),
@@ -1768,6 +1778,44 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'work':
         openReview(value);
         return;
+      case 'sharedWorks': {
+        if (!s || value !== s.id) return;
+        const list = await api(spacePath(s) + '/shared-assets', SharedAssetsSchema, { signal });
+        if (signal.aborted || view.s?.id !== value) return;
+        modal(
+          c.sharedWorks,
+          list
+            .map(
+              (item) =>
+                '<article>' +
+                v.row(
+                  item.title,
+                  item.author + ' · ' + (item.scope === 'GROUP' ? c.teamScope : c.projectScope),
+                ) +
+                media(item, item.title) +
+                '<a class="btn ghost" href="' +
+                esc(assetUrl(item.id)) +
+                '" download>' +
+                esc(c.download) +
+                '</a></article>',
+            )
+            .join('') || '<p>' + esc(c.noneShared) + '</p>',
+        );
+        return;
+      }
+      case 'shareGroup':
+      case 'shareProject':
+      case 'makePrivate': {
+        const scope = a === 'makePrivate' ? 'PRIVATE' : a === 'shareGroup' ? 'GROUP' : 'PROJECT';
+        const title =
+          scope === 'PRIVATE' ? c.makePrivate : scope === 'GROUP' ? c.shareGroup : c.shareProject;
+        modal(
+          title,
+          '<p>' + esc(scope === 'PRIVATE' ? c.withdrawScope : c.confirmScope) + '</p>',
+          async () => saved('/assets/' + segment(value) + '/share', { scope }, c.visibilitySaved),
+        );
+        return;
+      }
       case 'asset':
         openAsset(value);
         return;

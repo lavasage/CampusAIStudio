@@ -1,4 +1,5 @@
 export * from './pricing.js';
+export * from './contracts/metrics.js';
 export * from './rbac.js';
 export * from './copy/index.js';
 export * from './contracts/auth.js';

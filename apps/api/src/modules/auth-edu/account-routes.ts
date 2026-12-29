@@ -34,7 +34,7 @@ export async function registerAccountRoutes(instance: FastifyInstance, db: Prism
   };
   const ok = { 200: z.object({ ok: z.literal(true) }), ...errors };
   const who = async (req: FastifyRequest) => {
-    const actor = await requireSession(db, req.headers.cookie);
+    const actor = await requireSession(db, req.headers.cookie, undefined, false, 'account');
     if (actor.tenantId !== tenant.id || actor.role !== 'STUDENT')
       throw new ApiError(403, 'FORBIDDEN');
     return actor;

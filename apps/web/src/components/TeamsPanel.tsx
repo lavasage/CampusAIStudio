@@ -310,7 +310,12 @@ export function TeamsPanel({
     isStudent && isActive && view && !view.rules.locked && view.rules.allowJoin && !view.myGroupId,
   );
   const canStudentLeave = Boolean(
-    isStudent && isActive && view && !view.rules.locked && Boolean(view.myGroupId),
+    isStudent &&
+    isActive &&
+    view &&
+    !view.rules.locked &&
+    view.rules.allowJoin &&
+    Boolean(view.myGroupId),
   );
 
   return (
@@ -370,7 +375,7 @@ export function TeamsPanel({
                       <input
                         type="number"
                         min={1}
-                        max={100}
+                        max={10000}
                         value={minSize}
                         disabled={Boolean(busy)}
                         onChange={(e) => setMinSize(e.target.value)}
@@ -381,7 +386,7 @@ export function TeamsPanel({
                       <input
                         type="number"
                         min={1}
-                        max={100}
+                        max={10000}
                         value={maxSize}
                         disabled={Boolean(busy)}
                         onChange={(e) => setMaxSize(e.target.value)}
@@ -392,7 +397,7 @@ export function TeamsPanel({
                       <input
                         type="number"
                         min={1}
-                        max={500}
+                        max={10000}
                         value={maxGroups}
                         disabled={Boolean(busy)}
                         onChange={(e) => setMaxGroups(e.target.value)}
@@ -452,7 +457,7 @@ export function TeamsPanel({
                     <input
                       type="number"
                       min={1}
-                      max={100}
+                      max={10000}
                       value={autoSize}
                       disabled={Boolean(busy)}
                       onChange={(e) => setAutoSize(e.target.value)}

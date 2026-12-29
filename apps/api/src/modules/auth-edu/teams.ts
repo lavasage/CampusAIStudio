@@ -2,11 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { IdentifierSchema as id, type SessionUser } from '@campus-ai/shared';
-import { lockActiveMember, lockSpace } from './access.js';
+import { IdentifierSchema as id, type SessionUser, SharedAssetsSchema } from '@campus-ai/shared';
+import { lockActiveMember, lockSpace, readableAsset } from './access.js';
 import { change, secure, errors, bySpace, spaceParams, actorFor } from './identity.js';
 import { conflict, type Tx } from '../ledger/locks.js';
 import { appendAudit } from '../observability-audit/audit.js';
+import { nativePolicy } from './ability.js';
 import { denied } from './session.js';
 
 const size = z.number().int().min(1).max(10000);
@@ -270,6 +271,33 @@ export function registerTeams(instance: FastifyInstance, db: PrismaClient) {
       { timeout: 15000 },
     );
   });
+  app.get(
+    bySpace + '/shared-assets',
+    {
+      schema: { ...secure, params: spaceParams, response: { 200: SharedAssetsSchema, ...errors } },
+    },
+    async (req) => {
+      const a = await who(req, 'STUDENT');
+      return db.$transaction(async (tx) => {
+        const { tenantId, spaceId } = await scopeFor(tx, a, req.params.spaceId);
+        // Never expose workflow prompts, student identifiers, private drafts or nondeliverable steps.
+        return tx.$queryRaw<
+          z.infer<typeof SharedAssetsSchema>
+        >`SELECT f.id,f."contentType",f."byteLength"::text AS "byteLength",f."sharedScope" AS scope,u."displayName" AS author,t.title
+    FROM "AssetObject" f JOIN "NodeRun" n ON (n."tenantId",n.id)=(f."tenantId",f."nodeRunId")
+    JOIN "WorkflowRun" r ON (r."tenantId",r.id)=(n."tenantId",n."workflowRunId")
+    JOIN "User" u ON (u."tenantId",u.id)=(r."tenantId",r."studentId")
+    JOIN "Assignment" t ON (t."tenantId",t.id)=(r."tenantId",r."assignmentId")
+    JOIN "Space" s ON (s."tenantId",s.id)=(r."tenantId",r."spaceId")
+    JOIN "SpaceMember" m ON (m."tenantId",m."spaceId")=(s."tenantId",s.id)
+    WHERE f."tenantId"=${tenantId} AND s.id=${spaceId} AND s.status='ACTIVE' AND m."userId"=${a.userId} AND m.status='ACTIVE'
+    AND r."accountingFinalized" AND n."isActiveAttempt" AND n.status='SUCCEEDED' AND n."accountingFinalized"
+    AND (r."billingUnit"<>'WHOLE_ORDER' OR (r.status='SUCCEEDED' AND NOT EXISTS(SELECT 1 FROM "NodeRun" later WHERE later."tenantId"=r."tenantId" AND later."workflowRunId"=r.id AND later."isActiveAttempt" AND later."stepIndex">n."stepIndex")))
+    AND ((s.type='PROJECT' AND f."sharedScope"='PROJECT') OR (f."sharedScope"='GROUP' AND f."sharedGroupId"=m."groupId"))
+    ORDER BY f.id`;
+      });
+    },
+  );
   app.post(
     '/api/v1/assets/:assetId/share',
     {
@@ -301,6 +329,7 @@ export function registerTeams(instance: FastifyInstance, db: PrismaClient) {
         const { spaceId } = asset.nodeRun.workflowRun;
         const space = await lockSpace(tx, tenantId, spaceId);
         await lockActiveMember(tx, a, spaceId, userId, 'STUDENT');
+        await readableAsset(tx, a, nativePolicy(a.role), assetId);
         const visible = req.body.scope;
         if (visible === 'PROJECT' && space.type !== 'PROJECT') denied();
         const group =

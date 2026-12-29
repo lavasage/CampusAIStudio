@@ -27,7 +27,13 @@ export const spaceParams = z.object({ spaceId: id });
 export const bySpace = '/api/v1/spaces/:spaceId';
 export function actorFor(db: PrismaClient) {
   return async (req: FastifyRequest, ...roles: SessionUser['role'][]) => {
-    const user = await requireSession(db, req.headers.cookie);
+    const user = await requireSession(
+      db,
+      req.headers.cookie,
+      undefined,
+      false,
+      req.routeOptions.url === '/api/v1/student/identity' ? 'account' : 'business',
+    );
     if (!roles.includes(user.role)) denied();
     return user;
   };

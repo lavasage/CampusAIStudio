@@ -1,3 +1,5 @@
+import { createServer } from 'node:net';
+import { takeTestCode } from '../../api/src/modules/auth-edu/verification.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -48,7 +50,23 @@ export default async function setup() {
       await redis.unlink(...owned.slice(index, index + 256));
     if ((await redis.keys(prefix + ':*')).length) throw Error('Temporary browser keys remain');
   }
+  // One random local pipe per disposable Playwright fixture. No HTTP endpoint, logs or files.
+  const address =
+    process.platform === 'win32'
+      ? '\\\\.\\pipe\\cas-' + randomUUID()
+      : join('/tmp', 'cas-' + randomUUID() + '.sock');
+  const inbox = createServer((socket) => {
+    socket.setTimeout(3000, () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    socket.once('data', (buf) => {
+      const contact = buf.toString('utf8');
+      if (!/^(?:r1-[a-f0-9]{8}@campus\.test|1390000\d{4})$/.test(contact)) return socket.end();
+      socket.end(takeTestCode(contact, 'REGISTER') ?? '');
+    });
+  });
   async function cleanup() {
+    if (inbox.listening) inbox.close();
+    delete process.env.CAS_E2E_INBOX;
     const errors: unknown[] = [];
     for (const release of [
       () => server?.close(),
@@ -180,6 +198,11 @@ export default async function setup() {
     });
     await server.listen({ host: '127.0.0.1', port });
     stop = await startWorker(env);
+    await new Promise<void>((resolve, reject) => {
+      inbox.once('error', reject);
+      inbox.listen(address, resolve);
+    });
+    process.env.CAS_E2E_INBOX = address;
     return cleanup;
   } catch (e) {
     await cleanup();

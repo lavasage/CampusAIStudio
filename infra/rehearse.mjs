@@ -355,6 +355,7 @@ async function exercise() {
     CAS_TENANT_CODE: 'R1',
     CAS_VERIFICATION_MODE: 'mock',
     CAS_DEMO_ACCOUNTS: '1',
+    CAS_TEST_INBOX: '1',
     CAS_VERIFICATION_SECRET: randomBytes(48).toString('hex'),
   });
   const seed = new PrismaClient({ datasourceUrl: uri(original) });
@@ -395,6 +396,17 @@ async function exercise() {
       reason: 'ISOLATED_FIXTURE',
     },
   });
+  const peer = (await api(other, '/auth/me')).user;
+  await db.identityClaim.create({
+    data: {
+      tenantId,
+      userId: peer.userId,
+      studentNumber: peer.account,
+      name: peer.displayName,
+      status: 'VERIFIED',
+      reason: 'ISOLATED_FIXTURE',
+    },
+  });
   const { id: semesterId } = await api(admin, '/semesters', {
     termCode: 'R1',
     regularPoints: 9000,
@@ -407,8 +419,30 @@ async function exercise() {
   });
   const path = '/spaces/' + spaceId;
   await api(teacher, path + '/roster/import', { csv: 'S2401,S2401\nS2402,S2402' });
+  const { takeTestCode } = await import('../apps/api/dist/modules/auth-edu/verification.js');
+  const contact = 'r1-' + tag + '@campus.test';
+  await api('', '/auth/challenges', { contact, purpose: 'REGISTER' });
+  const registered = await request('', '/auth/register', {
+    contact,
+    password,
+    confirmPassword: password,
+    code: takeTestCode(contact, 'REGISTER'),
+  });
+  const personal = registered.headers.get('set-cookie').split(';')[0];
+  await api(personal, '/student/identity', { studentNumber: 'U701', name: 'Rin' });
+  await request(personal, path, undefined, 403);
+  await api(teacher, path + '/roster/import', { csv: 'U701,Rin' });
+  const [claim] = await api(teacher, '/identity-claims');
+  await api(teacher, '/identity-claims/' + claim.id + '/decide', {
+    approve: true,
+    reason: 'Verified synthetic enrollment',
+  });
+  assert.equal((await api(personal, path)).myAvailablePoints, '0');
+  const assign = (member, groupName) =>
+    api(teacher, path + '/groups', { userId: member.userId, groupName });
+  for (const user of [me, peer]) await assign(user, 'Alpha');
   await api(teacher, path + '/assistants', { account: 'TA01' });
-  assert.equal((await api(ta, path + '/roster')).length, 2);
+  assert.equal((await api(ta, path + '/roster')).length, 3);
   await api(admin, path + '/allocations', { points: 1200, reason: 'R1' });
   await api(teacher, path + '/members/' + me.userId + '/allowance', {
     action: 'GRANT',
@@ -418,6 +452,7 @@ async function exercise() {
   const { id: assignmentId } = await api(teacher, path + '/assignments', {
     title: '=Studio',
     manualSubmission: true,
+    groupWork: true,
     isClassroomMode: true,
     allowedModelIds: ['seedream-5.5'],
     billingUnit: 'PER_STEP',
@@ -473,6 +508,22 @@ async function exercise() {
   });
   assert.equal((await api(teacher, path + '/runs')).length, 0);
   await request(teacher, content(asset.id), undefined, 403);
+  const shared = () => api(other, path + '/shared-assets');
+  const share = (scope) => api(student, '/assets/' + asset.id + '/share', { scope });
+  assert.deepEqual(await shared(), []);
+  await request(other, content(asset.id), undefined, 403);
+  await request(other, '/assets/' + asset.id + '/share', { scope: 'GROUP' }, 403);
+  await request(student, '/assets/' + asset.id + '/share', { scope: 'PROJECT' }, 403);
+  await share('GROUP');
+  assert.equal((await shared())[0].id, asset.id);
+  assert.equal((await digest((await request(other, content(asset.id))).body)).digest, asset.sha256);
+  await request(personal, content(asset.id), undefined, 403);
+  await assign(peer, 'Beta');
+  assert.deepEqual(await shared(), []);
+  await request(other, content(asset.id), undefined, 403);
+  await assign(peer, 'Alpha');
+  await share('PRIVATE');
+  await request(other, content(asset.id), undefined, 403);
   await request(other, publish, {}, 403);
   const [one, two] = await Promise.all([api(student, publish, {}), api(student, publish, {})]);
   assert.equal(one.id, two.id);
@@ -483,6 +534,27 @@ async function exercise() {
     score: 92,
     comment: 'OK',
     recommended: true,
+  });
+  const submission = async () =>
+    db.submission.findFirstOrThrow({ where: { id: one.id, tenantId } });
+  const savedTeam = (await submission()).teamSnapshot;
+  assert.equal(savedTeam.actorId, me.userId);
+  assert.equal(savedTeam.name, 'Alpha');
+  assert.equal(savedTeam.members.length, 2);
+  const ledgerCount = () => db.walletLedgerEntry.count({ where: { tenantId, spaceId } });
+  const rows = await ledgerCount();
+  await assign(me, 'Beta');
+  const teams = await api(teacher, path + '/teams');
+  assert.equal(teams.teams.find((t) => t.name === 'Alpha').points, '13');
+  assert.equal(teams.teams.find((t) => t.name === 'Beta').points, '0');
+  assert.equal(await ledgerCount(), rows);
+  assert.deepEqual((await submission()).teamSnapshot, savedTeam);
+  output({
+    membership: 'verified after later roster',
+    share: 'private, group, revoke and group change checked',
+    snapshot: 'Alpha',
+    pointTotal: 13,
+    ledgerRows: rows,
   });
   const csv = await (await request(teacher, path + '/progress.csv')).text();
   assert(csv.includes("'=Studio") && csv.includes('92') && !csv.includes('Synthetic R1 test'));
@@ -530,6 +602,11 @@ async function exercise() {
   await close();
   await rehearsal();
   await open(restored);
+  assert.deepEqual((await submission()).teamSnapshot, savedTeam);
+  const restoredLogin = await request('', '/auth/login', { account: contact, password });
+  const restoredAccount = restoredLogin.headers.get('set-cookie').split(';')[0];
+  assert.equal((await api(restoredAccount, '/student/identity')).status, 'VERIFIED');
+  assert.equal((await api(restoredAccount, path)).id, spaceId);
   const after = await login('S2401');
   assert.deepEqual(await api(after, path), post);
   const reviewed = await api(after, path + '/submissions');

@@ -194,9 +194,9 @@ export const RespondInvitationResultSchema = emptyObject
 
 export const TeamRulesSchema = emptyObject
   .extend({
-    minSize: nonNegativeInt.min(1).max(100),
-    maxSize: nonNegativeInt.min(1).max(100),
-    maxGroups: nonNegativeInt.min(1).max(500),
+    minSize: nonNegativeInt.min(1).max(10_000),
+    maxSize: nonNegativeInt.min(1).max(10_000),
+    maxGroups: nonNegativeInt.min(1).max(10_000),
     allowCreate: baseBoolean,
     allowJoin: baseBoolean,
     locked: baseBoolean,
@@ -206,9 +206,9 @@ export const TeamRulesSchema = emptyObject
 
 export const TeamRulesWriteSchema = emptyObject
   .extend({
-    minSize: nonNegativeInt.min(1).max(100),
-    maxSize: nonNegativeInt.min(1).max(100),
-    maxGroups: nonNegativeInt.min(1).max(500),
+    minSize: nonNegativeInt.min(1).max(10_000),
+    maxSize: nonNegativeInt.min(1).max(10_000),
+    maxGroups: nonNegativeInt.min(1).max(10_000),
     allowCreate: baseBoolean,
     allowJoin: baseBoolean,
     locked: baseBoolean,
@@ -245,7 +245,7 @@ export const TeamConfigureActionSchema = emptyObject
 export const TeamAutoActionSchema = emptyObject
   .extend({
     action: literalString('AUTO'),
-    size: nonNegativeInt.min(1).max(100),
+    size: nonNegativeInt.min(1).max(10_000),
   })
   .strict();
 

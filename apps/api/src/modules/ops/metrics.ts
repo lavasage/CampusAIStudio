@@ -2,50 +2,12 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { ApiErrorSchema, MODEL_CATALOG } from '@campus-ai/shared';
+import {
+  ApiErrorSchema,
+  MODEL_CATALOG,
+  OpsMetricsSchema as metricsSchema,
+} from '@campus-ai/shared';
 import { denied, requireSession } from '../auth-edu/session.js';
-
-const count = z.number().int().nonnegative();
-const decimal = z.string().regex(/^\d+$/);
-const common = { total: count, failed: count, unknown: count, feeReview: count };
-const tasksSchema = z
-  .object({
-    ...common,
-    succeeded: count,
-    partial: count,
-    cancelled: count,
-    inFlight: count,
-    completed: count,
-    averageMs: count.nullable(),
-    p95Ms: count.nullable(),
-  })
-  .strict();
-const modelSchema = z.object({ model: z.string(), ...common }).strict();
-const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
-const verificationSchema = z
-  .object({
-    day: z.string().regex(dayPattern),
-    channel: z.enum(['SMS', 'EMAIL']),
-    simulated: z.boolean(),
-    requested: count,
-    sent: count,
-    failed: count,
-    providerErrors: count,
-    timeouts: count,
-    throttled: count,
-    pending: count,
-    costMicros: decimal,
-  })
-  .strict();
-const metricsSchema = z
-  .object({
-    tasks: tasksSchema,
-    models: z.array(modelSchema),
-    alerts: z.object({ open: count, deadLetters: count }).strict(),
-    storage: z.object({ count, bytes: decimal }).strict(),
-    verification: z.array(verificationSchema),
-  })
-  .strict();
 
 // Aggregate unknown model IDs together in the database. Never reflect a provider-supplied value.
 const modelName = Prisma.sql`CASE "modelId" ${Prisma.join(
@@ -64,7 +26,7 @@ function activeNodes(tenantId: string) {
 
 async function metrics(tx: Prisma.TransactionClient, tenantId: string) {
   // Completion time is an estimate including queueing, transfer and reconciliation.
-  const [tasks] = await tx.$queryRaw<z.infer<typeof tasksSchema>[]>`
+  const [tasks] = await tx.$queryRaw<z.infer<typeof metricsSchema>['tasks'][]>`
     WITH nodes AS (${activeNodes(tenantId)}), runs AS (
       SELECT status, "accountingFinalized" AS completed,
         ("settlementSubstatus"='FEE_RECONCILIATION_REQUIRED' OR id IN
@@ -84,7 +46,7 @@ async function metrics(tx: Prisma.TransactionClient, tenantId: string) {
       round(avg(ms) FILTER (WHERE completed))::float8 AS "averageMs",
       (percentile_disc(0.95) WITHIN GROUP (ORDER BY ms) FILTER (WHERE completed))::float8 AS "p95Ms"
     FROM runs`;
-  const models = await tx.$queryRaw<z.infer<typeof modelSchema>[]>`
+  const models = await tx.$queryRaw<z.infer<typeof metricsSchema>['models'][number][]>`
     WITH nodes AS (${activeNodes(tenantId)})
     SELECT ${modelName} AS model, count(*)::int AS total,
       count(*) FILTER (WHERE status='FAILED')::int AS failed,
@@ -118,7 +80,11 @@ async function metrics(tx: Prisma.TransactionClient, tenantId: string) {
     orderBy: [{ day: 'desc' }, { channel: 'asc' }, { simulated: 'asc' }],
   });
   const verification = stats.flatMap(({ channel, costMicros, ...row }) => {
-    if ((channel !== 'SMS' && channel !== 'EMAIL') || !dayPattern.test(row.day)) return [];
+    if (
+      (channel !== 'SMS' && channel !== 'EMAIL') ||
+      !metricsSchema.shape.verification.element.shape.day.safeParse(row.day).success
+    )
+      return [];
     const failed = row.providerErrors + row.timeouts + row.throttled;
     return [
       {
@@ -127,7 +93,7 @@ async function metrics(tx: Prisma.TransactionClient, tenantId: string) {
         failed,
         pending: row.requested - row.sent - failed,
         costMicros: String(costMicros),
-      } satisfies z.infer<typeof verificationSchema>,
+      } satisfies z.infer<typeof metricsSchema>['verification'][number],
     ];
   });
   return {
