@@ -242,6 +242,12 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await expect(teacher.locator('#comment')).toHaveValue('Light and shadow');
     await expect(teacher.locator('#recommend')).toBeChecked();
     await act(teacher, 'close');
+    await expect(student.locator('[data-order-status]')).toHaveAttribute(
+      'data-order-status',
+      'SUCCEEDED',
+      { timeout: 30000 },
+    );
+    await expect(student.locator('dialog [data-a=shareGroup]')).toBeVisible();
     await act(student, 'shareGroup');
     await confirm(student);
     await expect(student.locator('dialog')).not.toBeVisible();
@@ -319,6 +325,11 @@ test('teacher to budget to mobile generation and protected review, then archive'
         availablePoints: String(balance),
       });
       await expect(student.locator('#main')).toHaveAttribute('data-page', 'task');
+      await expect(student.locator('[data-order-status]')).toHaveAttribute(
+        'data-order-status',
+        'SUCCEEDED',
+        { timeout: 30000 },
+      );
       await expect(student.locator('#main')).toContainText(c.runStatus.SUCCEEDED, {
         timeout: 30000,
       });

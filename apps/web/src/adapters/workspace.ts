@@ -440,6 +440,13 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       state.asgn,
     );
     render(true);
+    // A student may already be previewing a completed step while the order is settling.
+    // Refresh actions only, preserving the playing media and focus inside the dialog.
+    const sharing = dialog.open ? dialog.querySelector<HTMLElement>('[data-sharing-for]') : null;
+    if (sharing?.dataset.sharingFor) {
+      const actions = sharingActions(sharing.dataset.sharingFor);
+      if (!sharing.childElementCount || !actions) sharing.innerHTML = actions;
+    }
     if (role === 'STUDENT')
       for (const space of data.items)
         for (const run of space.runs)
@@ -940,7 +947,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           c.stageName,
           v.inp(
             'stage',
-            s.policy.stages.find((stage) => ['草稿', 'Draft', 'draft'].includes(stage.name))
+            s.policy.stages.find((stage) => [c.boards.draft, 'Draft', 'draft'].includes(stage.name))
               ?.name ??
               s.policy.stages[0]?.name ??
               '',
@@ -1393,16 +1400,30 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         : '',
     );
   }
-  function openAsset(id: string) {
-    const r = view.records.find((r) => r.nodes.some((n) => n.assets.some((a) => a.id === id))),
-      a = r?.nodes.flatMap((n) => n.assets).find((a) => a.id === id);
-    if (!a || !r) return;
+  function sharingActions(id: string) {
+    const r = view.records.find((record) =>
+      record.nodes.some((n) => n.assets.some((a) => a.id === id)),
+    );
+    const a = r?.nodes.flatMap((n) => n.assets).find((a) => a.id === id);
+    if (!r || !a) return '';
     const space = data.items.find((s) => s.id === r.space);
     const share =
       role === 'STUDENT' &&
       space?.status === 'ACTIVE' &&
       ['SUCCEEDED', 'PARTIAL_SUCCEEDED'].includes(r.status) &&
       !!mediaKind(a);
+    return share
+      ? view.v.btn(c.shareGroup, 'shareGroup', id, 'ghost small') +
+          (space.type === 'PROJECT'
+            ? view.v.btn(c.shareProject, 'shareProject', id, 'ghost small')
+            : '') +
+          view.v.btn(c.makePrivate, 'makePrivate', id, 'ghost small')
+      : '';
+  }
+  function openAsset(id: string) {
+    const r = view.records.find((r) => r.nodes.some((n) => n.assets.some((a) => a.id === id))),
+      a = r?.nodes.flatMap((n) => n.assets).find((a) => a.id === id);
+    if (!a || !r) return;
     modal(
       c.preview,
       media(a, c.delivery) +
@@ -1413,13 +1434,11 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         '" download>' +
         esc(c.download) +
         '</a>' +
-        (share
-          ? view.v.btn(c.shareGroup, 'shareGroup', id, 'ghost small') +
-            (space.type === 'PROJECT'
-              ? view.v.btn(c.shareProject, 'shareProject', id, 'ghost small')
-              : '') +
-            view.v.btn(c.makePrivate, 'makePrivate', id, 'ghost small')
-          : '') +
+        '<span class="actions" data-sharing-for="' +
+        esc(id) +
+        '">' +
+        sharingActions(id) +
+        '</span>' +
         (role === 'STUDENT' &&
         assignmentOpen(
           data.items.find((space) => space.id === r.space),

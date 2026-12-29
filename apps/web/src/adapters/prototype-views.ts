@@ -922,7 +922,11 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         row(c.assignment, asgnTitle) +
           (teacher ? row(c.studentLabel, nameOf(r.studentId)) : '') +
           row(c.createdAt, new Date(r.enqueuedAt).toLocaleString('zh-CN')) +
+          '<div data-order-status="' +
+          esc(r.status) +
+          '">' +
           row(c.status, c.runStatus[r.status]) +
+          '</div>' +
           metrics([
             [c.frozen, r.frozenPoints],
             [c.settled, r.settledPoints],
