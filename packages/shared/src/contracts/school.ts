@@ -86,6 +86,7 @@ export const GroupMemberSchema = z.object({
   groupName: z.string().trim().min(1).max(80).nullable(),
 });
 export const AssignmentDetailSchema = z.object({
+  groupWork: z.boolean().optional(),
   manualSubmission: z.boolean().optional(),
   requirements: z.string().trim().max(4000).optional(),
   dueAt: z.string().datetime().nullable().optional(),

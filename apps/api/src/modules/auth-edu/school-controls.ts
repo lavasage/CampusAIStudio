@@ -1,3 +1,4 @@
+import { registerTeams, assignNamed, teamSnapshot } from './teams.js';
 import { registerInvitations } from './invitations.js';
 import { registerIdentity } from './identity.js';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -80,6 +81,7 @@ export function registerSchoolControls(
 ) {
   registerIdentity(instance, db);
   registerInvitations(instance, db);
+  registerTeams(instance, db);
   const app = instance.withTypeProvider<ZodTypeProvider>();
   async function actor(req: FastifyRequest, role?: SessionUser['role']) {
     const user = await requireSession(db, req.headers.cookie);
@@ -152,6 +154,10 @@ export function registerSchoolControls(
             data: { revokedAt: new Date() },
           });
         if (row.status !== status) {
+          await tx.account.updateMany({
+            where: { tenantId, userId },
+            data: { securityVersion: { increment: 1 } },
+          });
           await tx.user.update({
             where: { tenantId_id: { tenantId, id: userId } },
             data: { status },
@@ -421,11 +427,7 @@ export function registerSchoolControls(
       return db.$transaction(async (tx) => {
         await teacherSpace(tx, a, spaceId);
         await lockActiveMember(tx, a, spaceId, userId, 'STUDENT');
-        const m = await tx.spaceMember.update({
-          where: { tenantId_spaceId_userId: { tenantId: a.tenantId, spaceId, userId } },
-          data: { groupName },
-          select: { id: true },
-        });
+        const m = await assignNamed(tx, { tenantId: a.tenantId, spaceId }, userId, groupName);
         await record(tx, a, 'TEAM_MEMBERSHIP_CHANGED', m.id, req.id);
         return m;
       });
@@ -583,7 +585,7 @@ export function registerSchoolControls(
             assignmentId: true,
             status: true,
             accountingFinalized: true,
-            assignment: { select: { manualSubmission: true, isOpen: true } },
+            assignment: { select: { manualSubmission: true, isOpen: true, groupWork: true } },
             submissions: { select: { id: true } },
             nodes: {
               where: {
@@ -614,6 +616,9 @@ export function registerSchoolControls(
             studentId,
             assignmentId: run.assignmentId,
             workflowRunId: runId,
+            teamSnapshot: run.assignment.groupWork
+              ? await teamSnapshot(tx, { tenantId, spaceId }, studentId, true)
+              : undefined,
           },
           select: { id: true },
         });
@@ -694,7 +699,7 @@ export function registerSchoolControls(
       return db.$transaction(async (tx) => {
         await readableAsset(tx, a, policyFor(a.role), assetId);
         const row = await tx.assetObject.findFirst({
-          where: { id: assetId, tenantId },
+          where: { id: assetId, tenantId, nodeRun: { workflowRun: { studentId: userId } } },
           select: { nodeRun: { select: { workflowRunId: true } } },
         });
         if (!row) denied();

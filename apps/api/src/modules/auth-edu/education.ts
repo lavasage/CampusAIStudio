@@ -1,3 +1,4 @@
+import { teamSnapshot } from './teams.js';
 import type { Prisma } from '@prisma/client';
 import type { SessionUser, ReviewSchema } from '@campus-ai/shared';
 import type { z } from 'zod';
@@ -115,8 +116,25 @@ export async function recordSubmission(
     !(await tx.submission.count({
       where: { tenantId: input.tenantId, workflowRunId: input.workflowRunId },
     }))
-  )
-    await tx.submission.create({ data: input });
+  ) {
+    const { tenantId, spaceId, assignmentId, studentId, workflowRunId } = input;
+    const task = await tx.assignment.findUniqueOrThrow({
+      where: { id: assignmentId, tenantId, spaceId },
+      select: { groupWork: true },
+    });
+    let snapshot: Prisma.InputJsonValue | undefined;
+    if (task.groupWork) {
+      snapshot = await teamSnapshot(tx, { tenantId, spaceId }, studentId, false);
+      if (!snapshot) {
+        const run = await tx.workflowRun.findFirstOrThrow({
+          where: { tenantId, id: workflowRunId },
+          select: { intentSnapshot: true },
+        });
+        snapshot = (run.intentSnapshot as { team?: Prisma.InputJsonValue }).team;
+      }
+    }
+    await tx.submission.create({ data: { ...input, teamSnapshot: snapshot } });
+  }
 }
 
 export async function gradeSubmission(

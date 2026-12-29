@@ -187,6 +187,12 @@ export async function readableAsset(
           AND ticket."assetReadUntil">timezone('UTC', statement_timestamp())
       )`
         : Prisma.empty;
+  const access =
+    actor.role === 'STUDENT'
+      ? Prisma.sql`(${runReadScope(actor)} OR (s.status='ACTIVE' AND r."accountingFinalized" AND n."isActiveAttempt" AND n.status='SUCCEEDED' AND n."accountingFinalized"
+  AND EXISTS(SELECT 1 FROM "SpaceMember" m WHERE m."tenantId"=r."tenantId" AND m."spaceId"=s.id AND m."userId"=${actor.userId} AND m.status='ACTIVE' AND (
+   (s.type='PROJECT' AND a."sharedScope"='PROJECT') OR (a."sharedScope"='GROUP' AND a."sharedGroupId"=m."groupId")))))`
+      : runReadScope(actor);
   const [asset] = await db.$queryRaw<
     { objectKey: string; contentType: string; byteLength: bigint; sha256: string }[]
   >`
@@ -194,7 +200,7 @@ export async function readableAsset(
     JOIN "NodeRun" n ON (n."tenantId", n.id) = (a."tenantId", a."nodeRunId")
     JOIN "WorkflowRun" r ON (r."tenantId", r.id) = (n."tenantId", n."workflowRunId")
     JOIN "Space" s ON (s."tenantId", s.id) = (r."tenantId", r."spaceId")
-    WHERE a."tenantId" = ${actor.tenantId} AND a.id = ${assetId} AND ${runReadScope(actor)} ${delivery}`;
+    WHERE a."tenantId" = ${actor.tenantId} AND a.id = ${assetId} AND ${access} ${delivery}`;
   if (!asset || !asset.objectKey.startsWith(actor.tenantId + '/')) denied();
   return asset;
 }

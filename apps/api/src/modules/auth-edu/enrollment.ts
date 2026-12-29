@@ -197,7 +197,10 @@ export async function completeExit(
   )
     return member.status;
   await returnMemberFunds(tx, space, member, key, actorId, traceId);
-  await tx.spaceMember.update({ where: { id: member.id }, data: { status: 'EXITED' } });
+  await tx.spaceMember.update({
+    where: { id: member.id },
+    data: { status: 'EXITED', leader: false, groupName: null, groupId: null },
+  });
   return 'EXITED';
 }
 

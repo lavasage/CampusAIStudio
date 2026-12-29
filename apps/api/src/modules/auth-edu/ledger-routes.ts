@@ -435,6 +435,7 @@ export function registerLedgerRoutes(
             title: true,
             requirements: true,
             manualSubmission: true,
+            groupWork: true,
             dueAt: true,
             stage: true,
             limits: true,

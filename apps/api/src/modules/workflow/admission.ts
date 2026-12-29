@@ -1,3 +1,4 @@
+import { teamSnapshot } from '../auth-edu/teams.js';
 import { supportsGatewayStep } from '../../adapters/ai-gateway/index.js';
 import { randomUUID } from 'node:crypto';
 import {
@@ -261,6 +262,7 @@ export async function admitRun(
   const priority = assignment.isClassroomMode ? 0 : space.type === 'COURSE' ? 1 : 2;
   if (!prior) {
     const snapshot = {
+      team: await teamSnapshot(tx, { tenantId, spaceId }, userId, assignment.groupWork),
       prompt,
       steps,
       priority,
