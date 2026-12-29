@@ -88,6 +88,7 @@ export const PublishAssignmentSchema = AssignmentDetailSchema.extend({
 export const WorkflowStepSchema = z
   .object({
     modelId: IdentifierSchema,
+    referenceAssetId: IdentifierSchema.optional(),
     quantity: z.number().int().min(1).max(100),
     resolution: z
       .string()

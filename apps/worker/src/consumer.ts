@@ -6,6 +6,7 @@ import {
   finalizeNode,
   GatewayError,
   saveUpstream,
+  prepareSubmission,
   withWork,
   WORKER_LEASE_MS,
   type Work,
@@ -78,7 +79,14 @@ export class Consumer {
             await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'UNCONFIRMED_PROVIDER_ACCEPTANCE');
             return;
           }
-          receipt = await this.keepLease(work, () => provider.submit(work.request));
+          const input = await prepareSubmission(db, this.storage, work);
+          if (!input) {
+            if (work.action === 'submit') await this.fail(work, false);
+            else
+              await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'UNCONFIRMED_PROVIDER_ACCEPTANCE');
+            return;
+          }
+          receipt = await this.keepLease(work, () => provider.submit(input));
         }
         // An inconclusive POST has no confirmed upstream identity. A later signed callback can bind it.
         if (receipt.status === 'UNKNOWN' && !provider.idempotentSubmit) {

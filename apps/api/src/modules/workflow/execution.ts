@@ -1,8 +1,10 @@
+import { referenceImage, readImage } from './reference.js';
 import { gatewayParams } from '../../adapters/ai-gateway/capabilities.js';
 import type { NodeRun, PrismaClient } from '@prisma/client';
 import {
   MODEL_CATALOG,
   type AiSubmitRequest,
+  type StorageAdapter,
   type StorageObjectVerification,
 } from '@campus-ai/shared';
 import { lockRunAndNodes, type Tx } from '../ledger/locks.js';
@@ -43,6 +45,7 @@ export type Work = {
   node: NodeRun;
   run: LockedRun;
   request: AiSubmitRequest;
+  referenceAssetId?: string;
   quantity: number;
   fence: Fence;
   action: 'submit' | 'recover' | 'poll' | 'transfer' | 'cancel';
@@ -146,6 +149,7 @@ export async function claimNode(
         quantity: number;
         resolution?: string;
         durationSeconds?: number;
+        referenceAssetId?: string;
       }[];
     };
     const step = snapshot.steps.find((s) => s.stepIndex === node.stepIndex);
@@ -246,7 +250,15 @@ export async function claimNode(
       }),
       traceId: run.traceId,
     };
-    return { node: claimed, run, request, quantity: step.quantity, fence, action };
+    return {
+      node: claimed,
+      run,
+      request,
+      referenceAssetId: step.referenceAssetId,
+      quantity: step.quantity,
+      fence,
+      action,
+    };
   });
 }
 
@@ -264,6 +276,36 @@ export async function withWork<T>(
     return change(tx, node, now);
   });
 }
+// Materialize only immediately before a new submission. Recovery polls need
+// neither a second asset read nor an original copy in the persistent task.
+export async function prepareSubmission(db: PrismaClient, storage: StorageAdapter, work: Work) {
+  const { request, referenceAssetId } = work;
+  if (referenceAssetId === undefined) return request;
+  if (request.category !== 'img' && request.category !== 'vid') return null;
+  const source = await referenceImage(db, work.run, referenceAssetId);
+  if (!source) return null;
+  let image: string | null;
+  try {
+    image = await readImage(storage, source);
+  } catch {
+    // No provider I/O has occurred. Do not leak storage paths or raw errors.
+    return null;
+  }
+  if (!image) return null;
+  const stillAllowed = await withWork(db, work, async (tx, node) => {
+    if (node.cancelRequested || node.upstreamTaskId) return false;
+    const current = await referenceImage(tx, work.run, referenceAssetId);
+    return (
+      current &&
+      current.key === source.key &&
+      current.hash === source.hash &&
+      current.type === source.type &&
+      current.length === source.length
+    );
+  });
+  return stillAllowed ? { ...request, params: { ...request.params, image } } : null;
+}
+
 export async function deferWork(
   db: PrismaClient,
   work: Work,
