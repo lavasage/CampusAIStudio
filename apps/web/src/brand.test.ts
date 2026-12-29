@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { COPY } from '@campus-ai/shared';
 import {
+  deployedBrand,
   BRAND_STORAGE_KEY,
   DEFAULT_BRAND_CONFIG,
   isBrandCustomized,
@@ -94,5 +95,24 @@ describe('restorable brand configuration', () => {
         accentPreset: 'unknown',
       }),
     ).toEqual(DEFAULT_BRAND_CONFIG);
+  });
+});
+
+it('loads a school and department without a tenant picker and filters an invalid background', () => {
+  expect(
+    deployedBrand({
+      VITE_CAS_SCHOOL_NAME: 'Test campus',
+      VITE_CAS_COLLEGE_NAME: 'Design',
+      VITE_CAS_PRODUCT_NAME: 'Studio',
+      VITE_CAS_BACKGROUND: 'javascript:bad',
+      VITE_CAS_LOGO: '/a.png',
+      VITE_CAS_THEME: 'dark',
+    }),
+  ).toMatchObject({
+    schoolName: 'Test campus · Design',
+    productName: 'Studio',
+    backgroundUrl: '',
+    logoUrl: '/a.png',
+    themeMode: 'dark',
   });
 });

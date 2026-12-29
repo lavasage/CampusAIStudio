@@ -95,14 +95,20 @@ export function registerSchoolControls(
       const { tenantId } = await actor(req, 'SCHOOL_ADMIN');
       const rows = await db.user.findMany({
         where: { tenantId, role: { in: [...accountRoles] } },
-        select: { ...selected, passwordHash: true, accountProfile: { select: { id: true } } },
+        select: {
+          ...selected,
+          passwordHash: true,
+          accountProfile: { select: { id: true } },
+          identityClaims: { where: { status: 'VERIFIED' }, select: { id: true }, take: 1 },
+        },
         orderBy: { account: 'asc' },
       });
       return rows
         .filter((u) => !u.account.startsWith('~pending:') || u.accountProfile)
-        .map(({ passwordHash, accountProfile, ...user }) =>
+        .map(({ passwordHash, accountProfile, identityClaims, ...user }) =>
           AccountSummarySchema.parse({
             ...user,
+            verified: identityClaims.length === 1,
             provisioned: !!accountProfile || passwordHash !== 'UNPROVISIONED',
           }),
         );

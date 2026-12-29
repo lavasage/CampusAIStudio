@@ -22,6 +22,7 @@ export const AccountSummarySchema = AccountInputSchema.omit({ password: true }).
   id,
   status: z.enum(['ACTIVE', 'DISABLED']),
   provisioned: z.boolean(),
+  verified: z.boolean().optional(),
 });
 export const AssignmentLimitsSchema = z
   .object({

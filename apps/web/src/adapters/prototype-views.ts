@@ -970,7 +970,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         '<strong>' + esc(item.displayName) + '</strong>',
         badge(copyLabel(COPY.roles, item.role, item.role), 'neutral'),
         badge(isDisabled ? c.accountDisabled : c.accountActive, isDisabled ? 'err' : 'good'),
-        actionCell,
+        actionCell +
+          (item.role === 'STUDENT' && item.verified && !isDisabled
+            ? btn(c.correctName, 'correctName', item.id, 'ghost small')
+            : ''),
       ];
     });
     return {

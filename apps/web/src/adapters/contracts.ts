@@ -215,6 +215,7 @@ export const ManagedAccountRoleSchema = RoleSchema.extract(['TEACHER', 'TA'] as 
 export const AccountItemSchema = TeacherOptionsSchema.element
   .extend({
     role: RoleSchema,
+    verified: BudgetControlSchema.shape.paused.optional(),
     status: baseString.trim().min(1),
   })
   .passthrough();

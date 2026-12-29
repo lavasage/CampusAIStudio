@@ -254,3 +254,42 @@ it('serializes final group place, isolates leader authority, locks and releases 
   expect(groups.teams.map((x: { size: number }) => x.size)).toEqual([1, 1]);
   expect(await count()).toBe(before);
 }, 40000);
+
+it('preserves a verified identifier, account, roster and previous review through an audited correction and reactivation', async () => {
+  const { db } = fixture,
+    a = await register('verified@campus.test'),
+    n = 'R2605',
+    one = await space();
+  await ok(a, identity, { studentNumber: n, name: 'Rei' });
+  await ok(s.teacher, one + '/roster/import', { csv: n + ',Rei' });
+  const claim = (await ok(s.teacher, '/identity-claims')).find(
+    (r: { studentNumber: string }) => r.studentNumber === n,
+  );
+  await ok(s.teacher, '/identity-claims/' + claim.id + '/decide', {
+    reason: 'Confirmed in class',
+    approve: true,
+  });
+  const { userId } = (await ok(a, '/auth/me')).user;
+  const path = '/accounts/' + userId + '/student-name',
+    change = { previous: 'Rei', name: 'Ray', reason: 'Official record checked' };
+  await ok(s.teacher, path, change, 403);
+  await ok(a, path, change, 403);
+  const corrected = await ok(s.admin, path, change);
+  await ok(s.admin, path, change, 409);
+  expect((await ok(a, identity)).name).toBe('Ray');
+  expect((await ok(s.teacher, one + '/admission')).roster[0].name).toBe('Ray');
+  expect((await db.identityClaim.findUniqueOrThrow({ where: { id: claim.id } })).status).toBe(
+    'SUPERSEDED',
+  );
+  expect(
+    await db.auditLog.count({
+      where: { action: 'STUDENT_NAME_CORRECTED', resourceId: corrected.id },
+    }),
+  ).toBe(1);
+  for (const disabled of [true, false])
+    await ok(s.admin, '/accounts/' + userId + '/status', { disabled, reason: 'School check' });
+  await ok(a, '/auth/me', undefined, 401);
+  const login = await ok(null, '/auth/login', { account: 'verified@campus.test', password });
+  expect(login.user).toMatchObject({ userId, account: n, displayName: 'Ray' });
+  expect(await db.memberWallet.count({ where: { userId } })).toBe(1);
+});

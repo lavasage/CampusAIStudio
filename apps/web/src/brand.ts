@@ -87,13 +87,26 @@ export function isBrandCustomized(config: BrandConfig): boolean {
   );
 }
 
+export function deployedBrand(env: Record<string, unknown> = import.meta.env): BrandConfig {
+  const school = [env.VITE_CAS_SCHOOL_NAME, env.VITE_CAS_COLLEGE_NAME]
+    .filter((x) => typeof x === 'string' && x.trim())
+    .join(' · ');
+  return sanitizeBrandConfig({
+    schoolName: school,
+    productName: env.VITE_CAS_PRODUCT_NAME,
+    themeMode: env.VITE_CAS_THEME,
+    accentPreset: env.VITE_CAS_ACCENT,
+    logoUrl: env.VITE_CAS_LOGO,
+    backgroundUrl: env.VITE_CAS_BACKGROUND,
+  });
+}
 export function loadBrandConfig(): BrandConfig {
   try {
     const raw = localStorage.getItem(BRAND_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_BRAND_CONFIG };
+    if (!raw) return deployedBrand();
     return sanitizeBrandConfig(JSON.parse(raw));
   } catch {
-    return { ...DEFAULT_BRAND_CONFIG };
+    return deployedBrand();
   }
 }
 
@@ -125,7 +138,7 @@ export function saveBrandConfig(draft: BrandConfig): BrandConfig {
 }
 
 export function resetBrandConfig(): BrandConfig {
-  const next = { ...DEFAULT_BRAND_CONFIG };
+  const next = deployedBrand();
   try {
     localStorage.removeItem(BRAND_STORAGE_KEY);
   } catch {

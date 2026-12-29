@@ -315,7 +315,11 @@ export function App() {
             height="36"
           />
           <span className="brand-divider" aria-hidden="true" />
-          <strong>{brand.productName || COPY.brand.product}</strong>
+          <strong>
+            {[brand.schoolName, brand.productName || COPY.brand.product]
+              .filter(Boolean)
+              .join(' · ')}
+          </strong>
         </div>
         {themeButton}
       </header>

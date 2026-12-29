@@ -1559,6 +1559,25 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'createAccount':
         if (role === 'SCHOOL_ADMIN') openCreateAccount();
         return;
+      case 'correctName': {
+        const target = data.accounts.find(
+          (item) => item.id === value && item.role === 'STUDENT' && item.verified,
+        );
+        if (!target || role !== 'SCHOOL_ADMIN') return;
+        modal(
+          c.correctName,
+          view.v.row(target.account, target.displayName) +
+            textField('newStudentName', c.studentGate.nameLabel) +
+            textField('changeEvidence', c.accountReason),
+          async () =>
+            saved('/accounts/' + segment(target.id) + '/student-name', {
+              previous: target.displayName,
+              name: val('newStudentName').trim(),
+              reason: val('changeEvidence').trim(),
+            }),
+        );
+        return;
+      }
       case 'toggleAccount':
         if (role === 'SCHOOL_ADMIN') openToggleAccount(value);
         return;

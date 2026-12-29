@@ -8,6 +8,11 @@
     "node": ">=22.0.0"
   },
   "scripts": {
+    "cas:preflight": "node infra/preflight.mjs check",
+    "cas:health": "node infra/preflight.mjs health",
+    "cas:prepare-test": "node infra/preflight.mjs prepare-test",
+    "cas:init-school": "node infra/preflight.mjs init-school",
+    "cas:rehearse": "node infra/rehearse.mjs",
     "dev:api": "pnpm --filter @campus-ai/api dev",
     "dev:worker": "pnpm --filter @campus-ai/worker dev",
     "dev:web": "pnpm --filter @campus-ai/web dev",

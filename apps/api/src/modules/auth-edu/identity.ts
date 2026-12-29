@@ -169,7 +169,7 @@ export function registerIdentity(instance: FastifyInstance, db: PrismaClient) {
             { id: string }[]
           >`SELECT s.id FROM "Space" s JOIN "RosterEntry" r ON (r."tenantId",r."spaceId")=(s."tenantId",s.id)
        WHERE s."tenantId"=${tenantId} AND s.type='COURSE' AND s.status='ACTIVE' AND s."ownerId"=${a.userId}
-       AND r."studentNumber"=${old.studentNumber} AND r.name=${old.name} AND r."conflictName" IS NULL FOR SHARE OF s NOWAIT`;
+       AND r."studentNumber"=${old.studentNumber} AND r.name=${old.name} AND r."conflictName" IS NULL FOR SHARE OF s SKIP LOCKED`;
           if (!match.length || old.status !== 'PENDING') denied();
         }
         const { studentNumber, name, userId } = old;
@@ -243,6 +243,73 @@ export function registerIdentity(instance: FastifyInstance, db: PrismaClient) {
           },
         });
         return { id: claim.id };
+      });
+    },
+  );
+  app.post(
+    '/api/v1/accounts/:userId/student-name',
+    {
+      schema: {
+        ...change,
+        params: z.object({ userId: id }),
+        body: ReasonSchema.extend({
+          previous: RosterRowSchema.shape.name,
+          name: RosterRowSchema.shape.name,
+        }).strict(),
+      },
+    },
+    async (req) => {
+      const a = await actor(req, 'SCHOOL_ADMIN'),
+        { tenantId } = a,
+        { userId } = req.params,
+        { previous, name, reason } = req.body;
+      return db.$transaction(async (tx) => {
+        const u = await tx.user.findFirst({
+          where: { id: userId, tenantId, role: 'STUDENT', status: 'ACTIVE' },
+          select: { account: true },
+        });
+        if (!u || u.account.startsWith('~pending:')) denied();
+        const studentNumber = u.account;
+        await numberLock(tx, tenantId, studentNumber);
+        const key = { tenantId, userId, studentNumber };
+        const changed = await tx.user.updateMany({
+          where: {
+            id: userId,
+            tenantId,
+            account: studentNumber,
+            displayName: previous,
+            status: 'ACTIVE',
+          },
+          data: { displayName: name },
+        });
+        if (!changed.count || previous === name) conflict('IDENTITY_CONFLICT');
+        const claim = await tx.identityClaim.findFirst({
+          where: { ...key, status: 'VERIFIED', name: previous },
+        });
+        if (!claim) denied();
+        await tx.identityClaim.update({ where: { id: claim.id }, data: { status: 'SUPERSEDED' } });
+        const corrected = await tx.identityClaim.create({
+          data: { ...key, name, status: 'VERIFIED', reviewedAt: new Date(), reviewedBy: a.userId },
+        });
+        await tx.rosterEntry.updateMany({
+          where: { ...key, name: previous, conflictName: null, space: { status: 'ACTIVE' } },
+          data: { name },
+        });
+        await tx.rosterEntry.updateMany({
+          where: { ...key, conflictName: name, space: { status: 'ACTIVE' } },
+          data: { name, conflictName: null },
+        });
+        await tx.auditLog.create({
+          data: {
+            tenantId,
+            actorId: a.userId,
+            action: 'STUDENT_NAME_CORRECTED',
+            resourceId: corrected.id,
+            reason: JSON.stringify({ previousClaim: claim.id, reason }),
+            traceId: req.id,
+          },
+        });
+        return { id: corrected.id };
       });
     },
   );
