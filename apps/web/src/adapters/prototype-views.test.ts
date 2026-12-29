@@ -109,6 +109,29 @@ const data: CampusData = {
 };
 const state = (page: Page) => ({ ...initialUI(), k: space.id, page });
 
+it('only promises a delivery while the task is actually in flight', () => {
+  function detail(status: CampusRun['status']) {
+    const emptyRun = { ...run, status, settledPoints: 0, nodes: [] };
+    const item = { ...space, runs: [emptyRun], submissions: [] };
+    return presentation(
+      student,
+      { ...state('task'), task: run.id },
+      { ...data, items: [item] },
+    ).page();
+  }
+  for (const status of ['FAILED', 'CANCELLED', 'SUCCEEDED', 'PARTIAL_SUCCEEDED'] as const) {
+    const view = detail(status);
+    expect(view).not.toContain(c.queued);
+    expect(view).toContain(c.noRuns);
+    expect(view).toContain(c.runStatus[status]);
+    expect(view).toContain(space.name);
+  }
+  expect(detail('UNKNOWN_TIMEOUT')).not.toContain(c.queued);
+  expect(detail('UNKNOWN_TIMEOUT')).toContain(c.runStatus.UNKNOWN_TIMEOUT);
+  for (const status of ['QUEUED', 'RUNNING', 'TRANSFERRING'] as const)
+    expect(detail(status)).toContain(c.queued);
+});
+
 it('joins the selected assignment to its entire roster and the exact submitted version', () => {
   const ui = state('detail');
   const progress = () =>

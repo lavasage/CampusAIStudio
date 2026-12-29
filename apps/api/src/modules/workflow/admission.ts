@@ -289,7 +289,7 @@ export async function admitRun(
     };
     const inserted = await tx.$queryRaw<{ id: string }[]>`INSERT INTO "WorkflowRun"
       (id,"tenantId","spaceId","studentId","assignmentId","idempotencyKey","traceId","intentSnapshot","billingUnit","frozenPoints","updatedAt")
-      VALUES (${runId},${tenantId},${spaceId},${userId},${assignmentId},${key},${traceId},${JSON.stringify(snapshot)}::jsonb,${billingUnit}::"BillingUnit",${points},now())
+      VALUES (${runId},${tenantId},${spaceId},${userId},${assignmentId},${key},${traceId},${JSON.stringify(snapshot)}::jsonb,${billingUnit}::"BillingUnit",${points},timezone('UTC', now()))
       ON CONFLICT ("tenantId","spaceId","studentId","idempotencyKey") DO NOTHING RETURNING id`;
     if (!inserted.length)
       return (

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { defaultInviteExpiryLocal } from './admission-contracts.js';
 import { COPY } from '@campus-ai/shared';
 import {
   AccountListSchema,
@@ -296,6 +297,21 @@ describe('incremental frontend zod contracts', () => {
     expect(UpdateAccountStatusSchema.safeParse({ disabled: true, reason: '   ' }).success).toBe(
       false,
     );
+  });
+
+  it('keeps campus dates at Beijing midnight even in a different device time zone', () => {
+    const instant = '2026-12-31T16:00:00.000Z';
+    expect(toDatetimeLocalValue(instant)).toBe('2027-01-01T00:00');
+    expect(fromDatetimeLocalValue('2027-01-01T00:00')).toBe(instant);
+    expect(formatDueAt(instant)).toMatch(/2027.01.01.*00:00/);
+    expect(() => fromDatetimeLocalValue('2027-02-29T09:00')).toThrow('INVALID_DUE_AT');
+    expect(fromDatetimeLocalValue('2028-02-29T09:00')).toBe('2028-02-29T01:00:00.000Z');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(instant));
+    try {
+      expect(defaultInviteExpiryLocal()).toBe('2027-01-08T00:00');
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('converts and formats dueAt values safely without blocking overdue tasks', () => {

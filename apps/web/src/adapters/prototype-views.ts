@@ -24,7 +24,7 @@ import {
   type Space,
   type Draft,
 } from './campus-data.js';
-import { formatDueAt, isPastDue } from './contracts.js';
+import { CAMPUS_TIME_ZONE, formatDueAt, isPastDue } from './contracts.js';
 import { sanitizePublicIdentifier } from './auth-contracts.js';
 import {
   canManuallySubmitRun,
@@ -461,7 +461,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       ['all', c.allEvents],
       ...Array.from(new Set(logs.map((l) => l.eventType)), (code) => [code, eventLabel(code)]),
     ],
-    dtime: (d: string) => new Date(d).toLocaleString('zh-CN'),
+    dtime: (d: string) => new Date(d).toLocaleString('zh-CN', { timeZone: CAMPUS_TIME_ZONE }),
     ledgerAmount: (l: (typeof logs)[number]) => l.signedPoints,
     consumed: (l: (typeof logs)[number]) => l.consumedPoints,
   });
@@ -899,6 +899,12 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
   }
   function taskView(r: (typeof records)[number]) {
     const delivered = assets(r);
+    const waiting = ['QUEUED', 'RUNNING', 'TRANSFERRING'].includes(r.status);
+    const deliveryState = waiting
+      ? c.queued
+      : r.status === 'UNKNOWN_TIMEOUT'
+        ? c.runStatus.UNKNOWN_TIMEOUT
+        : c.noRuns;
     const spaceOfRun = data.items.find((sp) => sp.id === r.space) ?? s;
     const asgnTitle =
       spaceOfRun?.assignments.find((a) => a.id === r.assignmentId)?.title ?? c.assignment;
@@ -918,10 +924,14 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       heading(c.task, btn(c.tasks, 'nav', 'tasks', 'ghost')) +
       '<div class="grid equal">' +
       card(
-        r.id,
+        spaceTitle(r.space),
         row(c.assignment, asgnTitle) +
+          row(COPY.csvColumns.taskId, r.id) +
           (teacher ? row(c.studentLabel, nameOf(r.studentId)) : '') +
-          row(c.createdAt, new Date(r.enqueuedAt).toLocaleString('zh-CN')) +
+          row(
+            c.createdAt,
+            new Date(r.enqueuedAt).toLocaleString('zh-CN', { timeZone: CAMPUS_TIME_ZONE }),
+          ) +
           '<div data-order-status="' +
           esc(r.status) +
           '">' +
@@ -960,9 +970,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
               ),
             ),
           )
-          .join('') || empty(c.queued),
+          .join('') || empty(deliveryState),
       ) +
-      card(c.nodeProgress, nodeRows || empty(c.queued)) +
+      card(c.nodeProgress, nodeRows || empty(c.runStatus[r.status])) +
       '</div>' +
       '</div>'
     );
@@ -1628,7 +1638,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
               const subText = [
                 spaceTitle(r.space),
                 asgn?.title,
-                new Date(r.enqueuedAt).toLocaleString('zh-CN'),
+                new Date(r.enqueuedAt).toLocaleString('zh-CN', { timeZone: CAMPUS_TIME_ZONE }),
               ]
                 .filter(Boolean)
                 .join(' · ');

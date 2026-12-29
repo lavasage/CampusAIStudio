@@ -52,9 +52,12 @@ const firstNode = (runId: string) =>
 async function source() {
   const order = await h.order();
   const consumer = h.makeConsumer();
+  const started = Date.now();
   for (let i = 0; i < 2; i++) await consumer.execute(order.tenantId, order.first.id);
   const asset = await h.db.assetObject.findFirstOrThrow({ where: { nodeRunId: order.first.id } });
   expect(asset.contentType).toBe('image/png');
+  expect(asset.createdAt.getTime()).toBeGreaterThanOrEqual(started - 1000);
+  expect(asset.createdAt.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
   return { asset, order };
 }
 beforeAll(async () => {

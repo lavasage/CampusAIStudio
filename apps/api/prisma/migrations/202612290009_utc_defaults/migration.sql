@@ -1,0 +1,30 @@
+-- Prisma reads timestamp(3) without time zone as UTC. Set future defaults only.
+-- Historical rows may include both UTC and local timestamps. Do not rewrite them.
+BEGIN;
+ALTER TABLE "Tenant" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "SemesterBudget" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "Space" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "GenerationTask" ALTER COLUMN "enqueuedAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "WalletLedgerEntry" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "User" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "Account" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "AccountIdentity" ALTER COLUMN "verifiedAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "Session" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "SpaceHandover" ALTER COLUMN "transferredAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "Assignment" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "Submission" ALTER COLUMN "submittedAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "AssetObject" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "BudgetSupplementRequest" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "OpsTicket" ALTER COLUMN "openedAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "LedgerReversal" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "ProviderCallbackLog" ALTER COLUMN "receivedAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "AuditLog" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "ReconciliationRun" ALTER COLUMN "startedAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "ReconciliationAlert" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "IdentityClaim" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "RosterEntry" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "Invitation" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "JoinRequest" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "StudioGroup" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+ALTER TABLE "BillingAppeal" ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', now());
+COMMIT;

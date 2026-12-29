@@ -149,6 +149,22 @@ async function studio(code: string, type: 'PROJECT' | 'COURSE' = 'PROJECT') {
   return { s, author, peer, other, path, owner, deliver, list, exit };
 }
 
+it('records the UTC delivery instant in a non-UTC database session without changing historical originals', async () => {
+  const { deliver } = await studio('MEDIA-CLOCK');
+  const prior = await deliver(image, 'image/png', await sample('image'));
+  await database.db.$transaction(async (tx) => {
+    await tx.$executeRaw`SET LOCAL TIME ZONE 'Asia/Tokyo'`;
+    const [stamp] = await tx.$queryRaw<{ createdAt: Date; expected: Date }[]>`
+      INSERT INTO "AssetObject" ("id","tenantId","nodeRunId","objectKey","byteLength","sha256","contentType")
+        SELECT ${randomUUID()},"tenantId","nodeRunId",${randomUUID()},"byteLength","sha256","contentType"
+        FROM "AssetObject" WHERE id=${prior.id}
+        RETURNING "createdAt", timezone('UTC', now())::timestamp(3) AS expected`;
+    expect(stamp?.createdAt.toISOString()).toBe(stamp!.expected.toISOString());
+    const legacy = await tx.assetObject.findUniqueOrThrow({ where: { id: prior.id } });
+    expect(legacy.createdAt.toISOString()).toBe(dates.createdAt);
+  });
+}, 30000);
+
 it('streams the three original formats only to current project members, retaining authorship and dates after exit', async () => {
   const { db } = database;
   const { s, author, peer, other, path, owner, deliver, list, exit } = await studio('MEDIA-A');

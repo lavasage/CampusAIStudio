@@ -8,6 +8,7 @@ import {
   SpaceListSchema,
   SpaceViewSchema,
 } from '@campus-ai/shared';
+import { toDatetimeLocalValue } from './contracts.js';
 import { detectContactChannel } from './auth-contracts.js';
 
 // Derive Zod primitives from @campus-ai/shared without direct zod imports.
@@ -377,16 +378,5 @@ export function buildInviteLink(code: string, origin?: string): string {
 
 export function defaultInviteExpiryLocal(daysAhead = 7): string {
   const date = new Date(Date.now() + daysAhead * 24 * 60 * 60 * 1000);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return (
-    date.getFullYear() +
-    '-' +
-    pad(date.getMonth() + 1) +
-    '-' +
-    pad(date.getDate()) +
-    'T' +
-    pad(date.getHours()) +
-    ':' +
-    pad(date.getMinutes())
-  );
+  return toDatetimeLocalValue(date.toISOString());
 }

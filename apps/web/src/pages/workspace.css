@@ -7,6 +7,11 @@
 .campus-workspace .hero-content {
   overflow-wrap: anywhere;
 }
+@media (max-width: 640px) {
+  .campus-workspace .hero.grid-blank .hero-content {
+    max-width: 100%;
+  }
+}
 .campus-workspace .delivery-preview {
   display: block;
   max-width: 100%;

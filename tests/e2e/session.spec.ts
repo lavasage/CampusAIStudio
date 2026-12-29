@@ -26,6 +26,13 @@ for (const role of Object.keys(accounts) as (keyof typeof accounts)[]) {
           .click();
       }
       await page.getByRole('button', { name: copy.login.submit, exact: true }).click();
+      if (role === 'PLATFORM_OPS') {
+        await page.waitForURL(/\/ops$/, { waitUntil: 'domcontentloaded' });
+        await expect(page.locator('main.ops-console')).toBeVisible();
+        await expect(
+          page.getByRole('heading', { name: copy.ops.overview, exact: true }),
+        ).toBeVisible();
+      }
       const account = page.getByRole('status').filter({ hasText: accounts[role] });
       await expect(account).toBeVisible();
       const cookie = (await context.cookies()).find((value) => value.name === 'campus_session')!;
@@ -40,6 +47,7 @@ for (const role of Object.keys(accounts) as (keyof typeof accounts)[]) {
       expect((await restore.json()).user).toMatchObject({ role, account: accounts[role] });
       await expect(account).toBeVisible();
       await page.getByRole('button', { name: copy.login.session.logout, exact: true }).click();
+      if (role === 'PLATFORM_OPS') await page.waitForURL(/\/ops\/login$/);
       await expect(
         page.getByRole('button', { name: copy.login.submit, exact: true }),
       ).toBeVisible();

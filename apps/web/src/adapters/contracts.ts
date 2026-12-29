@@ -300,29 +300,27 @@ export function buildLimitsObject(input: {
   return AssignmentLimitsSchema.parse(candidate);
 }
 
+// Campus dates use Beijing time (UTC+08) even when the device is outside China.
+export const CAMPUS_TIME_ZONE = 'Asia/Shanghai';
+
 export function toDatetimeLocalValue(iso: string | null | undefined): string {
   if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return (
-    date.getFullYear() +
-    '-' +
-    pad(date.getMonth() + 1) +
-    '-' +
-    pad(date.getDate()) +
-    'T' +
-    pad(date.getHours()) +
-    ':' +
-    pad(date.getMinutes())
-  );
+  const timestamp = Date.parse(iso);
+  if (!Number.isFinite(timestamp)) return '';
+  return new Date(timestamp + 8 * 60 * 60 * 1000).toISOString().slice(0, 16);
 }
 
 export function fromDatetimeLocalValue(value: string): string | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
-  const date = new Date(trimmed);
-  if (Number.isNaN(date.getTime())) throw new Error('INVALID_DUE_AT');
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::[0-5]\d(?:\.\d{1,3})?)?$/.test(trimmed))
+    throw new Error('INVALID_DUE_AT');
+  const date = new Date(trimmed + '+08:00');
+  if (
+    !Number.isFinite(date.getTime()) ||
+    toDatetimeLocalValue(date.toISOString()) !== trimmed.slice(0, 16)
+  )
+    throw new Error('INVALID_DUE_AT');
   return date.toISOString();
 }
 
@@ -331,6 +329,7 @@ export function formatDueAt(iso: string | null | undefined): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return COPY.campus.deadlineMissing;
   return date.toLocaleString('zh-CN', {
+    timeZone: CAMPUS_TIME_ZONE,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
