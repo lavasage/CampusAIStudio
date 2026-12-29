@@ -1,6 +1,7 @@
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { isAbsolute } from 'node:path';
 import { existsSync } from 'node:fs';
 import { URL } from 'node:url';
 const { console, fetch, AbortSignal } = globalThis;
@@ -54,7 +55,9 @@ if (mode === 'prepare-test') {
     '仅允许隔离测试库',
   );
   const cli = env.npm_execpath;
-  check(cli && /pnpm\.(c?js|mjs)$/i.test(cli), 'pnpm run cas:prepare-test');
+  const scripted = cli && /(^|[\\/])pnpm\.(c?js|mjs)$/i.test(cli);
+  const native = cli && /(^|[\\/])pnpm(?:-native)?(?:\.exe)?$/i.test(cli);
+  check((scripted || native) && isAbsolute(cli) && existsSync(cli), 'pnpm run cas:prepare-test');
   for (const step of [
     'prisma:validate',
     'prisma:generate',
@@ -63,11 +66,15 @@ if (mode === 'prepare-test') {
     'build',
   ]) {
     console.log('pnpm ' + step);
-    const result = spawnSync(process.execPath, [cli, ...step.split(' ')], {
-      cwd: root,
-      stdio: 'inherit',
-      env: { ...env, NODE_ENV: 'development' },
-    });
+    const result = spawnSync(
+      scripted ? process.execPath : cli,
+      [...(scripted ? [cli] : []), ...step.split(' ')],
+      {
+        cwd: root,
+        stdio: 'inherit',
+        env: { ...env, NODE_ENV: step === 'build' ? 'production' : 'development' },
+      },
+    );
     check(!result.error && result.status === 0, step);
   }
 }
