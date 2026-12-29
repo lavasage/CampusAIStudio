@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { StudioBoardSchema } from './studio-board.js';
 import { AssignmentDetailSchema } from './school.js';
 import { BillingUnitSchema, SpaceTypeSchema } from '../rbac.js';
 import { GrantSchema, SupplementSchema, ReviewSchema } from './education.js';
 
+export { StudioBoardSchema };
 export const IdentifierSchema = z.string().trim().min(1).max(160);
 export const IdempotencyHeadersSchema = z
   .object({
@@ -100,6 +102,7 @@ export const SubmitRunSchema = z
     assignmentId: IdentifierSchema,
     prompt: z.string().trim().min(1).max(16_000),
     steps: z.array(WorkflowStepSchema).min(1).max(32),
+    board: StudioBoardSchema.optional(),
   })
   .strict();
 export const RunAcceptedSchema = z.object({
