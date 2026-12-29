@@ -96,8 +96,18 @@ export function sanitizeBrandConfig(raw: unknown): BrandConfig {
   return {
     schoolName: cleanText(input.schoolName),
     productName: cleanText(input.productName),
-    logoUrl: isSafeBrandAssetUrl(logoRaw, MAX_LOGO_DATA_LENGTH) ? logoRaw : '',
-    backgroundUrl: isSafeBrandAssetUrl(bgRaw, MAX_BG_DATA_LENGTH) ? bgRaw : '',
+    logoUrl:
+      logoRaw === 'campus'
+        ? BUILTIN_SCHOOL_LOGO_URL
+        : isSafeBrandAssetUrl(logoRaw, MAX_LOGO_DATA_LENGTH)
+          ? logoRaw
+          : '',
+    backgroundUrl:
+      bgRaw === 'campus'
+        ? BUILTIN_CAMPUS_BG_URL
+        : isSafeBrandAssetUrl(bgRaw, MAX_BG_DATA_LENGTH)
+          ? bgRaw
+          : '',
     themeMode,
     accentPreset,
     accentColor: HEX_COLOR_RE.test(colorRaw) ? colorRaw.toLowerCase() : '',

@@ -1364,6 +1364,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       '</div>' +
       (a
         ? '<div class="quote"><div class="quote-line"><div><small>' +
+          '<strong class="billing-space">' +
+          esc(s.name) +
+          '</strong>' +
           esc(c.quote + ' · ' + c.mode[a.billingUnit]) +
           '</small><strong>' +
           formatPoints(price.points) +

@@ -85,6 +85,24 @@ test('covers the viewport and arranges the role matrix and form in both themes',
   page,
   viewport,
 }, testInfo) => {
+  await page.goto('/');
+  await expect(page.locator('.app-frame')).toHaveCSS('background-image', 'none');
+  await expect(page.locator('.brand strong')).toHaveText('工程中心项目制 AI 影像创作实践平台');
+  await expect(page.getByRole('button', { name: copy.login.submit, exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport!.width);
+  await expect(page.getByRole('button', { name: copy.login.submit, exact: true })).toHaveCSS(
+    'background-color',
+    'rgb(29, 78, 216)',
+  );
+  await page.screenshot({ path: testInfo.outputPath('solid-login.png') });
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'campus_brand_config_v1',
+      JSON.stringify({ backgroundUrl: 'campus', logoUrl: 'campus', accentPreset: 'crimson' }),
+    ),
+  );
   const [photo] = await Promise.all([
     page.waitForResponse((response) => /bfa-campus-concept[^/]*\.jpg/.test(response.url())),
     page.goto('/'),

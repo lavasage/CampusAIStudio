@@ -59,7 +59,7 @@ html[data-brand-accent='crimson'] {
   --tile-selected: #382226;
 }
 html[data-theme='light'][data-brand-accent='crimson'] {
-  --red: #d42630;
+  --red: #d62828;
   --red-hover: #b31e27;
   --accent: #b91c25;
   --wash: #fef2f2;
@@ -719,8 +719,9 @@ input:focus-visible {
     min-height: 40px;
   }
   .brand-logo {
-    max-width: 132px;
-    height: 26px;
+    max-width: 150px;
+    flex-shrink: 0;
+    height: 28px;
   }
   .brand strong {
     font-size: 13.5px;
