@@ -112,7 +112,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
             },
           });
         }
-        if (input.url === '/api/v1/ledger/export.csv' && status === '200')
+        if (input.url.endsWith('.csv') && status === '200')
           Object.assign(schema, { content: { 'text/csv': { schema: { type: 'string' } } } });
       }
       return result;

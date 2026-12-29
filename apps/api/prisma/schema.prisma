@@ -350,6 +350,7 @@ model Assignment {
   spaceId         String
   title           String
   isOpen          Boolean       @default(true)
+  manualSubmission Boolean @default(false)
   requirements    String @default("")
   dueAt           DateTime?
   stage           String? @db.VarChar(60)
@@ -377,6 +378,8 @@ model Submission {
   member        SpaceMember       @relation(fields: [tenantId, spaceId, studentId], references: [tenantId, spaceId, userId])
   workflowRun   WorkflowRun?      @relation(fields: [tenantId, spaceId, assignmentId, studentId, workflowRunId], references: [tenantId, spaceId, assignmentId, studentId, id], onDelete: Restrict)
   review        SubmissionReview?
+
+  @@index([tenantId, workflowRunId])
 
   @@unique([tenantId, spaceId, id])
 }

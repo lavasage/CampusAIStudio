@@ -433,6 +433,7 @@ export function registerLedgerRoutes(
             id: true,
             title: true,
             requirements: true,
+            manualSubmission: true,
             dueAt: true,
             stage: true,
             limits: true,
@@ -494,6 +495,9 @@ export function registerLedgerRoutes(
           (await readableSpace(tx, actor, spaceId)) === 'ARCHIVED' && actor.role === 'STUDENT';
         const runs = await tx.workflowRun.findMany({
           where: {
+            ...(actor.role === 'TEACHER' && {
+              OR: [{ assignment: { manualSubmission: false } }, { submissions: { some: {} } }],
+            }),
             tenantId: actor.tenantId,
             spaceId,
             ...(actor.role === 'STUDENT' && { studentId: actor.userId }),

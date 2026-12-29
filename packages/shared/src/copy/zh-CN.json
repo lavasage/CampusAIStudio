@@ -948,6 +948,14 @@
       "tier": "可选"
     }
   },
+  "progressColumns": {
+    "assignment": "作业",
+    "number": "学号",
+    "name": "姓名",
+    "time": "提交时间（UTC）",
+    "score": "评分",
+    "recommended": "优秀推荐（1 表示推荐）"
+  },
   "csvColumns": {
     "id": "流水号",
     "createdAt": "绝对时间",

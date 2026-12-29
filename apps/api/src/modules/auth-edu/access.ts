@@ -47,7 +47,7 @@ function runReadScope(actor: SessionUser) {
     case 'STUDENT':
       return Prisma.sql`r."studentId" = ${actor.userId} AND ${spaceReadScope(actor)}`;
     case 'TEACHER':
-      return spaceReadScope(actor);
+      return Prisma.sql`(${spaceReadScope(actor)} AND (EXISTS (SELECT 1 FROM "Assignment" x WHERE x."tenantId"=r."tenantId" AND x.id=r."assignmentId" AND NOT x."manualSubmission") OR EXISTS (SELECT 1 FROM "Submission" sub WHERE sub."tenantId"=r."tenantId" AND sub."workflowRunId"=r.id)))`;
     case 'PLATFORM_OPS':
       return Prisma.sql`EXISTS (
       SELECT 1 FROM "OpsTicket" t WHERE t."tenantId" = r."tenantId" AND t."targetTaskId" = r.id

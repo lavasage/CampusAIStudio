@@ -450,7 +450,15 @@ async function finishLocked(
   if (!finished && successful) await advance();
   if (finished) {
     await releaseSlot(tx, key);
-    if (anyDelivered)
+    if (
+      anyDelivered &&
+      !(
+        await tx.assignment.findUniqueOrThrow({
+          where: { tenantId, spaceId, id: run.assignmentId },
+          select: { manualSubmission: true },
+        })
+      ).manualSubmission
+    )
       await recordSubmission(tx, {
         tenantId,
         spaceId,

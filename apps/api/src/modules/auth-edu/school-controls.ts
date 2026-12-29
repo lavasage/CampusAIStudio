@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
+  COPY,
   AccountInputSchema,
   AccountSummarySchema,
   SchoolPolicySchema,
@@ -20,7 +21,14 @@ import {
 import type { PolicyFactory } from './ability.js';
 import { denied, requireSession } from './session.js';
 import { hashPassword } from './password.js';
-import { readableAsset, lockActiveMember, requireAction, spaceReadScope } from './access.js';
+import { csvCell } from '../ledger/audit.js';
+import {
+  lockSpace,
+  readableAsset,
+  lockActiveMember,
+  requireAction,
+  spaceReadScope,
+} from './access.js';
 import { teacherSpace, completeExit } from './enrollment.js';
 import { assignmentModels } from '../workflow/admission.js';
 import {
@@ -438,6 +446,19 @@ export function registerSchoolControls(
       return db.$transaction(async (tx) => {
         const space = await lockFundingSpace(tx, tenantId, spaceId);
         if (a.role === 'TEACHER' && a.userId !== space.ownerId) denied();
+        const assistant = await tx.spaceMember.findFirst({
+          where: { tenantId, spaceId, userId, user: { role: 'TA' } },
+        });
+        if (assistant) {
+          if (assistant.status === 'ACTIVE') {
+            await tx.spaceMember.update({
+              where: { id: assistant.id },
+              data: { status: 'EXITED' },
+            });
+            await record(tx, a, 'ASSISTANT_REMOVED', assistant.id, req.id, req.body.reason);
+          } else if (assistant.status !== 'EXITED') denied();
+          return { status: 'EXITED' as const };
+        }
         const member = await lockMember(tx, { tenantId, spaceId, userId });
         if (member.status === 'ACTIVE') {
           await tx.spaceMember.update({
@@ -450,6 +471,207 @@ export function registerSchoolControls(
         if (status !== 'EXITED' && status !== 'PENDING_EXIT') denied();
         return { status };
       });
+    },
+  );
+
+  const assistantView = z.object({ id, displayName: z.string(), account: z.string() });
+  app.get(
+    scoped + '/assistants',
+    {
+      schema: {
+        ...secure,
+        params: spaceParams,
+        response: { 200: assistantView.array(), ...errors },
+      },
+    },
+    async (req) => {
+      const a = await actor(req, 'TEACHER'),
+        { spaceId } = req.params;
+      return db.$transaction(async (tx) => {
+        await teacherSpace(tx, a, spaceId);
+        return tx.user.findMany({
+          where: {
+            tenantId: a.tenantId,
+            role: 'TA',
+            memberships: { some: { spaceId, status: 'ACTIVE' } },
+          },
+          select: { id: true, account: true, displayName: true },
+          orderBy: { account: 'asc' },
+        });
+      });
+    },
+  );
+  app.post(
+    scoped + '/assistants',
+    {
+      schema: {
+        ...mutation,
+        params: spaceParams,
+        body: z.object({ account: AccountInputSchema.shape.account }).strict(),
+      },
+    },
+    async (req) => {
+      const a = await actor(req, 'TEACHER'),
+        { spaceId } = req.params,
+        { tenantId } = a;
+      return db.$transaction(async (tx) => {
+        await teacherSpace(tx, a, spaceId);
+        const user = await tx.user.findFirst({
+          where: { tenantId, account: req.body.account, role: 'TA', status: 'ACTIVE' },
+          select: { id: true },
+        });
+        if (!user) denied();
+        const key = { spaceId, tenantId, userId: user.id };
+        const old = await tx.spaceMember.findUnique({ where: { tenantId_spaceId_userId: key } });
+        if (old?.status === 'ACTIVE') return user;
+        if (old && old.status !== 'EXITED') denied();
+        await tx.spaceMember.upsert({
+          where: { tenantId_spaceId_userId: key },
+          create: key,
+          update: { status: 'ACTIVE' },
+        });
+        await record(tx, a, 'ASSISTANT_ADDED', spaceId, req.id, user.id);
+        return user;
+      });
+    },
+  );
+  app.post(
+    scoped + '/supplements/:requestId/reject',
+    { schema: { ...mutation, params: spaceParams.extend({ requestId: id }), body: ReasonSchema } },
+    async (req) => {
+      const a = await actor(req, 'SCHOOL_ADMIN'),
+        { spaceId, requestId } = req.params,
+        { tenantId } = a;
+      return db.$transaction(async (tx) => {
+        await lockFundingSpace(tx, tenantId, spaceId);
+        const where = { id: requestId, spaceId, tenantId };
+        const old = await tx.budgetSupplementRequest.findFirst({ where });
+        if (!old) denied();
+        if (old.status === 'REJECTED') return { id: requestId };
+        if (old.status !== 'PENDING') conflict('REQUEST_CLOSED');
+        await tx.budgetSupplementRequest.update({
+          where,
+          data: { status: 'REJECTED', decidedAt: new Date() },
+        });
+        await record(tx, a, 'SUPPLEMENT_REJECTED', requestId, req.id, req.body.reason);
+        return { id: requestId };
+      });
+    },
+  );
+  app.post(
+    scoped + '/runs/:runId/submit-work',
+    {
+      schema: {
+        ...mutation,
+        params: spaceParams.extend({ runId: id }),
+        body: z.object({}).strict().optional(),
+      },
+    },
+    async (req) => {
+      const a = await actor(req, 'STUDENT'),
+        { spaceId, runId } = req.params,
+        { tenantId, userId: studentId } = a;
+      return db.$transaction(async (tx) => {
+        await lockSpace(tx, tenantId, spaceId);
+        await lockActiveMember(tx, a, spaceId, studentId, 'STUDENT');
+        const run = await tx.workflowRun.findFirst({
+          where: { tenantId, spaceId, studentId, id: runId },
+          select: {
+            assignmentId: true,
+            status: true,
+            accountingFinalized: true,
+            assignment: { select: { manualSubmission: true, isOpen: true } },
+            submissions: { select: { id: true } },
+            nodes: {
+              where: {
+                isActiveAttempt: true,
+                accountingFinalized: true,
+                status: 'SUCCEEDED',
+                assets: { some: {} },
+              },
+              select: { id: true },
+              take: 1,
+            },
+          },
+        });
+        if (!run) denied();
+        if (run.submissions[0]) return run.submissions[0];
+        if (!run.assignment.manualSubmission || !run.assignment.isOpen)
+          conflict('ASSIGNMENT_CLOSED');
+        if (
+          !run.accountingFinalized ||
+          !['SUCCEEDED', 'PARTIAL_SUCCEEDED'].includes(run.status) ||
+          !run.nodes.length
+        )
+          conflict('WORK_NOT_READY');
+        const result = await tx.submission.create({
+          data: {
+            tenantId,
+            spaceId,
+            studentId,
+            assignmentId: run.assignmentId,
+            workflowRunId: runId,
+          },
+          select: { id: true },
+        });
+        await record(tx, a, 'WORK_SUBMITTED', result.id, req.id, runId);
+        return result;
+      });
+    },
+  );
+  app.get(
+    scoped + '/progress.csv',
+    { schema: { ...secure, params: spaceParams, response: { 200: z.string(), ...errors } } },
+    async (req, reply) => {
+      const a = await actor(req, 'TEACHER'),
+        { spaceId } = req.params,
+        { tenantId } = a;
+      requireAction(policyFor(a.role), 'read', 'Submission');
+      requireAction(policyFor(a.role), 'read', 'Roster');
+      const csv = await db.$transaction(async (tx) => {
+        const space = await lockSpace(tx, tenantId, spaceId, true);
+        if (space.ownerId !== a.userId) denied();
+        const rows = await tx.submission.findMany({
+          where: { tenantId, spaceId },
+          orderBy: [{ submittedAt: 'desc' }, { id: 'asc' }],
+          select: {
+            assignment: { select: { title: true } },
+            member: { select: { user: { select: { account: true, displayName: true } } } },
+            submittedAt: true,
+            review: { select: { score: true, recommended: true } },
+          },
+        });
+        await record(tx, a, 'PROGRESS_EXPORTED', spaceId, req.id, String(rows.length));
+        const header = COPY.progressColumns;
+        return (
+          '\uFEFF' +
+          [
+            [
+              header.assignment,
+              header.number,
+              header.name,
+              header.time,
+              header.score,
+              header.recommended,
+            ],
+            ...rows.map((row) => [
+              row.assignment.title,
+              row.member.user.account,
+              row.member.user.displayName,
+              row.submittedAt.toISOString(),
+              row.review?.score ?? null,
+              row.review ? Number(row.review.recommended) : null,
+            ]),
+          ]
+            .map((row) => row.map(csvCell).join(','))
+            .join('\r\n')
+        );
+      });
+      return reply
+        .type('text/csv; charset=utf-8')
+        .header('Cache-Control', 'private, no-store')
+        .header('Content-Disposition', 'attachment; filename="progress.csv"')
+        .send(csv);
     },
   );
   // Only the owner of an already accessible original may consent to a bounded diagnostic read.

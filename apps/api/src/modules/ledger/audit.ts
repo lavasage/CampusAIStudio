@@ -105,7 +105,7 @@ const columns: [keyof LedgerRow, string][] = [
   ['semesterId', COPY.csvColumns.semesterId],
   ['spaceId', COPY.csvColumns.spaceId],
 ];
-function csvCell(value: string | number | null) {
+export function csvCell(value: string | number | null) {
   const raw = String(value ?? '');
   const safe = typeof value === 'string' && /^\s*[=+\-@]/u.test(raw) ? "'" + raw : raw;
   return '"' + safe.replaceAll('"', '""') + '"';

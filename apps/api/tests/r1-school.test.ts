@@ -219,3 +219,39 @@ it('keeps term budgets immutable, scopes policy edits and freezes the quoted pri
   });
   await invariant(db, a);
 }, 30000);
+
+it('separates assistant membership from student funds, serializes rejection against approval and scopes exports', async () => {
+  const { db } = fixture,
+    a = await school(db, 'R1F'),
+    other = await school(db, 'R1G'),
+    ta = await a.person('TA100', 'TA');
+  const c = await space(db, a, 'COURSE', 1000),
+    path = c.path,
+    url = path + '/assistants';
+  await json(request(ta, path), 403);
+  await json(request(other.teacher, url, { account: ta.account }), 403);
+  await json(request(a.teacher, url, { account: a.students[0]!.account }), 403);
+  await json(request(a.teacher, url, { account: ta.account }));
+  expect(await json(request(a.teacher, url))).toEqual([
+    { id: ta.userId, account: ta.account, displayName: ta.displayName },
+  ]);
+  expect(await json(request(ta, path + '/roster'))).toHaveLength(2);
+  await json(request(ta, path + '/runs'), 403);
+  const item = await json(request(ta, path + '/supplements', { points: 25, evidence: 'test' }));
+  const base = path + '/supplements/' + item.id;
+  await json(request(ta, base + '/reject', { reason: 'test' }), 403);
+  await json(request(a.admin, base + '/reject', { reason: 'hold' }));
+  await json(request(a.admin, base + '/reject', { reason: 'hold' }));
+  await json(request(a.admin, base + '/approve', undefined, 'POST'), 409);
+  expect((await json(request(a.teacher, path + '/supplements')))[0].status).toBe('REJECTED');
+  for (const who of [other.teacher, a.admin, ta, a.students[0]!])
+    await json(request(who, path + '/progress.csv'), 403);
+  const res = await request(a.teacher, path + '/progress.csv');
+  expect(res.headers.get('content-type')).toContain('text/csv');
+  expect((await res.text()).split('\r\n')).toHaveLength(1);
+  await json(request(a.teacher, path + '/members/' + ta.userId + '/remove', { reason: 'change' }));
+  await json(request(ta, path + '/roster'), 403);
+  expect(await db.memberWallet.count({ where: { spaceId: c.spaceId, userId: ta.userId } })).toBe(0);
+  expect((await db.space.findUniqueOrThrow({ where: { id: c.spaceId } })).budgetPoints).toBe(1000n);
+  await invariant(db, a);
+}, 30000);
