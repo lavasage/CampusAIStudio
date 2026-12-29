@@ -1,5 +1,6 @@
 import { beforeAll, afterAll, it, expect } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { hashPassword } from '../src/modules/auth-edu/password.js';
 import { buildApp } from '../src/app.js';
 import { RunAcceptedSchema, DefaultSchoolPolicy } from '@campus-ai/shared';
 import { createTestDatabase } from './database.js';
@@ -30,7 +31,7 @@ afterAll(async () => {
   }
 }, 30000);
 
-it('lets only the local school provision a roster placeholder once, revokes sessions permanently without deleting work', async () => {
+it('forbids staff from issuing student passwords, revokes sessions permanently without deleting work', async () => {
   const { db } = fixture;
   const a = await school(db, 'R1A'),
     b = await school(db, 'R1B');
@@ -42,8 +43,18 @@ it('lets only the local school provision a roster placeholder once, revokes sess
   const input = { account: 'S2999', displayName: 'Test', role: 'STUDENT', password: randomUUID() };
   await json(request(a.teacher, '/accounts', input), 403);
   await json(request(a.admin, '/accounts', { ...input, role: 'PLATFORM_OPS' }), 400);
-  expect((await json(request(a.admin, '/accounts', input))).id).toBe(placeholder.id);
-  await json(request(a.admin, '/accounts', { ...input, password: randomUUID() }), 409);
+  await json(request(a.admin, '/accounts', input), 403);
+  expect(placeholder.passwordHash).toBe('UNPROVISIONED');
+  const staff = { ...input, account: 'TA123', role: 'TA' };
+  const issued = await json(request(a.admin, '/accounts', staff));
+  expect(issued.id).not.toBe(placeholder.id);
+  await json(request(a.admin, '/accounts', { ...staff, password: randomUUID() }), 409);
+  // Simulate an existing historical campus login. Creation through the admin API must still fail.
+  await db.user.update({
+    where: { id: placeholder.id },
+    data: { passwordHash: await hashPassword(input.password) },
+  });
+  await json(request(a.admin, '/accounts', { ...input, password: randomUUID() }), 403);
   const list = await json(request(a.admin, '/accounts'));
   expect(list).toContainEqual({
     id: placeholder.id,

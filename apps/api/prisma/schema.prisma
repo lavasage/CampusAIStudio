@@ -78,6 +78,10 @@ model Space {
   owner         User?                     @relation(fields: [tenantId, ownerId], references: [tenantId, id], onDelete: Restrict)
   tasks         GenerationTask[]
   balance       SpaceBalance?
+  teamRules Json?
+  rosters RosterEntry[]
+  invitations Invitation[]
+  studioGroups StudioGroup[]
   members       SpaceMember[]
   handovers     SpaceHandover[]
   assignments   Assignment[]
@@ -250,6 +254,10 @@ model User {
   createdAt          DateTime                  @default(now())
   tenant             Tenant                    @relation(fields: [tenantId], references: [id])
   sessions           Session[]
+  identityClaims IdentityClaim[]
+  rosterEntries RosterEntry[]
+  directedInvitations Invitation[]
+  joinRequests JoinRequest[]
   accountProfile     Account?
   ownedSpaces        Space[]
   previousHandovers  SpaceHandover[]           @relation("previousOwner")
@@ -379,6 +387,9 @@ model SpaceMember {
   spaceId           String
   userId            String
   status            MemberStatus  @default(ACTIVE)
+  groupId String?
+  leader Boolean @default(false)
+  studioGroup StudioGroup? @relation(fields:[tenantId,spaceId,groupId],references:[tenantId,spaceId,id],onDelete:Restrict)
   groupName String? @db.VarChar(80)
   adminFrozenPoints BigInt        @default(0)
   taskFrozenPoints  BigInt        @default(0)
@@ -419,6 +430,8 @@ model Assignment {
   spaceId         String
   title           String
   isOpen          Boolean       @default(true)
+  groupWork Boolean @default(false)
+  groupSetKey String @default("default")
   manualSubmission Boolean @default(false)
   requirements    String @default("")
   dueAt           DateTime?
@@ -442,6 +455,7 @@ model Submission {
   assignmentId  String
   studentId     String
   workflowRunId String?
+  teamSnapshot Json?
   submittedAt   DateTime          @default(now())
   assignment    Assignment        @relation(fields: [tenantId, spaceId, assignmentId], references: [tenantId, spaceId, id])
   member        SpaceMember       @relation(fields: [tenantId, spaceId, studentId], references: [tenantId, spaceId, userId])
@@ -550,6 +564,8 @@ model AssetObject {
   id          String   @id @default(cuid())
   tenantId    String
   nodeRunId   String
+  sharedScope String @default("PRIVATE")
+  sharedGroupId String?
   objectKey   String   @unique
   byteLength  BigInt
   sha256      String   @db.Char(64)
@@ -570,6 +586,7 @@ model BudgetSupplementRequest {
   approvedBy           String?
   requestedPoints      Int
   evidence             String
+  rejectionReason String?
   status               RequestStatus @default(PENDING)
   createdAt            DateTime      @default(now())
   decidedAt            DateTime?
@@ -685,4 +702,81 @@ model PatrolLease {
   tenant         Tenant   @relation(fields: [tenantId], references: [id])
 
   @@id([tenantId, name])
+}
+
+// Personal registration remains separate from the campus identity and the course roster.
+// Multiple pending claims are allowed. A partial unique index protects approved numbers.
+model IdentityClaim {
+ id String @id @default(cuid())
+ tenantId String
+ userId String
+ studentNumber String
+ name String
+ status String
+ reason String?
+ reviewedBy String?
+ reviewedAt DateTime?
+ createdAt DateTime @default(now())
+ user User @relation(fields:[tenantId,userId],references:[tenantId,id])
+ @@index([tenantId,userId,createdAt])
+ @@index([tenantId,studentNumber])
+}
+model RosterEntry {
+ id String @id @default(cuid())
+ tenantId String
+ spaceId String
+ studentNumber String
+ name String
+ userId String?
+ conflictName String?
+ createdAt DateTime @default(now())
+ space Space @relation(fields:[tenantId,spaceId],references:[tenantId,id])
+ user User? @relation(fields:[tenantId,userId],references:[tenantId,id],onDelete:Restrict)
+ @@unique([tenantId,spaceId,studentNumber])
+ @@index([tenantId,studentNumber])
+}
+model Invitation {
+ id String @id @default(cuid())
+ tenantId String
+ spaceId String
+ code String @unique
+ mode String
+ status String @default("OPEN")
+ targetId String?
+ ownerId String
+ description String @default("")
+ identity String @default("")
+ memberLimit Int?
+ expiresAt DateTime
+ createdAt DateTime @default(now())
+ space Space @relation(fields:[tenantId,spaceId],references:[tenantId,id])
+ target User? @relation(fields:[tenantId,targetId],references:[tenantId,id],onDelete:Restrict)
+ requests JoinRequest[]
+ @@unique([tenantId,id])
+ @@index([tenantId,targetId,status])
+}
+model JoinRequest {
+ id String @id @default(cuid())
+ tenantId String
+ invitationId String
+ userId String
+ status String
+ decidedBy String?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ invitation Invitation @relation(fields:[tenantId,invitationId],references:[tenantId,id])
+ user User @relation(fields:[tenantId,userId],references:[tenantId,id])
+ @@unique([tenantId,invitationId,userId])
+}
+model StudioGroup {
+ id String @id @default(cuid())
+ tenantId String
+ spaceId String
+ setKey String @default("default")
+ name String
+ createdAt DateTime @default(now())
+ space Space @relation(fields:[tenantId,spaceId],references:[tenantId,id])
+ members SpaceMember[]
+ @@unique([tenantId,spaceId,id])
+ @@unique([tenantId,spaceId,setKey,name])
 }

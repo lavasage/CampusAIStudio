@@ -501,6 +501,10 @@ describe('PostgreSQL education, governance and audit routes', () => {
   it('imports UTF-8 rosters atomically, rejects existing or repeated numbers and enforces the 100-person boundary', async () => {
     const s = await school(db, 'ROSTER', 1),
       c = await space(db, s, 'COURSE', 50, []);
+    await db.user.update({
+      where: { id: s.students[0]!.userId },
+      data: { displayName: '原有学生' },
+    });
     const post = (body: unknown) => request(s.teacher, c.path + '/roster/import', body);
     const raw = (body: Uint8Array | string) =>
       fetch('http://127.0.0.1:' + testPort + '/api/v1' + c.path + '/roster/import', {

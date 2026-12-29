@@ -1,3 +1,5 @@
+import { registerInvitations } from './invitations.js';
+import { registerIdentity } from './identity.js';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -76,6 +78,8 @@ export function registerSchoolControls(
   db: PrismaClient,
   policyFor: PolicyFactory,
 ) {
+  registerIdentity(instance, db);
+  registerInvitations(instance, db);
   const app = instance.withTypeProvider<ZodTypeProvider>();
   async function actor(req: FastifyRequest, role?: SessionUser['role']) {
     const user = await requireSession(db, req.headers.cookie);
@@ -89,50 +93,36 @@ export function registerSchoolControls(
       const { tenantId } = await actor(req, 'SCHOOL_ADMIN');
       const rows = await db.user.findMany({
         where: { tenantId, role: { in: [...accountRoles] } },
-        select: { ...selected, passwordHash: true },
+        select: { ...selected, passwordHash: true, accountProfile: { select: { id: true } } },
         orderBy: { account: 'asc' },
       });
-      return rows.map(({ passwordHash, ...user }) =>
-        AccountSummarySchema.parse({ ...user, provisioned: passwordHash !== 'UNPROVISIONED' }),
-      );
+      return rows
+        .filter((u) => !u.account.startsWith('~pending:') || u.accountProfile)
+        .map(({ passwordHash, accountProfile, ...user }) =>
+          AccountSummarySchema.parse({
+            ...user,
+            provisioned: !!accountProfile || passwordHash !== 'UNPROVISIONED',
+          }),
+        );
     },
   );
   app.post(accounts, { schema: { ...mutation, body: AccountInputSchema } }, async (req) => {
     const a = await actor(req, 'SCHOOL_ADMIN');
     const { tenantId } = a;
     const { password, ...input } = req.body;
+    if (input.role === 'STUDENT' || input.account.startsWith('~pending:')) denied();
     const passwordHash = await hashPassword(password);
     return db.$transaction(async (tx) => {
       const inserted = await tx.user.createMany({
         data: [{ ...input, tenantId, passwordHash }],
         skipDuplicates: true,
       });
-      if (!inserted.count) {
-        // Only a previously imported student can be provisioned. Never reset an existing password here.
-        if (input.role !== 'STUDENT') conflict('ACCOUNT_EXISTS');
-        const change = await tx.user.updateMany({
-          where: {
-            tenantId,
-            account: input.account,
-            role: 'STUDENT',
-            status: 'ACTIVE',
-            passwordHash: 'UNPROVISIONED',
-          },
-          data: { passwordHash, displayName: input.displayName },
-        });
-        if (change.count !== 1) conflict('ACCOUNT_EXISTS');
-      }
+      if (!inserted.count) conflict('ACCOUNT_EXISTS');
       const target = await tx.user.findUniqueOrThrow({
         where: { tenantId_account: { tenantId, account: input.account } },
         select: { id: true },
       });
-      await record(
-        tx,
-        a,
-        inserted.count ? 'ACCOUNT_CREATED' : 'ACCOUNT_PROVISIONED',
-        target.id,
-        req.id,
-      );
+      await record(tx, a, 'ACCOUNT_CREATED', target.id, req.id);
       return target;
     });
   });
@@ -564,7 +554,7 @@ export function registerSchoolControls(
         if (old.status !== 'PENDING') conflict('REQUEST_CLOSED');
         await tx.budgetSupplementRequest.update({
           where,
-          data: { status: 'REJECTED', decidedAt: new Date() },
+          data: { status: 'REJECTED', decidedAt: new Date(), rejectionReason: req.body.reason },
         });
         await record(tx, a, 'SUPPLEMENT_REJECTED', requestId, req.id, req.body.reason);
         return { id: requestId };

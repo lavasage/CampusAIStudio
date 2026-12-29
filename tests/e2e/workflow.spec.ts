@@ -132,6 +132,18 @@ test('teacher to budget to mobile generation and protected review, then archive'
     expect(original.status()).toBe(200);
     const bytes = await original.body();
     expect(bytes.length).toBeGreaterThan(0);
+    await expect
+      .poll(
+        async () => {
+          const response = await student.request.get('/api/v1/spaces/' + space + '/submissions');
+          expect(response.status()).toBe(200);
+          return ((await response.json()) as { workflowRunId: string }[]).filter(
+            (w) => w.workflowRunId === receipt.runId,
+          ).length;
+        },
+        { timeout: 30000 },
+      )
+      .toBe(1);
     await teacher.reload();
     await expect(teacher.locator('#main')).toHaveAttribute('data-page', 'home');
     await act(teacher, 'nav', 'reviews');

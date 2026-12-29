@@ -274,6 +274,7 @@ export function registerLedgerRoutes(
             evidence: true,
             status: true,
             approvedBy: true,
+            rejectionReason: true,
           },
         });
       }),

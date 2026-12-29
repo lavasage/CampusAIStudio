@@ -133,6 +133,7 @@ export const SupplementViewSchema = z.object({
   evidence: z.string(),
   status: z.enum(['PENDING', 'APPROVED', 'REJECTED']),
   approvedBy: z.string().nullable(),
+  rejectionReason: z.string().nullable().optional(),
 });
 export const ExitResultSchema = z.object({ status: z.enum(['PENDING_EXIT', 'EXITED']) });
 export const ReversalSchema = GrantSchema.extend({
