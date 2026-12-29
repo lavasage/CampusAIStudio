@@ -117,6 +117,33 @@ html[data-theme='light'] .campus-workspace .gateway-mode-banner.mock {
   color: var(--red-ink);
   overflow-wrap: anywhere;
 }
+.campus-workspace .form3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.campus-workspace .policy-models-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  max-height: 280px;
+  overflow: auto;
+  padding-right: 4px;
+}
+.campus-workspace .policy-model-row {
+  padding: 8px 10px;
+  border: 1px solid var(--soft);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.campus-workspace .policy-model-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.campus-workspace .policy-model-fields .field {
+  margin: 2px 0;
+}
 .campus-workspace .spacecode {
   overflow-wrap: anywhere;
 }
@@ -402,5 +429,9 @@ html[data-theme='light'][data-brand-accent='slate'] .campus-workspace {
   }
   .campus-workspace .asgn-actions {
     width: 100%;
+  }
+  .campus-workspace .form3,
+  .campus-workspace .policy-model-fields {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

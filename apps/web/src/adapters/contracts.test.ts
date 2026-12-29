@@ -2,16 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { COPY } from '@campus-ai/shared';
 import {
   AccountListSchema,
+  AddAssistantSchema,
   CreateAccountSchema,
   CreateSemesterSchema,
   ExtendedAssignmentViewSchema,
   ExtendedPublishAssignmentSchema,
   ExtendedSubmitRunSchema,
+  ExtendedSupplementViewSchema,
   HealthStatusSchema,
   RenameSpaceSchema,
   SetSpaceGroupSchema,
+  SpaceAssistantListSchema,
   SpaceGroupListSchema,
   SpacePolicySchema,
+  SpacePolicyWriteSchema,
   UpdateAccountStatusSchema,
   UpdateAssignmentSchema,
   buildLimitsObject,
@@ -312,5 +316,69 @@ describe('incremental frontend zod contracts', () => {
       false,
     );
     expect(isPastDue(null)).toBe(false);
+  });
+
+  it('validates manualSubmission publish/read immutability, assistants, supplements and policy writes', () => {
+    expect(
+      ExtendedPublishAssignmentSchema.parse({ ...basePublish, manualSubmission: true }),
+    ).toMatchObject({ manualSubmission: true });
+    expect(
+      ExtendedAssignmentViewSchema.parse({
+        ...basePublish,
+        id: 'asgn-m',
+        isOpen: true,
+        manualSubmission: true,
+      }).manualSubmission,
+    ).toBe(true);
+    // manualSubmission is immutable after publish
+    expect(
+      UpdateAssignmentSchema.safeParse({
+        title: 'Title',
+        requirements: '',
+        dueAt: null,
+        isOpen: true,
+        manualSubmission: false,
+      }).success,
+    ).toBe(false);
+
+    expect(AddAssistantSchema.parse({ account: '  TA01  ' })).toEqual({ account: 'TA01' });
+    expect(AddAssistantSchema.safeParse({ account: '   ' }).success).toBe(false);
+    expect(
+      SpaceAssistantListSchema.parse([{ id: 'u-ta', displayName: 'TA One', account: 'TA01' }]),
+    ).toHaveLength(1);
+
+    expect(
+      ExtendedSupplementViewSchema.parse({
+        id: 'sup-1',
+        registeredBy: 't-1',
+        responsibleTeacherId: 't-1',
+        requestedPoints: 200,
+        evidence: 'Extra budget',
+        status: 'REJECTED',
+        approvedBy: null,
+        rejectionReason: 'Not approved',
+      }).rejectionReason,
+    ).toBe('Not approved');
+
+    expect(
+      SpacePolicyWriteSchema.parse({
+        version: 2,
+        warningPercent: 70,
+        criticalPercent: 90,
+        stopPercent: 98,
+        models: [{ modelId: 'seedream-5.5', enabled: false, unitPoints: 15 }],
+        stages: [{ name: 'Draft', allowedModelIds: ['seedream-5.5'] }],
+      }).version,
+    ).toBe(2);
+    expect(
+      SpacePolicyWriteSchema.safeParse({
+        version: 2,
+        warningPercent: 90,
+        criticalPercent: 80,
+        stopPercent: 98,
+        models: [],
+        stages: [],
+      }).success,
+    ).toBe(false);
   });
 });

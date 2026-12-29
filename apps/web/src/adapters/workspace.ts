@@ -22,6 +22,7 @@ import {
 import { shell } from 'virtual:campus-prototype';
 import { api, errorText, RequestError, segment } from './http.js';
 import {
+  formatPoints,
   assetUrl,
   assignmentOpen,
   c,
@@ -37,6 +38,7 @@ import {
   type Space,
 } from './campus-data.js';
 import {
+  AddAssistantSchema,
   CreateAccountSchema,
   CreateSemesterSchema,
   ExtendedPublishAssignmentSchema,
@@ -51,7 +53,13 @@ import {
   isPastDue,
   toDatetimeLocalValue,
 } from './contracts.js';
-import { formatAssignmentLimitBadges } from './policy.js';
+import {
+  nextVersion,
+  buildNextSemesterPolicy,
+  formatAssignmentLimitBadges,
+  formatPolicyStagesText,
+  type PolicyModelFormRow,
+} from './policy.js';
 import { validateRosterCsv } from './roster.js';
 import {
   BRAND_CHANGE_EVENT,
@@ -129,6 +137,14 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       (error.status === 401 || error.code === 'ACCOUNT_DISABLED')
     ) {
       callbacks.expired();
+      return;
+    }
+    if (error instanceof Error && error.message === 'INVALID_POLICY_THRESHOLDS') {
+      message(c.policyThresholdOrder, true);
+      return;
+    }
+    if (error instanceof Error && error.message === 'INVALID_POLICY_STAGES') {
+      message(c.policyStagesInvalid, true);
       return;
     }
     if (error instanceof Error && Object.hasOwn(COPY.errors.api, error.message)) {
@@ -612,6 +628,190 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       '</details>'
     );
   }
+  function openAddAssistant(s: Space) {
+    modal(
+      c.addAssistant,
+      input(
+        'assistantAccount',
+        c.assistantAccount,
+        'text',
+        '',
+        'maxlength="128" placeholder="' + esc(c.assistantAccountPlaceholder) + '"',
+      ),
+      async () => {
+        const body = AddAssistantSchema.parse({ account: val('assistantAccount') });
+        await saved(spacePath(s) + '/assistants', body, c.assistantAdded);
+      },
+    );
+  }
+  function openRemoveAssistant(s: Space, userId: string) {
+    const target = s.assistants.find((a) => a.id === userId);
+    if (!target) return;
+    modal(
+      c.removeAssistant,
+      view.v.row(target.displayName, target.account) + textField('removeAssistantReason', c.reason),
+      async () => {
+        const path = spacePath(s) + '/members/' + segment(userId) + '/remove';
+        const body = ReasonSchema.parse({ reason: val('removeAssistantReason') });
+        await api(path, ExitResultSchema, {
+          body,
+          post: true,
+          key: keys.key(path, body),
+          signal,
+        });
+        keys.confirmed(path, body);
+        dialog.close();
+        message(c.assistantRemoved);
+        await refresh();
+      },
+    );
+  }
+  function openRejectSupplement(s: Space, requestId: string) {
+    const target = s.supplements.find((m) => m.id === requestId);
+    if (!target || target.status !== 'PENDING') return;
+    modal(
+      c.rejectSupplementTitle,
+      view.v.row(target.evidence, formatPoints(target.requestedPoints) + ' ' + c.pay) +
+        textField('rejectReason', c.rejectReasonLabel),
+      async () => {
+        const body = ReasonSchema.parse({ reason: val('rejectReason') });
+        await saved(
+          spacePath(s) + '/supplements/' + segment(requestId) + '/reject',
+          body,
+          c.supplementRejected,
+        );
+      },
+    );
+  }
+  function openPolicyEditor() {
+    const current = data.semesterPolicy;
+    if (!current || !data.semesterId) return;
+    const { v } = view;
+    const modelMap = new Map(current.models.map((m) => [m.modelId, m]));
+    const modelRowsHtml = MODEL_CATALOG.map((spec) => {
+      const entry = modelMap.get(spec.id);
+      const enabled = entry ? entry.enabled : true;
+      const pts = entry?.unitPoints != null ? String(entry.unitPoints) : '';
+      const res = entry?.resolutions?.join(', ') ?? '';
+      const sec = entry?.maxSeconds != null ? String(entry.maxSeconds) : '';
+      return (
+        '<div class="policy-model-row" data-pol-model="' +
+        esc(spec.id) +
+        '"><label class="check-option"><input type="checkbox" data-pol-enabled ' +
+        (enabled ? 'checked' : '') +
+        '><strong>' +
+        esc(spec.name) +
+        '</strong></label><div class="policy-model-fields">' +
+        v.field(
+          c.policyModelPoints,
+          '<input type="number" min="0" step="1" data-pol-points value="' +
+            esc(pts) +
+            '" placeholder="' +
+            esc(String(spec.points)) +
+            '">',
+        ) +
+        v.field(
+          c.policyModelResolutions,
+          '<input type="text" maxlength="160" data-pol-res value="' +
+            esc(res) +
+            '" placeholder="720p, 1080p">',
+        ) +
+        v.field(
+          c.policyModelMaxSec,
+          '<input type="number" min="1" max="600" step="1" data-pol-sec value="' +
+            esc(sec) +
+            '" placeholder="5">',
+        ) +
+        '</div></div>'
+      );
+    }).join('');
+    modal(
+      c.editSemesterPolicy,
+      v.row(c.policyVersionFlow, 'v' + current.version + ' -> v' + nextVersion(current.version)) +
+        '<div class="form3">' +
+        input(
+          'polWarn',
+          c.policyWarningPct,
+          'number',
+          String(current.warningPercent),
+          'min="1" max="98" step="1"',
+        ) +
+        input(
+          'polCrit',
+          c.policyCriticalPct,
+          'number',
+          String(current.criticalPercent),
+          'min="2" max="99" step="1"',
+        ) +
+        input(
+          'polStop',
+          c.policyStopPct,
+          'number',
+          String(current.stopPercent),
+          'min="3" max="100" step="1"',
+        ) +
+        '</div>' +
+        '<details class="limit-fieldset" open><summary>' +
+        esc(c.policyModelsSection) +
+        '</summary><div class="policy-models-list">' +
+        modelRowsHtml +
+        '</div></details>' +
+        '<details class="limit-fieldset"' +
+        (current.stages.length ? ' open' : '') +
+        '><summary>' +
+        esc(c.policyStagesSection) +
+        '</summary>' +
+        v.field(
+          c.policyStagesLabel,
+          '<textarea id="polStages" rows="4" maxlength="4000" placeholder="' +
+            esc(c.policyStagesPlaceholder) +
+            '">' +
+            esc(formatPolicyStagesText(current.stages)) +
+            '</textarea>',
+        ) +
+        '</details>',
+      async () => {
+        const warningPercent = numberValue('polWarn');
+        const criticalPercent = numberValue('polCrit');
+        const stopPercent = numberValue('polStop');
+        if (
+          !Number.isInteger(warningPercent) ||
+          !Number.isInteger(criticalPercent) ||
+          !Number.isInteger(stopPercent) ||
+          warningPercent < 1 ||
+          stopPercent > 100 ||
+          !(warningPercent < criticalPercent && criticalPercent < stopPercent)
+        ) {
+          message(c.policyThresholdOrder, true);
+          return;
+        }
+        const rows: PolicyModelFormRow[] = Array.from(
+          dialog.querySelectorAll<HTMLElement>('[data-pol-model]'),
+        ).map((rowEl) => ({
+          modelId: rowEl.dataset.polModel!,
+          enabled: rowEl.querySelector<HTMLInputElement>('[data-pol-enabled]')?.checked ?? true,
+          unitPoints: rowEl.querySelector<HTMLInputElement>('[data-pol-points]')?.value ?? '',
+          resolutions: rowEl.querySelector<HTMLInputElement>('[data-pol-res]')?.value ?? '',
+          maxSeconds: rowEl.querySelector<HTMLInputElement>('[data-pol-sec]')?.value ?? '',
+        }));
+        const nextPolicy = buildNextSemesterPolicy(current, {
+          warningPercent,
+          criticalPercent,
+          stopPercent,
+          models: rows,
+          stagesText: val('polStages'),
+        });
+        await saved(
+          '/semesters/' + segment(data.semesterId) + '/policy',
+          {
+            previousVersion: String(current.version),
+            policy: { ...nextPolicy, version: String(nextPolicy.version) },
+          },
+          c.policySaved,
+        );
+      },
+    );
+  }
   function openRenameSpace(s: Space) {
     modal(
       c.renameSpace,
@@ -660,7 +860,12 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         v.field(c.billing, v.sel('billing', options(c.mode), 'PER_STEP')) +
         '<label class="check-option"><input type="checkbox" id="classroom" checked>' +
         esc(c.classroom) +
-        '</label><fieldset><legend>' +
+        '</label>' +
+        '<label class="check-option"><input type="checkbox" id="manualSubmission">' +
+        esc(c.manualSubmissionToggle) +
+        '</label><p class="field-hint">' +
+        esc(c.manualSubmissionHint) +
+        '</p><fieldset><legend>' +
         esc(c.models) +
         '</legend>' +
         models +
@@ -689,6 +894,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           ...(dueAt ? { dueAt } : {}),
           ...(stage ? { stage } : {}),
           ...(limits ? { limits } : {}),
+          ...(checked('manualSubmission') ? { manualSubmission: true } : {}),
         });
         await saved(spacePath(s) + '/assignments', payload);
       },
@@ -701,6 +907,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     modal(
       c.editAssignment,
       input('editTitle', c.title, 'text', a.title, 'maxlength="200"') +
+        v.row(
+          c.submissionMode,
+          a.manualSubmission ? c.manualSubmissionMode : c.autoSubmissionMode,
+        ) +
         v.field(
           c.stageName,
           v.inp(
@@ -769,6 +979,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     modal(
       a.title,
       v.row(c.status, a.isOpen ? c.open : c.closed) +
+        v.row(
+          c.submissionMode,
+          a.manualSubmission ? c.manualSubmissionMode : c.autoSubmissionMode,
+        ) +
         (a.stage?.trim() ? v.row(c.stageTag, a.stage.trim()) : '') +
         v.row(c.billing, c.mode[a.billingUnit]) +
         v.row(c.dueAt, formatDueAt(a.dueAt) + (overdue ? ' · ' + c.overdueNotice : '')) +
@@ -1156,6 +1370,41 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'createSemester':
         if (role === 'SCHOOL_ADMIN') openCreateSemester();
         return;
+      case 'editPolicy':
+        if (role === 'SCHOOL_ADMIN' && data.semesterPolicy && !data.semesterPolicyUnavailable) {
+          openPolicyEditor();
+        }
+        return;
+      case 'addAssistant':
+        if (s && role === 'TEACHER' && s.canManage && !s.assistantsUnavailable) {
+          openAddAssistant(s);
+        }
+        return;
+      case 'removeAssistant':
+        if (s && role === 'TEACHER' && s.canManage) openRemoveAssistant(s, value);
+        return;
+      case 'exportProgress':
+        if (s && role === 'TEACHER' && s.canManage) {
+          const link = document.createElement('a');
+          link.href = '/api/v1/spaces/' + segment(s.id) + '/progress.csv';
+          link.download = 'progress.csv';
+          link.click();
+        }
+        return;
+      case 'rejectSupplement':
+        if (s && role === 'SCHOOL_ADMIN') openRejectSupplement(s, value);
+        return;
+      case 'submitWork': {
+        if (role !== 'STUDENT') return;
+        const [spaceId, runId] = value.split('|');
+        if (!spaceId || !runId) return;
+        await saved(
+          '/spaces/' + segment(spaceId) + '/runs/' + segment(runId) + '/submit-work',
+          {},
+          c.workSubmitted,
+        );
+        return;
+      }
       case 'removeMember':
         if (s && role === 'TEACHER' && s.canManage) openRemoveMember(s, value);
         return;

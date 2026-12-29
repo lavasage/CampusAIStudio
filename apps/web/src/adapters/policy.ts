@@ -1,10 +1,14 @@
 import { COPY, MODEL_CATALOG, formatCopy, sumPoints, type ModelSpec } from '@campus-ai/shared';
 import {
   DEFAULT_SPACE_POLICY,
+  SpacePolicyWriteSchema,
+  parseResolutionList,
   type ExtendedAssignment,
   type ExtendedWorkflowStep,
   type PolicyModel,
+  type PolicyStage,
   type SpacePolicy,
+  type SpacePolicyWrite,
 } from './contracts.js';
 
 export interface EffectiveModelSpecs {
@@ -189,4 +193,128 @@ export function computeStepQuote(
     return effectiveModelUnitPoints(spec.id, policy) * step.quantity;
   });
   return { steps: [...steps], points: sumPoints(parts) };
+}
+
+export function canManuallySubmitRun(input: {
+  role: string;
+  userId: string;
+  spaceStatus: 'ACTIVE' | 'ARCHIVED';
+  assignment: ExtendedAssignment | undefined;
+  run: { id: string; assignmentId: string; studentId: string; status: string };
+  submissions: readonly { assignmentId: string; studentId: string; workflowRunId: string | null }[];
+}): boolean {
+  if (input.role !== 'STUDENT') return false;
+  if (input.spaceStatus !== 'ACTIVE') return false;
+  if (!input.assignment || !input.assignment.isOpen || !input.assignment.manualSubmission) {
+    return false;
+  }
+  if (input.run.studentId !== input.userId) return false;
+  if (input.run.status !== 'SUCCEEDED' && input.run.status !== 'PARTIAL_SUCCEEDED') return false;
+  return !input.submissions.some(
+    (sub) => sub.assignmentId === input.run.assignmentId && sub.studentId === input.userId,
+  );
+}
+
+export function formatPolicyStagesText(stages: readonly PolicyStage[]): string {
+  return stages.map((st) => st.name + ': ' + st.allowedModelIds.join(', ')).join('\n');
+}
+
+export function parsePolicyStagesText(raw: string): PolicyStage[] {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const stages: PolicyStage[] = [];
+  for (const line of lines) {
+    const sep = line.search(/[:\uff1a]/);
+    if (sep <= 0) throw new Error('INVALID_POLICY_STAGES');
+    const name = line.slice(0, sep).trim();
+    const rest = line.slice(sep + 1).trim();
+    const allowedModelIds = rest
+      ? Array.from(
+          new Set(
+            rest
+              .split(/[,;\uff0c\uff1b\s]+/)
+              .map((s) => s.trim())
+              .filter(Boolean),
+          ),
+        )
+      : [];
+    if (!name) throw new Error('INVALID_POLICY_STAGES');
+    stages.push({ name, allowedModelIds });
+  }
+  return stages;
+}
+
+export interface PolicyModelFormRow {
+  modelId: string;
+  enabled: boolean;
+  unitPoints: string;
+  resolutions: string;
+  maxSeconds: string;
+}
+
+export function nextVersion(previous: SpacePolicy['version']) {
+  const n = Number(previous);
+  return Number.isSafeInteger(n) && n >= 0 && n < Number.MAX_SAFE_INTEGER ? n + 1 : 1;
+}
+export function buildNextSemesterPolicy(
+  current: SpacePolicy,
+  draft: {
+    warningPercent: number;
+    criticalPercent: number;
+    stopPercent: number;
+    models: readonly PolicyModelFormRow[];
+    stagesText: string;
+  },
+): SpacePolicyWrite {
+  const existingMap = new Map(current.models.map((m) => [m.modelId, m]));
+  const editedIds = new Set<string>();
+  const models: SpacePolicyWrite['models'] = [];
+
+  for (const row of draft.models) {
+    editedIds.add(row.modelId);
+    const hadExisting = existingMap.has(row.modelId);
+    const pointsTrim = row.unitPoints.trim();
+    const unitPoints = pointsTrim === '' ? undefined : Number(pointsTrim);
+    const resList = parseResolutionList(row.resolutions);
+    const secTrim = row.maxSeconds.trim();
+    const maxSeconds = secTrim === '' ? undefined : Number(secTrim);
+    const customized =
+      !row.enabled || unitPoints !== undefined || resList.length > 0 || maxSeconds !== undefined;
+    if (customized || hadExisting) {
+      models.push({
+        modelId: row.modelId,
+        enabled: row.enabled,
+        ...(unitPoints !== undefined && { unitPoints }),
+        ...(resList.length > 0 && { resolutions: resList }),
+        ...(maxSeconds !== undefined && { maxSeconds }),
+      });
+    }
+  }
+
+  // Preserve any server-defined models that are not part of the static catalog list.
+  for (const existing of current.models) {
+    if (editedIds.has(existing.modelId)) continue;
+    models.push({
+      modelId: existing.modelId,
+      enabled: existing.enabled,
+      ...(typeof existing.unitPoints === 'number' && { unitPoints: existing.unitPoints }),
+      ...(existing.resolutions &&
+        existing.resolutions.length > 0 && {
+          resolutions: existing.resolutions,
+        }),
+      ...(typeof existing.maxSeconds === 'number' && { maxSeconds: existing.maxSeconds }),
+    });
+  }
+
+  const stages = parsePolicyStagesText(draft.stagesText);
+  return SpacePolicyWriteSchema.parse({
+    version: nextVersion(current.version),
+    warningPercent: draft.warningPercent,
+    criticalPercent: draft.criticalPercent,
+    stopPercent: draft.stopPercent,
+    models,
+    stages,
+  });
 }

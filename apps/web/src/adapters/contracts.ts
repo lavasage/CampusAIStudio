@@ -13,6 +13,7 @@ import {
   SEMESTER_BUDGET_DEFAULTS,
   SpaceListSchema,
   SubmitRunSchema,
+  SupplementViewSchema,
   TeacherOptionsSchema,
   WorkflowStepSchema,
 } from '@campus-ai/shared';
@@ -62,6 +63,7 @@ export const ExtendedPublishAssignmentSchema = PublishAssignmentSchema.extend({
   dueAt: dueAtWrite.optional(),
   stage: stageNameText.optional(),
   limits: AssignmentLimitsSchema.optional(),
+  manualSubmission: baseBoolean.optional(),
 });
 
 export const ExtendedAssignmentViewSchema = AssignmentViewSchema.extend({
@@ -69,6 +71,7 @@ export const ExtendedAssignmentViewSchema = AssignmentViewSchema.extend({
   dueAt: dueAtRead.optional(),
   stage: baseString.trim().nullable().optional(),
   limits: AssignmentLimitsReadSchema.nullable().optional(),
+  manualSubmission: baseBoolean.optional(),
 }).passthrough();
 
 export const UpdateAssignmentSchema = PublishAssignmentSchema.pick({ title: true }).extend({
@@ -112,6 +115,51 @@ export const SetSpaceGroupSchema = IdResultSchema.omit({ id: true })
   })
   .strict();
 
+export const SpaceAssistantItemSchema = TeacherOptionsSchema.element.passthrough();
+export const SpaceAssistantListSchema = SpaceAssistantItemSchema.array();
+
+export const AddAssistantSchema = IdResultSchema.omit({ id: true })
+  .extend({
+    account: baseString.trim().min(1).max(128),
+  })
+  .strict();
+
+export const ExtendedSupplementViewSchema = SupplementViewSchema.extend({
+  decisionReason: baseString.trim().nullable().optional(),
+  rejectionReason: baseString.trim().nullable().optional(),
+}).passthrough();
+
+export const PolicyModelWriteSchema = IdResultSchema.omit({ id: true })
+  .extend({
+    modelId: IdentifierSchema,
+    enabled: baseBoolean,
+    unitPoints: nonNegativeInt.optional(),
+    resolutions: resolutionToken.array().min(1).max(20).optional(),
+    maxSeconds: nonNegativeInt.min(1).max(600).optional(),
+  })
+  .strict();
+
+export const PolicyStageWriteSchema = IdResultSchema.omit({ id: true })
+  .extend({
+    name: baseString.trim().min(1).max(80),
+    allowedModelIds: IdentifierSchema.array(),
+  })
+  .strict();
+
+export const SpacePolicyWriteSchema = IdResultSchema.omit({ id: true })
+  .extend({
+    version: nonNegativeInt.min(1),
+    warningPercent: nonNegativeInt.min(1).max(100),
+    criticalPercent: nonNegativeInt.min(1).max(100),
+    stopPercent: nonNegativeInt.min(1).max(98),
+    models: PolicyModelWriteSchema.array(),
+    stages: PolicyStageWriteSchema.array(),
+  })
+  .strict()
+  .refine((p) => p.warningPercent < p.criticalPercent && p.criticalPercent < p.stopPercent, {
+    message: 'INVALID_POLICY_THRESHOLDS',
+  });
+
 export const MutationAckSchema = IdResultSchema.partial().passthrough();
 
 export const PolicyModelSchema = IdResultSchema.omit({ id: true })
@@ -133,15 +181,19 @@ export const PolicyStageSchema = IdResultSchema.omit({ id: true })
 
 export const SpacePolicySchema = IdResultSchema.omit({ id: true })
   .extend({
-    version: nonNegativeInt,
+    version: nonNegativeInt.or(IdentifierSchema),
     warningPercent: nonNegativeInt.min(1).max(100),
     criticalPercent: nonNegativeInt.min(1).max(100),
-    stopPercent: nonNegativeInt.min(1).max(100),
+    stopPercent: nonNegativeInt.min(1).max(98),
     models: PolicyModelSchema.array(),
     stages: PolicyStageSchema.array(),
   })
   .passthrough();
 
+export const SemesterPolicyResponseSchema = IdResultSchema.omit({ id: true }).extend({
+  policy: SpacePolicySchema,
+  level: IdentifierSchema,
+});
 export const ExtendedWorkflowStepSchema = WorkflowStepSchema.extend({
   resolution: resolutionToken.optional(),
   durationSeconds: nonNegativeInt.min(1).max(600).optional(),
@@ -186,9 +238,12 @@ export type ExtendedAssignment = ReturnType<typeof ExtendedAssignmentViewSchema.
 export type UpdateAssignmentInput = ReturnType<typeof UpdateAssignmentSchema.parse>;
 export type CreateSemesterInput = ReturnType<typeof CreateSemesterSchema.parse>;
 export type SpaceGroupItem = ReturnType<typeof SpaceGroupItemSchema.parse>;
+export type SpaceAssistantItem = ReturnType<typeof SpaceAssistantItemSchema.parse>;
+export type ExtendedSupplement = ReturnType<typeof ExtendedSupplementViewSchema.parse>;
 export type PolicyModel = ReturnType<typeof PolicyModelSchema.parse>;
 export type PolicyStage = ReturnType<typeof PolicyStageSchema.parse>;
 export type SpacePolicy = ReturnType<typeof SpacePolicySchema.parse>;
+export type SpacePolicyWrite = ReturnType<typeof SpacePolicyWriteSchema.parse>;
 export type ExtendedWorkflowStep = ReturnType<typeof ExtendedWorkflowStepSchema.parse>;
 export type HealthStatus = ReturnType<typeof HealthStatusSchema.parse>;
 export type AccountItem = ReturnType<typeof AccountItemSchema.parse>;
