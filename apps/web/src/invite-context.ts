@@ -1,5 +1,6 @@
 export const INVITE_STORAGE_KEY = 'campus_pending_invite_v1';
 
+let inMemory: string | null = null;
 const SAFE_INVITE_RE = /^[A-Za-z0-9._~-]{1,128}$/;
 
 function sanitizeInviteCode(raw: string | null | undefined): string | null {
@@ -36,9 +37,9 @@ export function extractInviteCode(source?: { search: string; hash: string }): st
 
 export function getPendingInvite(): string | null {
   try {
-    return sanitizeInviteCode(sessionStorage.getItem(INVITE_STORAGE_KEY));
+    return sanitizeInviteCode(sessionStorage.getItem(INVITE_STORAGE_KEY)) ?? inMemory;
   } catch {
-    return null;
+    return inMemory;
   }
 }
 
@@ -47,8 +48,9 @@ export function savePendingInvite(code: string): string | null {
   if (!clean) return null;
   try {
     sessionStorage.setItem(INVITE_STORAGE_KEY, clean);
+    inMemory = null;
   } catch {
-    /* private browsing */
+    inMemory = clean;
   }
   return clean;
 }
@@ -58,11 +60,28 @@ export function captureInviteFromLocation(source?: {
   hash: string;
 }): string | null {
   const found = extractInviteCode(source);
-  if (found) return savePendingInvite(found);
+  if (found) {
+    const saved = savePendingInvite(found);
+    // A refresh after acceptance must not capture the same credential again.
+    if (!source && !inMemory && typeof location !== 'undefined') removeInviteFromAddress();
+    return saved;
+  }
   return getPendingInvite();
 }
 
+function removeInviteFromAddress() {
+  try {
+    const url = new URL(location.href);
+    url.searchParams.delete('invite');
+    if (extractInviteCode({ search: '', hash: url.hash })) url.hash = '';
+    history.replaceState(history.state, '', url);
+  } catch {
+    /* Environments without a writable browser history keep the original URL. */
+  }
+}
 export function clearPendingInvite(): void {
+  inMemory = null;
+  if (typeof location !== 'undefined' && extractInviteCode()) removeInviteFromAddress();
   try {
     sessionStorage.removeItem(INVITE_STORAGE_KEY);
   } catch {

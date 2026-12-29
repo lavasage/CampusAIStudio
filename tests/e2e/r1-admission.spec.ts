@@ -121,7 +121,8 @@ test('single-school registration and pending invitation survive a roster check a
     await teacher.locator('#groupName').fill('Orbit');
     await save(teacher);
     await expect(row).toContainText('Orbit');
-    await student.goto('/');
+    await student.reload();
+    await expect(student.locator('#main')).toHaveAttribute('data-page', 'home');
     await expect(student.locator('#main')).toContainText(course);
     await act(student, 'space', id);
     await expect(student.locator('#space-teams-host')).toContainText('Orbit');
@@ -129,6 +130,12 @@ test('single-school registration and pending invitation survive a roster check a
     if (mobile)
       expect(await student.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await student.screenshot({ path: info.outputPath('verified-course.png') });
+    await student.goto('/#invite=' + code);
+    await expect(student.locator('.invite-preview-box')).toContainText(course);
+    await expect(student.locator('.invite-preview-box')).toContainText(
+      c.admission.statuses.ACCEPTED,
+    );
+    expect(new URL(student.url()).hash).toBe('');
     expect(errors).toEqual([]);
   } finally {
     await teacher.close();

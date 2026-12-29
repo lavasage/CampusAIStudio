@@ -140,7 +140,7 @@ export function StudentInvitesPanel({
     setBusyCode(code);
     try {
       const result = await respondStudentInvitation({ code, accept });
-      if (pendingCode && pendingCode === code) {
+      if (pendingCode && pendingCode.toLowerCase() === code.toLowerCase()) {
         clearPendingInvite();
         setPendingCode(null);
       }

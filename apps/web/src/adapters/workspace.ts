@@ -63,7 +63,11 @@ import {
 } from './policy.js';
 import { validateRosterCsv } from './roster.js';
 import { sanitizePublicIdentifier } from './auth-contracts.js';
-import { getPendingInvite } from '../invite-context.js';
+import {
+  getPendingInvite,
+  extractInviteCode,
+  captureInviteFromLocation,
+} from '../invite-context.js';
 import {
   BRAND_CHANGE_EVENT,
   MAX_BG_DATA_LENGTH,
@@ -128,6 +132,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     pendingPage: Page | undefined,
     refreshVersion = 0,
     term = '';
+  if (role === 'STUDENT')
+    window.addEventListener(
+      'hashchange',
+      () => {
+        if (!extractInviteCode() || !captureInviteFromLocation()) return;
+        if (view) go('invites');
+        else state.page = 'invites';
+      },
+      { signal },
+    );
   const polls = new Map<string, ReturnType<typeof setTimeout>>();
   const pausedPolls = new Set<string>();
   let formAction: (() => Promise<void>) | undefined;
