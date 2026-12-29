@@ -47,6 +47,43 @@ html[data-theme='light'] {
   color-scheme: light;
 }
 
+html[data-brand-accent='cobalt'] {
+  --red: #2563eb;
+  --accent: #93c5fd;
+  --wash: #1e2d4d;
+  --tile-selected: #1c2740;
+}
+html[data-theme='light'][data-brand-accent='cobalt'] {
+  --red: #1d4ed8;
+  --accent: #1e40af;
+  --wash: #e8f0fe;
+  --tile-selected: #f2f6ff;
+}
+html[data-brand-accent='emerald'] {
+  --red: #10b981;
+  --accent: #6ee7b7;
+  --wash: #18362e;
+  --tile-selected: #182f28;
+}
+html[data-theme='light'][data-brand-accent='emerald'] {
+  --red: #0f766e;
+  --accent: #115e59;
+  --wash: #e6f6f3;
+  --tile-selected: #f0faf7;
+}
+html[data-brand-accent='slate'] {
+  --red: #64748b;
+  --accent: #cbd5e1;
+  --wash: #27303d;
+  --tile-selected: #232b36;
+}
+html[data-theme='light'][data-brand-accent='slate'] {
+  --red: #334155;
+  --accent: #1e293b;
+  --wash: #edf1f5;
+  --tile-selected: #f5f7fa;
+}
+
 body {
   margin: 0;
 }

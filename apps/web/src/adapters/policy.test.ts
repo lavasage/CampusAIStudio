@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+import { createDraft, generationIntent, quote, safeQuote } from './campus-data.js';
+import { DEFAULT_SPACE_POLICY, type ExtendedAssignment, type SpacePolicy } from './contracts.js';
+import {
+  effectiveModelSpecs,
+  effectiveModelUnitPoints,
+  isModelAllowedForAssignment,
+} from './policy.js';
+
+const baseAssignment: ExtendedAssignment = {
+  id: 'asgn-1',
+  title: 'Lighting Study',
+  isOpen: true,
+  isClassroomMode: true,
+  allowedModelIds: ['seedream-5.5', 'seedance-2.0-mini'],
+  billingUnit: 'PER_STEP',
+};
+
+describe('space policy pricing, whitelist and spec matching', () => {
+  it('defaults to existing catalog prices (287 pts) and emits no silent specs when policy lists are empty', () => {
+    const draft = { ...createDraft(baseAssignment, DEFAULT_SPACE_POLICY), draft: 'Courtyard' };
+    const result = quote(draft, baseAssignment, DEFAULT_SPACE_POLICY);
+    expect(result.points).toBe(287);
+    expect(result.steps).toEqual([
+      { modelId: 'seedream-5.5', quantity: 1 },
+      { modelId: 'seedream-5.5', quantity: 2 },
+      { modelId: 'seedance-2.0-mini', quantity: 1 },
+    ]);
+
+    const intent = generationIntent('sp-1', baseAssignment, draft, DEFAULT_SPACE_POLICY);
+    for (const step of intent.steps) {
+      expect('resolution' in step).toBe(false);
+      expect('durationSeconds' in step).toBe(false);
+      expect('points' in step).toBe(false);
+      expect('unitPoints' in step).toBe(false);
+    }
+  });
+
+  it('applies policy unitPoints for display quote without sending prices to backend', () => {
+    const policy: SpacePolicy = {
+      ...DEFAULT_SPACE_POLICY,
+      version: 3,
+      models: [
+        { modelId: 'seedream-5.5', enabled: true, unitPoints: 20 },
+        { modelId: 'seedance-2.0-mini', enabled: true, unitPoints: 300 },
+      ],
+    };
+    expect(effectiveModelUnitPoints('seedream-5.5', policy)).toBe(20);
+    const draft = { ...createDraft(baseAssignment, policy), draft: 'Courtyard' };
+    expect(quote(draft, baseAssignment, policy).points).toBe(360);
+
+    const intent = generationIntent('sp-1', baseAssignment, draft, policy);
+    expect(JSON.stringify(intent)).not.toContain('unitPoints');
+    expect(JSON.stringify(intent)).not.toContain('360');
+  });
+
+  it('blocks disabled models and stage-excluded models from draft selection and submission', () => {
+    const disabledPolicy: SpacePolicy = {
+      ...DEFAULT_SPACE_POLICY,
+      version: 4,
+      models: [{ modelId: 'seedance-2.0-mini', enabled: false }],
+      stages: [{ name: 'Draft', allowedModelIds: ['seedream-5.5'] }],
+    };
+    const stagedAssignment: ExtendedAssignment = {
+      ...baseAssignment,
+      stage: 'Draft',
+    };
+    expect(isModelAllowedForAssignment('seedance-2.0-mini', stagedAssignment, disabledPolicy)).toBe(
+      false,
+    );
+    expect(isModelAllowedForAssignment('seedream-5.5', stagedAssignment, disabledPolicy)).toBe(
+      true,
+    );
+
+    const draft = createDraft(stagedAssignment, disabledPolicy);
+    expect(draft.imgModel).toBe('seedream-5.5');
+    expect(draft.vidModel).toBe('');
+
+    const forced = { ...draft, vidModel: 'seedance-2.0-mini', draft: 'Courtyard' };
+    expect(safeQuote(forced, stagedAssignment, disabledPolicy).error).toBe('MODEL_DISABLED');
+    expect(() => generationIntent('sp-1', stagedAssignment, forced, disabledPolicy)).toThrow(
+      'MODEL_DISABLED',
+    );
+  });
+
+  it('intersects policy specs with tighter teacher limits and omits unspecified optional params', () => {
+    const policy: SpacePolicy = {
+      ...DEFAULT_SPACE_POLICY,
+      version: 5,
+      models: [
+        {
+          modelId: 'seedance-2.0-mini',
+          enabled: true,
+          resolutions: ['720p', '1080p'],
+          maxSeconds: 10,
+        },
+      ],
+    };
+    const assignment: ExtendedAssignment = {
+      ...baseAssignment,
+      limits: {
+        resolutions: ['720p'],
+        maxSeconds: 6,
+      },
+    };
+
+    const specs = effectiveModelSpecs('seedance-2.0-mini', assignment, policy);
+    expect(specs).toEqual({
+      policyConfiguredResolutions: true,
+      allowedResolutions: ['720p'],
+      resolutionConflict: false,
+      policyConfiguredMaxSeconds: true,
+      maxSeconds: 6,
+    });
+
+    // Unconfigured image model never gets silent specs even when assignment sets limits.
+    const imgSpecs = effectiveModelSpecs('seedream-5.5', assignment, policy);
+    expect(imgSpecs.policyConfiguredResolutions).toBe(false);
+    expect(imgSpecs.allowedResolutions).toEqual([]);
+
+    // Omitting optional spec inputs keeps step clean ("unspecified params are not forced").
+    const baseDraft = { ...createDraft(assignment, policy), draft: 'Courtyard' };
+    const noSpecIntent = generationIntent('sp-1', assignment, baseDraft, policy);
+    const vidStepDefault = noSpecIntent.steps.find((s) => s.modelId === 'seedance-2.0-mini')!;
+    expect(vidStepDefault).toEqual({ modelId: 'seedance-2.0-mini', quantity: 1 });
+
+    // Valid explicit selection emits resolution & durationSeconds.
+    const withSpecs = { ...baseDraft, vidResolution: '720p', vidDuration: '5' };
+    const specIntent = generationIntent('sp-1', assignment, withSpecs, policy);
+    expect(specIntent.steps.find((s) => s.modelId === 'seedance-2.0-mini')).toEqual({
+      modelId: 'seedance-2.0-mini',
+      quantity: 1,
+      resolution: '720p',
+      durationSeconds: 5,
+    });
+
+    // Exceeding tighter teacher limit (7 > 6) or disallowed resolution (1080p) is rejected.
+    expect(safeQuote({ ...baseDraft, vidDuration: '7' }, assignment, policy).error).toBe(
+      'SPEC_NOT_ALLOWED',
+    );
+    expect(safeQuote({ ...baseDraft, vidResolution: '1080p' }, assignment, policy).error).toBe(
+      'SPEC_NOT_ALLOWED',
+    );
+  });
+
+  it('respects teacher perRun limit cleanly when compacting or rejecting excess runs', () => {
+    const tightAssignment: ExtendedAssignment = {
+      ...baseAssignment,
+      limits: { perRun: 1 },
+    };
+    const draft = { ...createDraft(tightAssignment, DEFAULT_SPACE_POLICY), draft: 'Courtyard' };
+    // Both image (1) + video (1) = 2 > perRun (1) -> flagged as LIMIT_EXCEEDED
+    expect(safeQuote(draft, tightAssignment, DEFAULT_SPACE_POLICY).error).toBe('LIMIT_EXCEEDED');
+    // Turning off video leaves 1 image step -> allowed
+    const imgOnly = { ...draft, vidModel: '' };
+    expect(quote(imgOnly, tightAssignment, DEFAULT_SPACE_POLICY).steps).toEqual([
+      { modelId: 'seedream-5.5', quantity: 1 },
+    ]);
+  });
+});
