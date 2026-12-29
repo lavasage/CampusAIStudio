@@ -119,7 +119,6 @@ export const rules: Record<Role, Rule[]> = {
   PLATFORM_OPS: [
     ledger,
     run,
-    asset,
     read('OpsTicket', ['id', 'targetTaskId', 'status']),
     { action: 'close', subject: 'OpsTicket' },
     { action: 'reconcile', subject: 'OpsTicket' },

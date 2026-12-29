@@ -164,7 +164,7 @@ export async function readableAsset(
   policy: RolePolicy,
   assetId: string,
 ) {
-  if (!policy.can('read', 'Asset', 'content')) denied();
+  if (actor.role === 'PLATFORM_OPS' || !policy.can('read', 'Asset', 'content')) denied();
   const delivery =
     actor.role === 'STUDENT'
       ? Prisma.sql`AND (s.status <> 'ARCHIVED' OR
@@ -178,15 +178,7 @@ export async function readableAsset(
       )
     )
   )`
-      : actor.role === 'PLATFORM_OPS'
-        ? Prisma.sql`AND EXISTS (
-        SELECT 1 FROM "OpsTicket" ticket
-        WHERE ticket."tenantId"=r."tenantId" AND ticket."targetTaskId"=r.id
-          AND ticket."operatorId"=${actor.userId} AND ticket.status='OPEN'
-          AND ticket."consentingUserId"=r."studentId" AND ticket."approvedAssetId"=a.id
-          AND ticket."assetReadUntil">timezone('UTC', statement_timestamp())
-      )`
-        : Prisma.empty;
+      : Prisma.empty;
   const access =
     actor.role === 'STUDENT'
       ? Prisma.sql`(${runReadScope(actor)} OR (s.status='ACTIVE' AND r."accountingFinalized" AND n."isActiveAttempt" AND n.status='SUCCEEDED' AND n."accountingFinalized"

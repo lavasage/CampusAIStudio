@@ -327,7 +327,7 @@ export function registerIdentity(instance: FastifyInstance, db: PrismaClient) {
         { spaceId } = req.params,
         { tenantId } = a;
       return db.$transaction(async (tx) => {
-        await teacherSpace(tx, a, spaceId);
+        if ((await teacherSpace(tx, a, spaceId)).type !== 'COURSE') denied();
         const entry = await tx.rosterEntry.findFirst({
           where: { tenantId, spaceId, studentNumber: req.body.studentNumber, conflictName: null },
         });

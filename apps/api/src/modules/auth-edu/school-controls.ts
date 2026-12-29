@@ -26,13 +26,7 @@ import type { PolicyFactory } from './ability.js';
 import { denied, requireSession } from './session.js';
 import { hashPassword } from './password.js';
 import { csvCell } from '../ledger/audit.js';
-import {
-  lockSpace,
-  readableAsset,
-  lockActiveMember,
-  requireAction,
-  spaceReadScope,
-} from './access.js';
+import { lockSpace, lockActiveMember, requireAction, spaceReadScope } from './access.js';
 import { teacherSpace, completeExit } from './enrollment.js';
 import { supportsGatewayStep } from '../../adapters/ai-gateway/index.js';
 import { assignmentModels } from '../workflow/admission.js';
@@ -688,7 +682,7 @@ export function registerSchoolControls(
         .send(csv);
     },
   );
-  // Only the owner of an already accessible original may consent to a bounded diagnostic read.
+  // Retain the legacy URL for explicit denial. Even an earlier grant cannot override B17.
   app.post(
     '/api/v1/ops/tickets/:ticketId/asset-consent',
     {
@@ -699,40 +693,8 @@ export function registerSchoolControls(
       },
     },
     async (req) => {
-      const a = await actor(req, 'STUDENT');
-      const { tenantId, userId } = a,
-        { assetId, minutes } = req.body;
-      return db.$transaction(async (tx) => {
-        await readableAsset(tx, a, policyFor(a.role), assetId);
-        const row = await tx.assetObject.findFirst({
-          where: { id: assetId, tenantId, nodeRun: { workflowRun: { studentId: userId } } },
-          select: { nodeRun: { select: { workflowRunId: true } } },
-        });
-        if (!row) denied();
-        const changed = await tx.opsTicket.updateMany({
-          where: {
-            id: req.params.ticketId,
-            tenantId,
-            status: 'OPEN',
-            targetTaskId: row.nodeRun.workflowRunId,
-          },
-          data: {
-            approvedAssetId: minutes ? assetId : null,
-            consentingUserId: minutes ? userId : null,
-            assetReadUntil: minutes ? new Date(Date.now() + minutes * 60_000) : null,
-          },
-        });
-        if (changed.count !== 1) denied();
-        await record(
-          tx,
-          a,
-          minutes ? 'ASSET_CONSENT_GRANTED' : 'ASSET_CONSENT_REVOKED',
-          assetId,
-          req.id,
-          JSON.stringify({ ticketId: req.params.ticketId, minutes }),
-        );
-        return { id: req.params.ticketId };
-      });
+      await actor(req, 'STUDENT');
+      return denied();
     },
   );
 }

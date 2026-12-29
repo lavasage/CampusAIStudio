@@ -23,7 +23,7 @@ export async function auditRows(
       filters.push(spaceReadScope(actor), Prisma.sql`e."targetStudent"=${actor.userId}`);
       break;
     case 'PLATFORM_OPS':
-      if (!query.taskId) denied();
+      if (!query.taskId || query.q || query.spaceId) denied();
       if (
         !(await tx.opsTicket.count({
           where: { tenantId, operatorId: actor.userId, targetTaskId: query.taskId, status: 'OPEN' },
@@ -71,6 +71,7 @@ export async function auditRows(
     WHERE ${Prisma.join(filters, ' AND ')} ORDER BY ${order}`;
   return rows.map((row) => ({
     ...row,
+    ...(actor.role === 'PLATFORM_OPS' ? { spaceName: null, spaceId: null, semesterId: null } : {}),
     createdAt: row.createdAt.toISOString(),
     ...(restricted
       ? {

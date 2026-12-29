@@ -760,7 +760,7 @@ describe.each([
     await bytes(path, cookies.next, a.course.own.bytes);
   });
 
-  it('allows the assigned OPEN ticket for precisely one task and file; closure revokes both on the next GET', async () => {
+  it('restricts an OPEN ticket to operational status, ignores legacy grants and denies even a fresh owner grant', async () => {
     const db = database.db;
     const path = asset(a.course.own.asset);
     const target = run(a.course.own.run);
@@ -777,13 +777,26 @@ describe.each([
         minutes: 5,
       }),
     );
-    await json(
+    await forbidden(
       http('/ops/tickets/' + a.ticket + '/asset-consent', cookies.student, {
         assetId: a.course.own.asset,
         minutes: 5,
       }),
     );
-    await bytes(path, cookies.ops, a.course.own.bytes);
+    expect(
+      (await db.opsTicket.findUniqueOrThrow({ where: { id: a.ticket } })).approvedAssetId,
+    ).toBeNull();
+    await db.opsTicket.update({
+      where: { id: a.ticket },
+      data: {
+        consentingUserId: a.people.student,
+        approvedAssetId: a.course.own.asset,
+        assetReadUntil: new Date(Date.now() + 300000),
+      },
+    });
+    await forbidden(http(path, cookies.ops));
+    await forbidden(http(path + '?preview=1', cookies.ops));
+    await bytes(path, cookies.student, a.course.own.bytes);
     expect((await json(http(target, cookies.ops))).id).toBe(a.course.own.run);
     await forbidden(http(path, cookies.otherOps));
     await forbidden(http(asset(a.course.peer.asset), cookies.ops));
@@ -814,7 +827,7 @@ describe.each([
           resourceId: a.course.own.asset,
         },
       }),
-    ).toBe(1);
+    ).toBe(0);
   });
 
   it('projects populated school incidents, isolates tickets and revokes detail access on close', async () => {

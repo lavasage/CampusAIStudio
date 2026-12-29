@@ -207,6 +207,24 @@ it('serves a later roster without further checks, enforces joins, revocation, re
     'REJECTED',
   );
   await ok(b, project, undefined, 403);
+  await ok(s.teacher, project + '/roster/import', { csv: 'R2403,Ci' }, 403);
+  await ok(
+    s.teacher,
+    project + '/roster/import',
+    { rows: [{ studentNumber: 'R2403', name: 'Ci' }] },
+    403,
+  );
+  await ok(
+    s.teacher,
+    project + '/restore-member',
+    { studentNumber: 'R2403', reason: 'No bypass' },
+    403,
+  );
+  expect(
+    await fixture.db.spaceMember.count({ where: { spaceId: project.slice(8), userId: bid } }),
+  ).toBe(0);
+  expect(await fixture.db.rosterEntry.count({ where: { spaceId: project.slice(8) } })).toBe(0);
+  await ok(b, project, undefined, 403);
   await ok(a, project + '/exit', {});
   await ok(a, project, undefined, 403);
   await ok(a, first);

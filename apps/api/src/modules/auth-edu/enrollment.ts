@@ -72,7 +72,8 @@ export async function importRoster(
   input: RosterImport,
   traceId: string,
 ) {
-  await teacherSpace(tx, actor, spaceId);
+  const space = await teacherSpace(tx, actor, spaceId);
+  if (space.type !== 'COURSE') denied();
   const rows = [...parseRoster(input)].sort((a, b) =>
     a.studentNumber < b.studentNumber ? -1 : a.studentNumber > b.studentNumber ? 1 : 0,
   );
