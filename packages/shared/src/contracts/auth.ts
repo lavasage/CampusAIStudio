@@ -29,6 +29,7 @@ export const ApiErrorSchema = z.object({ code: z.string() });
 
 export const VerificationPurposeSchema = z.enum([
   'REGISTER',
+  'LOGIN',
   'RESET',
   'CHANGE_PASSWORD',
   'ADD_CONTACT',
@@ -41,6 +42,8 @@ const code = z.string().regex(/^\d{6}$/);
 export const ChallengeRequestSchema = z
   .object({ contact, purpose: VerificationPurposeSchema })
   .strict();
+export const LoginCodeSchema = z.object({ contact, code }).strict();
+export type LoginCode = z.infer<typeof LoginCodeSchema>;
 export const AuthPasswordSchema = z
   .object({
     contact,

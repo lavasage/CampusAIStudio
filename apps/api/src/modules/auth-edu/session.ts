@@ -106,15 +106,33 @@ export async function login(
     },
     select: { id: true, passwordHash: true },
   });
+  // A verified campus number is an alias of the personal account. Never try the
+  // old roster password or a self-asserted pending number.
+  const verifiedNumber = { studentNumber: input.account, status: 'VERIFIED' };
+  const student =
+    !direct && channel === 'campus'
+      ? await db.account.findFirst({
+          where: {
+            tenantId,
+            user: {
+              role: 'STUDENT',
+              account: input.account,
+              identityClaims: { some: verifiedNumber },
+            },
+          },
+          select: { id: true, userId: true, passwordHash: true },
+        })
+      : null;
   const identity =
-    contactHash && !direct
+    contactHash && !direct && !student
       ? await db.accountIdentity.findUnique({
           where: { tenantId_contactHash: { tenantId, contactHash } },
           select: { account: { select: { id: true, userId: true, passwordHash: true } } },
         })
       : null;
-  const userId = direct?.id ?? identity?.account.userId;
-  const expected = direct?.passwordHash ?? identity?.account.passwordHash;
+  const personal = student ?? identity?.account;
+  const userId = direct?.id ?? personal?.userId;
+  const expected = direct?.passwordHash ?? personal?.passwordHash;
   const reserved = await db.$transaction(async (tx) => {
     const sourceKey = await admit(
       tx,
@@ -153,11 +171,17 @@ export async function login(
       include: { identities: true },
     });
     if (
-      identity
-        ? profile?.id !== identity.account.id ||
+      personal
+        ? profile?.id !== personal.id ||
           profile.passwordHash !== expected ||
-          !profile.identities.some((i) => i.contactHash === contactHash) ||
-          user.role !== 'STUDENT'
+          user.role !== 'STUDENT' ||
+          (student
+            ? user.account !== input.account ||
+              !(await tx.identityClaim.findFirst({
+                where: { tenantId, userId, ...verifiedNumber },
+                select: { id: true },
+              }))
+            : !profile.identities.some((i) => i.contactHash === contactHash))
         : profile ||
           user.account !== input.account ||
           user.passwordHash !== expected ||
