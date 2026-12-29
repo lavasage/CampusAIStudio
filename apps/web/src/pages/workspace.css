@@ -414,6 +414,22 @@ html[data-theme='dark'] .campus-workspace .meter-panel.hard {
   flex-wrap: wrap;
   align-items: center;
 }
+/* Keep background status in its own row so the last download stays visible. */
+.campus-workspace:has(#main[data-page='gallery']) {
+  display: grid;
+  height: 100dvh;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.campus-workspace:has(#main[data-page='gallery']) #frame {
+  height: 100%;
+}
+.campus-workspace:has(#main[data-page='gallery']) #toast:not(:empty) {
+  position: static;
+  justify-self: center;
+  transform: none;
+  margin-bottom: max(6px, env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+}
 .campus-workspace .gallery-periods {
   margin-bottom: 16px;
 }
