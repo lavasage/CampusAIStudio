@@ -324,7 +324,12 @@ export function registerSchoolControls(
       for (const model of MODEL_CATALOG) {
         if (
           model.id === 'none' ||
-          supportsGatewayStep(process.env, { modelId: model.id, quantity: 1 })
+          supportsGatewayStep(process.env, { modelId: model.id, quantity: 1 }) ||
+          supportsGatewayStep(process.env, {
+            modelId: model.id,
+            quantity: 1,
+            referenceAssetId: 'selection',
+          })
         )
           continue;
         const conf = base.models.find((m) => m.modelId === model.id);
@@ -332,6 +337,32 @@ export function registerSchoolControls(
         else base.models.push({ modelId: model.id, enabled: false });
       }
       return base;
+    },
+  );
+  app.post(
+    scoped + '/daily-limit',
+    {
+      schema: {
+        ...mutation,
+        params: spaceParams,
+        body: z.object({ dailyRunLimit: z.number().int().min(1).max(100000).nullable() }).strict(),
+      },
+    },
+    async (req) => {
+      const a = await actor(req, 'TEACHER');
+      return db.$transaction(async (tx) => {
+        const space = await teacherSpace(tx, a, req.params.spaceId);
+        await tx.space.update({ where: { id: space.id }, data: req.body });
+        await record(
+          tx,
+          a,
+          'SPACE_DAILY_LIMIT',
+          space.id,
+          req.id,
+          JSON.stringify({ from: space.dailyRunLimit, to: req.body.dailyRunLimit }),
+        );
+        return { id: space.id };
+      });
     },
   );
   app.post(

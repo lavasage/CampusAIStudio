@@ -29,7 +29,7 @@ export type Rule = { action: Action; subject: Resource; fields?: string[] };
 export type RolePolicy = { can(action: Action, subject: Resource, field?: string): boolean };
 export type PolicyFactory = (role: Role) => RolePolicy;
 
-const spaceFields = ['id', 'name', 'type'];
+const spaceFields = ['id', 'name', 'type', 'dailyRunLimit'];
 const ownFields = [
   ...spaceFields,
   'myAvailablePoints',

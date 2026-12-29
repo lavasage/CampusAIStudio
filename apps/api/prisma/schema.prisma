@@ -79,6 +79,7 @@ model Space {
   tasks         GenerationTask[]
   balance       SpaceBalance?
   teamRules Json?
+  dailyRunLimit Int?
   rosters RosterEntry[]
   invitations Invitation[]
   studioGroups StudioGroup[]

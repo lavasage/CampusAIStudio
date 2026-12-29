@@ -786,7 +786,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         (teacher && s.canManage
           ? btn(c.exportProgressCsv, 'exportProgress', s.id, 'ghost small')
           : '') +
-          (s.canManage ? btn(c.renameSpace, 'renameSpace', s.id, 'ghost small') : '') +
+          (s.canManage
+            ? btn(c.spaceDaily, 'dailyLimit', s.id, 'ghost small') +
+              btn(c.renameSpace, 'renameSpace', s.id, 'ghost small')
+            : '') +
           btn(c.spaces, 'nav', 'spaces', 'ghost'),
       ) +
       '<div class="grid equal">' +
@@ -1375,6 +1378,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           badge(c.dueAt + ' · ' + formatDueAt(a.dueAt), isPastDue(a.dueAt) ? 'warn' : 'neutral') +
           (isPastDue(a.dueAt) ? badge(c.overdueNotice, 'warn') : '') +
           limitBadges +
+          (s.view.dailyRunLimit
+            ? badge(c.spaceDaily + ' · ' + s.view.dailyRunLimit, 'neutral')
+            : '') +
           '</div>' +
           '<p class="field-hint">' +
           esc(a.manualSubmission ? c.manualSubmissionStudentHint : c.autoSubmissionStudentHint) +

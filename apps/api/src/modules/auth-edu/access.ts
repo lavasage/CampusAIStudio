@@ -67,6 +67,7 @@ export async function readSpace(db: Db, actor: SessionUser, policy: RolePolicy, 
       name: string;
       type: 'COURSE' | 'PROJECT';
       budget: bigint | null;
+      dailyRunLimit: number | null;
       status: 'ACTIVE' | 'ARCHIVED';
       unallocated: bigint | null;
       held: bigint | null;
@@ -74,7 +75,7 @@ export async function readSpace(db: Db, actor: SessionUser, policy: RolePolicy, 
       pool: bigint | null;
     }[]
   >`
-    SELECT s.id, s.name, s.type,s.status,
+    SELECT s.id, s.name, s.type,s.status,s."dailyRunLimit",
       CASE WHEN ${manager} THEN bal."unallocatedPoints" END AS unallocated,
       CASE WHEN ${manager} THEN s."frozenPoints" END AS held,
       CASE WHEN ${manager} THEN s."settledPoints" END AS settled,
@@ -85,6 +86,7 @@ export async function readSpace(db: Db, actor: SessionUser, policy: RolePolicy, 
     WHERE s."tenantId" = ${actor.tenantId} AND s.id = ${spaceId} AND ${spaceReadScope(actor)}`;
   if (!row) denied();
   const data: Record<string, unknown> = { id: row.id, name: row.name, type: row.type };
+  if (row.dailyRunLimit !== null) data.dailyRunLimit = row.dailyRunLimit;
   if (row.budget !== null) data.budgetPoints = row.budget.toString();
   if (row.pool !== null) data.poolAvailablePoints = row.pool.toString();
   if (manager) data.status = row.status;
@@ -206,6 +208,7 @@ export async function lockSpace(
     {
       id: string;
       ownerId: string | null;
+      dailyRunLimit: number | null;
       type: 'COURSE' | 'PROJECT';
       status: 'ACTIVE' | 'ARCHIVED';
       budgetPoints: bigint;
@@ -213,7 +216,7 @@ export async function lockSpace(
       settledPoints: bigint;
     }[]
   >`
-    SELECT id, "ownerId", type, status, "budgetPoints", "frozenPoints", "settledPoints" FROM "Space"
+    SELECT id, "ownerId", "dailyRunLimit", type, status, "budgetPoints", "frozenPoints", "settledPoints" FROM "Space"
     WHERE "tenantId" = ${tenantId} AND id = ${spaceId} AND (${includeArchived} OR status = 'ACTIVE') FOR UPDATE`;
   if (!space) denied();
   return space;

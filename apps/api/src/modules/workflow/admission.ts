@@ -251,15 +251,18 @@ export async function admitRun(
     conflict('RUN_QUANTITY_LIMIT');
   // Lock order is semester -> space -> member -> user concurrency. Count frozen receipts,
   // including retries, only after idempotent replay has returned. Use the school calendar.
-  if (caps.perDay || caps.concurrent) {
-    const [usage] = await tx.$queryRaw<{ daily: number; active: number }[]>`SELECT
-      (SELECT count(*)::int FROM "WalletLedgerEntry" l JOIN "WorkflowRun" w
+  if (space.dailyRunLimit || caps.perDay || caps.concurrent) {
+    const [usage] = await tx.$queryRaw<{ dayTotal: number; daily: number; active: number }[]>`SELECT
+      count(*)::int AS "dayTotal", (count(*) FILTER (WHERE w."assignmentId"=${assignmentId}))::int AS daily,
+      (SELECT count(*)::int FROM "WorkflowRun" r WHERE r."tenantId"=${tenantId} AND r."spaceId"=${spaceId}
+         AND r."assignmentId"=${assignmentId} AND r."studentId"=${userId} AND NOT r."accountingFinalized") AS active
+      FROM "WalletLedgerEntry" l JOIN "WorkflowRun" w
        ON (w."tenantId",w.id)=(l."tenantId",l."taskId")
-       WHERE w."tenantId"=${tenantId} AND w."spaceId"=${spaceId} AND w."assignmentId"=${assignmentId}
+       WHERE w."tenantId"=${tenantId} AND w."spaceId"=${spaceId}
          AND w."studentId"=${userId} AND l."eventType"='FROZEN'
-         AND l."createdAt">=timezone('UTC',date_trunc('day',statement_timestamp() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai')) AS daily,
-      (SELECT count(*)::int FROM "WorkflowRun" w WHERE w."tenantId"=${tenantId} AND w."spaceId"=${spaceId}
-         AND w."assignmentId"=${assignmentId} AND w."studentId"=${userId} AND NOT w."accountingFinalized") AS active`;
+         AND l."createdAt">=timezone('UTC',date_trunc('day',statement_timestamp() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai')`;
+    if (space.dailyRunLimit && usage!.dayTotal >= space.dailyRunLimit)
+      conflict('SPACE_DAILY_LIMIT');
     if (caps.perDay && usage!.daily >= caps.perDay) conflict('DAILY_RUN_LIMIT');
     if (caps.concurrent && usage!.active >= caps.concurrent) conflict('CONCURRENCY_LIMIT');
   }

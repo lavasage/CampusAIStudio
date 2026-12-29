@@ -254,6 +254,7 @@
       "APPEAL_NOT_ACCEPTED": "该申诉尚未受理，请先受理后再办理结案。",
       "APPEAL_RESOLVED": "该申诉已结案，不可重复处理。",
       "FEE_REVIEW_PENDING": "该订单仍有待对账费用尚未最终确定，费用未定前不得结案。",
+      "SPACE_DAILY_LIMIT": "今天已达到本空间的生成次数上限。",
       "DRAFT_CHANGED": "私稿已在其他窗口修改，请重新打开工作台后核对。",
       "REFERENCE_UNAVAILABLE": "参考图不可用，请重新选择本任务的图片。"
     }
@@ -1226,7 +1227,10 @@
       "resolvedNotice": "该申诉已结案并记录处理结论。"
     },
     "correctName": "更正学籍姓名",
-    "sharedWorks": "共享作品",
+    "sharedWorks": "共享媒体库",
+    "spaceDaily": "空间每日限次",
+    "studentDaily": "每人每天可发起的次数（北京时间）",
+    "unsetDaily": "留空取消空间限次",
     "shareGroup": "共享到我的小组",
     "shareProject": "共享到整个项目",
     "makePrivate": "取消共享",

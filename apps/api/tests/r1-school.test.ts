@@ -324,3 +324,39 @@ it('keeps studio drafts private, rejects stale writes and exposes only explicit 
   expect(JSON.stringify(visible)).not.toContain('Revised');
   await invariant(db, a);
 }, 40000);
+
+it('shares a daily cap across assignments, with independent students, spaces and replay receipts', async () => {
+  const { db } = fixture,
+    a = await school(db, 'DAILY-LIMIT'),
+    c = await space(db, a, 'PROJECT', 1000),
+    other = await space(db, a, 'PROJECT', 1000);
+  const limit = c.path + '/daily-limit',
+    p = a.students[0]!,
+    q = a.students[1]!;
+  for (const actor of [a.admin, p]) await json(request(actor, limit, { dailyRunLimit: 1 }), 403);
+  await json(request(a.teacher, limit, { dailyRunLimit: 0 }), 400);
+  await json(request(a.teacher, limit, { dailyRunLimit: 1 }));
+  expect((await json(request(p, c.path))).dailyRunLimit).toBe(1);
+  const { id } = await json(
+    request(a.teacher, c.path + '/assignments', {
+      title: 'Another',
+      isClassroomMode: true,
+      allowedModelIds: [image],
+      billingUnit: 'PER_STEP',
+    }),
+  );
+  const one = { ...c.input, steps: [{ modelId: image, quantity: 1 }] },
+    two = { ...one, assignmentId: id };
+  const results = await Promise.all([submit(p, one, 'first'), submit(p, two, 'second')]);
+  expect(results.map((x) => x.status).sort()).toEqual([202, 409]);
+  const i = results[0]!.status === 202 ? 0 : 1;
+  expect(await results[1 - i]!.json()).toEqual({ code: 'SPACE_DAILY_LIMIT' });
+  expect(await json(submit(p, i ? two : one, i ? 'second' : 'first'), 202)).toEqual(
+    await results[i]!.json(),
+  );
+  await json(submit(q, two, 'other'), 202);
+  await json(submit(p, { ...other.input, steps: one.steps }, 'first'), 202);
+  await json(request(a.teacher, limit, { dailyRunLimit: null }));
+  expect((await json(request(p, c.path))).dailyRunLimit).toBeUndefined();
+  await invariant(db, a);
+}, 40000);

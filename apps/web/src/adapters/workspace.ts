@@ -929,7 +929,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           c.stageName,
           v.inp(
             'stage',
-            '',
+            s.policy.stages.find((stage) => ['草稿', 'Draft', 'draft'].includes(stage.name))
+              ?.name ??
+              s.policy.stages[0]?.name ??
+              '',
             'text',
             'maxlength="80" list="policyStagesList" placeholder="' + esc(c.stagePlaceholder) + '"',
           ),
@@ -1549,6 +1552,25 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (inputEl) inputEl.value = '';
         return;
       }
+      case 'dailyLimit':
+        if (s?.canManage)
+          modal(
+            c.spaceDaily,
+            v.field(
+              c.studentDaily,
+              v.inp(
+                'dailyLimit',
+                String(s.view.dailyRunLimit ?? ''),
+                'number',
+                'min="1" max="100000" placeholder="' + esc(c.unsetDaily) + '"',
+              ),
+            ),
+            async () =>
+              saved(spacePath(s) + '/daily-limit', {
+                dailyRunLimit: val('dailyLimit') === '' ? null : numberValue('dailyLimit'),
+              }),
+          );
+        return;
       case 'renameSpace':
         if (s && s.canManage) openRenameSpace(s);
         return;

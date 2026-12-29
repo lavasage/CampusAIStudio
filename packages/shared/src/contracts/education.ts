@@ -15,6 +15,7 @@ const member = z.object({
   personalLimitPoints: points.optional(),
 });
 export const SpaceViewSchema = z.object({
+  dailyRunLimit: z.number().int().positive().optional(),
   id: z.string(),
   name: z.string(),
   type: SpaceTypeSchema,
