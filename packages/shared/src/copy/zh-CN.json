@@ -255,6 +255,7 @@
       "APPEAL_RESOLVED": "该申诉已结案，不可重复处理。",
       "FEE_REVIEW_PENDING": "该订单仍有待对账费用尚未最终确定，费用未定前不得结案。",
       "SPACE_DAILY_LIMIT": "今天已达到本空间的生成次数上限。",
+      "REVIEW_CHANGED": "评分已变更，你的编辑已保留。",
       "DRAFT_CHANGED": "私稿版本不同，请核对后选择保留哪一份。",
       "REFERENCE_UNAVAILABLE": "参考图不可用，请重新选择本任务的图片。"
     }
@@ -386,6 +387,12 @@
     "closed": "已关闭",
     "refreshReviews": "刷新作业列表",
     "reviewsUpdated": "作业列表已刷新",
+    "reviewLatest": "最新评分",
+    "reviewUseLatest": "采用最新评分",
+    "reviewKeepEdit": "保留我的编辑",
+    "reviewLoaded": "已载入最新评分",
+    "reviewNotSaved": "当前编辑尚未保存",
+    "reviewLaterEdits": "已保存上一版，刚才的修改尚未保存。",
     "save": "确认",
     "cancel": "取消",
     "refresh": "刷新",

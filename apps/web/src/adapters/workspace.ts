@@ -11,7 +11,7 @@ import {
   AllocationSchema,
   ReserveAllocationSchema,
   SupplementSchema,
-  ReviewSchema,
+  GradeSubmissionSchema,
   SharedAssetsSchema,
   RunAcceptedSchema,
   RunViewSchema,
@@ -159,6 +159,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   const polls = new Map<string, ReturnType<typeof setTimeout>>();
   const pausedPolls = new Set<string>();
   let formAction: (() => Promise<void>) | undefined;
+  // In-memory only: keep private feedback with this signed-in workspace.
+  type ReviewEdit = { version: number; score: string; comment: string; recommended: boolean };
+  const reviewEdits = new Map<string, ReviewEdit>();
+  let checkReview: (() => void) | undefined;
   let rosterImportSpace: Space | undefined;
   const contextKey = () => JSON.stringify([state.k, state.asgn]);
   const val = (id: string) => $<HTMLInputElement>(id)?.value ?? '';
@@ -555,6 +559,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   function modal(title: string, html: string, save?: () => Promise<void>) {
     rosterImportSpace = undefined;
     formAction = save;
+    checkReview = undefined;
     $('dlgtitle').textContent = title;
     $('dlgbody').innerHTML =
       '<form id="workspace-form">' +
@@ -1433,6 +1438,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const s = data.items.find((s) => s.submissions.some((w) => w.id === id)),
       sub = s?.submissions.find((w) => w.id === id);
     if (!s || !sub) return;
+    const initial = reviewEdits.get(id);
+    let version = initial?.version ?? sub.reviewVersion ?? 0;
     const review = sub.review,
       can = s.canManage && role === 'TEACHER';
     const delivered =
@@ -1454,18 +1461,26 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     modal(
       c.reviewNote,
       body +
-        (can ? button(c.refreshReviews, 'refresh') : '') +
+        (can
+          ? button(c.refreshReviews, 'refresh') +
+            '<section id="review-change" aria-live="polite" hidden></section>'
+          : '') +
         (can
           ? input(
               'score',
               c.score,
               'number',
-              String(review?.score ?? ''),
+              initial?.score ?? String(review?.score ?? ''),
               'min="0" max="100" step="1"',
             ) +
-            textField('comment', c.comment, review?.comment) +
+            view.v.field(
+              c.comment,
+              '<textarea required id="comment" maxlength="4000">' +
+                esc(initial?.comment ?? review?.comment ?? '') +
+                '</textarea>',
+            ) +
             '<label class="check-option"><input id="recommend" type="checkbox" ' +
-            (review?.recommended ? 'checked' : '') +
+            ((initial?.recommended ?? review?.recommended) ? 'checked' : '') +
             '>' +
             esc(c.recommend) +
             '</label>'
@@ -1474,18 +1489,120 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
               view.v.row(c.comment, review.comment) +
               (review.recommended ? view.v.badge(c.recommend) : '')
             : view.v.empty(c.pending)),
-      can
-        ? async () =>
-            saved(
-              spacePath(s) + '/submissions/' + segment(id) + '/review',
-              ReviewSchema.parse({
-                score: numberValue('score'),
-                comment: val('comment'),
-                recommended: checked('recommend'),
-              }),
-            )
-        : undefined,
+      can ? submitReview : undefined,
     );
+    if (!can) return;
+    const form = $<HTMLFormElement>('workspace-form');
+    const score = $<HTMLInputElement>('score');
+    const comment = $<HTMLTextAreaElement>('comment');
+    const recommend = $<HTMLInputElement>('recommend');
+    const choice = $('review-change');
+    const save = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const path = spacePath(s) + '/submissions/' + segment(id) + '/review';
+    const current = () => dialog.open && form.isConnected && !signal.aborted;
+    const inputValues = () => ({
+      score: score.value,
+      comment: comment.value,
+      recommended: recommend.checked,
+      version,
+    });
+    form.addEventListener('input', () => reviewEdits.set(id, inputValues()));
+    function reconcile() {
+      const latest = data.items
+        .find((x) => x.id === s?.id && x.canManage)
+        ?.submissions.find((x) => x.id === id);
+      if (!latest) {
+        save.hidden = true;
+        choice.hidden = true;
+        message(COPY.errors.api.FORBIDDEN, true);
+        return;
+      }
+      const remote = latest.review;
+      const next = latest.reviewVersion ?? 0;
+      const conflict = Boolean(remote && next !== version);
+      save.hidden = conflict;
+      choice.hidden = !conflict;
+      if (!remote || !conflict) return;
+      message(COPY.errors.api.REVIEW_CHANGED, true);
+      choice.innerHTML =
+        '<strong>' +
+        esc(c.reviewLatest) +
+        '</strong>' +
+        view.v.row(
+          formatCopy(c.graded, { score: remote.score }),
+          remote.comment,
+          remote.recommended ? view.v.badge(c.recommend) : '',
+        ) +
+        '<div class="actions"><button class="ghost" type="button" id="use-latest">' +
+        esc(c.reviewUseLatest) +
+        '</button><button class="btn" type="button" id="keep-edit">' +
+        esc(c.reviewKeepEdit) +
+        '</button></div>';
+      // A decision rebases only onto the version shown here. No write until save.
+      function decide(useLatest: boolean) {
+        if (busy || !current() || !remote) return;
+        version = next;
+        if (useLatest) {
+          score.value = String(remote.score);
+          comment.value = remote.comment;
+          recommend.checked = remote.recommended;
+          reviewEdits.delete(id);
+        } else reviewEdits.set(id, inputValues());
+        choice.hidden = true;
+        save.hidden = false;
+        message(useLatest ? c.reviewLoaded : c.reviewNotSaved);
+        score.focus();
+      }
+      $('use-latest').onclick = () => decide(true);
+      $('keep-edit').onclick = () => decide(false);
+    }
+    checkReview = reconcile;
+    if (initial) message(c.reviewNotSaved);
+    reconcile();
+    async function submitReview() {
+      if (!current() || save.hidden) return;
+      const sent = inputValues();
+      reviewEdits.set(id, sent);
+      const body = GradeSubmissionSchema.parse({
+        score: sent.score.trim() ? Number(sent.score) : NaN,
+        comment: sent.comment,
+        recommended: sent.recommended,
+        expectedVersion: sent.version,
+      });
+      try {
+        await api(path, IdResultSchema, { body, post: true, expectedUser: user.userId, signal });
+      } catch (error) {
+        if (!(error instanceof RequestError) || error.code !== 'REVIEW_CHANGED') throw error;
+        await refresh();
+        if (current()) reconcile();
+        return;
+      }
+      // The server accepted only this snapshot. Typing is allowed during the
+      // request and during the subsequent list refresh.
+      version = sent.version + 1;
+      let refreshed = true;
+      try {
+        await refresh();
+      } catch (error) {
+        if (error instanceof RequestError && error.status === 401) throw error;
+        refreshed = false;
+      }
+      const now = inputValues();
+      const changed =
+        now.score !== sent.score ||
+        now.comment !== sent.comment ||
+        now.recommended !== sent.recommended;
+      if (changed) reviewEdits.set(id, now);
+      else reviewEdits.delete(id);
+      if (!current()) return;
+      if (changed) {
+        message(c.reviewLaterEdits);
+        if (refreshed) reconcile();
+        return;
+      }
+      dialog.close();
+      message(refreshed ? c.saved : c.savedRefreshFailed, !refreshed);
+    }
   }
   function retention(until?: string) {
     if (!until) return '';
@@ -1686,7 +1803,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       )
         await boards.retry(state.k, state.asgn);
       await refresh();
-      if (dialog.open && $('score')) message(c.reviewsUpdated);
+      if (dialog.open && checkReview) {
+        message(c.reviewsUpdated);
+        checkReview();
+      }
       if (
         state.page === 'task' &&
         state.task &&

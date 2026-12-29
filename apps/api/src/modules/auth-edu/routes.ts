@@ -11,7 +11,7 @@ import {
   RunViewSchema,
   HandoverSchema,
   SupplementSchema,
-  ReviewSchema,
+  GradeSubmissionSchema,
   IdResultSchema,
   type StorageAdapter,
 } from '@campus-ai/shared';
@@ -317,13 +317,16 @@ export async function registerRoutes(
       schema: {
         ...edu,
         params: spaceParams.extend({ submissionId: id }),
-        body: ReviewSchema,
+        body: GradeSubmissionSchema,
         response: mutation,
       },
     },
     async (req) => {
       const { actor, policy } = await who(req);
       requireAction(policy, 'grade', 'Review');
+      const expected = req.headers['x-expected-user'];
+      if (expected !== undefined && expected !== encodeURIComponent(actor.userId))
+        throw new ApiError(403, 'FORBIDDEN');
       return db.$transaction((tx) =>
         gradeSubmission(tx, actor, req.params.spaceId, req.params.submissionId, req.body, req.id),
       );

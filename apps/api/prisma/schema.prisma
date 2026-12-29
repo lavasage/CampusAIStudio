@@ -481,6 +481,7 @@ model SubmissionReview {
   score        Int
   comment      String
   recommended  Boolean    @default(false)
+  version      Int        @default(1)
   updatedAt    DateTime   @updatedAt
   submission   Submission @relation(fields: [tenantId, spaceId, submissionId], references: [tenantId, spaceId, id])
   reviewer     User       @relation(fields: [tenantId, reviewerId], references: [tenantId, id])
