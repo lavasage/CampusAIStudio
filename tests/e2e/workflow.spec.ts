@@ -432,10 +432,22 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await form.locator('textarea').fill(appealReason);
     await form.locator('button[type=submit]').click();
     await expect(student.locator('.appeals-item').filter({ hasText: appealReason })).toHaveCount(1);
+    const notice = student.locator('.appeals-panel > .appeals-banner.ok');
+    await expect(notice).toHaveText(c.appeals.submittedNotice);
     await act(admin, 'nav', 'ledger');
     await admin.locator('#billing-appeals summary').click();
     const appeal = admin.locator('.appeals-item').filter({ hasText: appealReason });
     await appeal.getByRole('button', { name: c.appeals.acceptBtn }).click();
+    const refreshAppeals = student
+      .locator('.appeals-panel')
+      .getByRole('button', { name: c.refresh, exact: true });
+    await expect(appeal.locator('.appeals-pill.live')).toHaveText(c.appeals.statuses.ACCEPTED);
+    await refreshAppeals.click();
+    const studentAppeal = student.locator('.appeals-item').filter({ hasText: appealReason });
+    await expect(studentAppeal.locator('.appeals-pill.live')).toHaveText(
+      c.appeals.statuses.ACCEPTED,
+    );
+    await expect(notice).toHaveText(c.appeals.statuses.ACCEPTED);
     await appeal.locator('textarea').fill(resolution);
     const confirmed = admin.waitForResponse(
       (r) => r.request().method() === 'POST' && /\/api\/v1\/appeals\/[^/]+\/resolve$/.test(r.url()),
@@ -463,7 +475,11 @@ test('teacher to budget to mobile generation and protected review, then archive'
         .filter({ hasText: appealReason })
         .locator('.appeals-pill.good'),
     ).toHaveText(c.appeals.statuses.RESOLVED);
+    await expect(notice).toHaveText(c.appeals.resolvedNotice);
+    await expect(student.locator('.appeals-panel')).not.toContainText(c.appeals.submittedNotice);
+    await expect(form.locator('option[value="' + receipt.runId + '"]')).toBeDisabled();
     await student.screenshot({ path: info.outputPath('student-appeal.png') });
+    await studentAppeal.screenshot({ path: info.outputPath('student-appeal-result.png') });
     await student.locator('#billing-appeals summary').click();
     await student.locator('#filterSpace').selectOption(space);
     await student.locator('#filterEvent').selectOption('SETTLED');

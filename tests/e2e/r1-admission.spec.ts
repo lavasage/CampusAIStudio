@@ -124,6 +124,11 @@ test('single-school registration and pending invitation survive a roster check a
     await student.reload();
     await expect(student.locator('#main')).toHaveAttribute('data-page', 'home');
     await expect(student.locator('#main')).toContainText(course);
+    const focusCard = student.locator('.hero.grid-blank');
+    await expect(focusCard).toContainText(course);
+    await expect(focusCard.locator('p')).toBeVisible();
+    await expect(focusCard).toHaveCSS('background-color', 'rgb(34, 47, 70)');
+    await student.screenshot({ path: info.outputPath('focus-course.png') });
     await act(student, 'space', id);
     await expect(student.locator('#space-teams-host')).toContainText('Orbit');
     await expect(student.locator('body')).not.toContainText('~pending:');

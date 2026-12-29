@@ -91,7 +91,7 @@ export function AppealsPanel({
   const [results, setResults] = useState<Record<string, string>>({});
 
   const [busy, setBusy] = useState('');
-  const [notice, setNotice] = useState('');
+  const [noticeId, setNoticeId] = useState('');
   const [error, setError] = useState('');
 
   const inFlight = useRef(false);
@@ -111,11 +111,13 @@ export function AppealsPanel({
     }
   }, [spaces, submitSpaceId]);
 
+  // The student's submission form needs the appeal flags for every available space.
+  const querySpace = isStudent ? undefined : filterSpaceId || undefined;
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setLoadError('');
-    void fetchAppeals(filterSpaceId || undefined, controller.signal)
+    void fetchAppeals(querySpace, controller.signal)
       .then((list) => {
         if (!controller.signal.aborted) {
           setAppeals(list);
@@ -135,7 +137,7 @@ export function AppealsPanel({
         setLoadError(errorText(err));
       });
     return () => controller.abort();
-  }, [filterSpaceId, reloadTick]);
+  }, [querySpace, reloadTick]);
 
   const spaceById = useMemo(() => new Map(spaces.map((s) => [s.id, s])), [spaces]);
   const runLookup = useMemo(() => {
@@ -171,9 +173,13 @@ export function AppealsPanel({
     e.preventDefault();
     if (inFlight.current || busy || !isStudent) return;
     setError('');
-    setNotice('');
+    setNoticeId('');
     if (!selectedRunId) {
       setError(appealsCopy.orderRequired);
+      return;
+    }
+    if (appealedRunIds.has(selectedRunId)) {
+      setError(COPY.errors.api.APPEAL_EXISTS);
       return;
     }
     const cleanReason = reason.trim();
@@ -188,7 +194,9 @@ export function AppealsPanel({
       setAppeals((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
       setSelectedRunId('');
       setReason('');
-      setNotice(appealsCopy.submittedNotice);
+      setFilterSpaceId('');
+      setFilterStatus('ALL');
+      setNoticeId(created.id);
       setReloadTick((n) => n + 1);
     } catch (err) {
       handleActionError(err);
@@ -201,13 +209,13 @@ export function AppealsPanel({
   async function handleAccept(item: AppealItem) {
     if (inFlight.current || busy || !isAdmin || item.status !== 'OPEN') return;
     setError('');
-    setNotice('');
+    setNoticeId('');
     inFlight.current = true;
     setBusy('accept:' + item.id);
     try {
       const updated = await acceptAppeal(item.id);
       setAppeals((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
-      setNotice(appealsCopy.acceptedNotice);
+      setNoticeId(updated.id);
     } catch (err) {
       handleActionError(err);
     } finally {
@@ -219,7 +227,7 @@ export function AppealsPanel({
   async function handleResolve(item: AppealItem) {
     if (inFlight.current || busy || !isAdmin || item.status !== 'ACCEPTED') return;
     setError('');
-    setNotice('');
+    setNoticeId('');
     if (item.feeReview) {
       setError(COPY.errors.api.FEE_REVIEW_PENDING);
       return;
@@ -239,7 +247,7 @@ export function AppealsPanel({
         delete next[item.id];
         return next;
       });
-      setNotice(appealsCopy.resolvedNotice);
+      setNoticeId(updated.id);
     } catch (err) {
       handleActionError(err);
     } finally {
@@ -249,8 +257,20 @@ export function AppealsPanel({
   }
 
   const visibleAppeals = appeals.filter(
-    (item) => filterStatus === 'ALL' || item.status === filterStatus,
+    (item) =>
+      (!filterSpaceId || item.spaceId === filterSpaceId) &&
+      (filterStatus === 'ALL' || item.status === filterStatus),
   );
+  const recent = appeals.find((item) => item.id === noticeId);
+  // A refresh may have advanced the ticket since the last local action.
+  const notice =
+    recent &&
+    !loadError &&
+    {
+      OPEN: appealsCopy.submittedNotice,
+      ACCEPTED: isStudent ? appealsCopy.statuses.ACCEPTED : appealsCopy.acceptedNotice,
+      RESOLVED: appealsCopy.resolvedNotice,
+    }[recent.status];
 
   return (
     <section className="appeals-panel" data-panel="appeals">
@@ -293,6 +313,7 @@ export function AppealsPanel({
                     onChange={(e) => {
                       setSubmitSpaceId(e.target.value);
                       setSelectedRunId('');
+                      setNoticeId('');
                       if (error) setError('');
                     }}
                   >
@@ -311,6 +332,7 @@ export function AppealsPanel({
                     disabled={Boolean(busy) || myRuns.length === 0}
                     onChange={(e) => {
                       setSelectedRunId(e.target.value);
+                      setNoticeId('');
                       if (error) setError('');
                     }}
                   >
@@ -322,7 +344,7 @@ export function AppealsPanel({
                         const info = describeOrder(selectedSpace, run);
                         const appealed = appealedRunIds.has(run.id);
                         return (
-                          <option key={run.id} value={run.id}>
+                          <option key={run.id} value={run.id} disabled={appealed}>
                             {[
                               info.taskName,
                               info.timeText,
@@ -405,7 +427,10 @@ export function AppealsPanel({
             <select
               value={filterSpaceId}
               disabled={loading || Boolean(busy)}
-              onChange={(e) => setFilterSpaceId(e.target.value)}
+              onChange={(e) => {
+                setFilterSpaceId(e.target.value);
+                setNoticeId('');
+              }}
             >
               <option value="">{appealsCopy.filterAllSpaces}</option>
               {spaces.map((sp) => (
@@ -420,7 +445,10 @@ export function AppealsPanel({
             <select
               value={filterStatus}
               disabled={loading || Boolean(busy)}
-              onChange={(e) => setFilterStatus(e.target.value as 'ALL' | AppealStatus)}
+              onChange={(e) => {
+                setFilterStatus(e.target.value as 'ALL' | AppealStatus);
+                setNoticeId('');
+              }}
             >
               <option value="ALL">{appealsCopy.filterAllStatuses}</option>
               <option value="OPEN">{appealsCopy.statuses.OPEN}</option>
@@ -514,9 +542,11 @@ export function AppealsPanel({
 
                   {item.feeReview && (
                     <p className="appeals-banner warn" role="status">
-                      {formatCopy(appealsCopy.feeReviewPendingBadge, {
-                        count: item.feeNodeIds.length,
-                      })}
+                      {item.feeNodeIds.length
+                        ? formatCopy(appealsCopy.feeReviewPendingBadge, {
+                            count: item.feeNodeIds.length,
+                          })
+                        : COPY.ops.settlementStatus.FEE_RECONCILIATION_REQUIRED}
                     </p>
                   )}
 
