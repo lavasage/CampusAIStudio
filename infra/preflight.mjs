@@ -141,38 +141,51 @@ if (mode === 'init-school') {
 if (mode === 'health') {
   const port = Number(env.API_PORT);
   check(Number.isInteger(port) && port > 0 && port <= 65535, 'API_PORT');
-  const get = async (path) => {
-    const response = await fetch('http://127.0.0.1:' + port + path, {
-      signal: AbortSignal.timeout(6000),
-      redirect: 'error',
-    });
-    check(response.ok, path);
-    return response.json();
+  // Drain every probe before exiting. Throwing on the first 503 while other
+  // fetches are in flight can abort Node during Windows libuv teardown.
+  const probe = async (path, valid) => {
+    try {
+      const response = await fetch('http://127.0.0.1:' + port + path, {
+        signal: AbortSignal.timeout(6000),
+        redirect: 'error',
+        headers: { connection: 'close' },
+      });
+      const body = await response.json();
+      if (response.status === 200 && valid(body)) return null;
+    } catch {
+      // Never print response bodies or network details.
+    }
+    return path;
   };
-  const [health, ready, worker] = await Promise.all([
-    get('/health'),
-    get('/ready'),
-    get('/ready/worker'),
+  const ready = (body) => body?.ready === true;
+  const results = await Promise.all([
+    probe(
+      '/health',
+      (health) =>
+        health?.service === 'campus-ai-api' &&
+        health.status === 'ok' &&
+        health.storageProvider === env.STORAGE_PROVIDER &&
+        health.aiGatewayProvider === provider,
+    ),
+    probe('/ready', ready),
+    probe('/ready/worker', ready),
   ]);
-  check(worker.ready === true, '/ready/worker');
-  check(
-    health.service === 'campus-ai-api' &&
-      health.status === 'ok' &&
-      health.storageProvider === env.STORAGE_PROVIDER &&
-      health.aiGatewayProvider === provider &&
-      ready.ready === true,
-    'health / ready',
-  );
+  const failed = results.filter(Boolean);
+  if (failed.length) {
+    console.error('健康检查失败 ' + failed.join(', '));
+    process.exitCode = 1;
+  }
 }
-console.log(
-  JSON.stringify({
-    mode,
-    profile: env.NODE_ENV,
-    provider,
-    storage: env.STORAGE_PROVIDER,
-    simulated: config.simulated,
-    sms: !!config.SMS,
-    email: !!config.EMAIL,
-    configuration: 'ok',
-  }),
-);
+if (!process.exitCode)
+  console.log(
+    JSON.stringify({
+      mode,
+      profile: env.NODE_ENV,
+      provider,
+      storage: env.STORAGE_PROVIDER,
+      simulated: config.simulated,
+      sms: !!config.SMS,
+      email: !!config.EMAIL,
+      configuration: 'ok',
+    }),
+  );
