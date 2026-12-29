@@ -1,3 +1,4 @@
+import { configuredModels, resolveArkRequest } from './capabilities.js';
 import { z } from 'zod';
 import { assertSafeIntegerPoints } from '@campus-ai/shared';
 import type {
@@ -18,7 +19,7 @@ import {
   type UnitOutput,
 } from './tasks.js';
 
-const idSchema = z.object({ id: z.string().min(1) });
+const idSchema = z.object({ id: z.string().regex(/^(?!\.{1,2}$)[A-Za-z0-9_:.~-]{1,160}$/) });
 const chatSchema = z.object({
   id: z.string().min(1),
   choices: z.array(z.object({ message: z.object({ content: z.string().min(1) }) })).nonempty(),
@@ -79,9 +80,23 @@ function httpError(status: number) {
   return new GatewayError(status >= 500 ? 'UPSTREAM_UNAVAILABLE' : 'UPSTREAM_REJECTED', status);
 }
 
+export function validateArkConfig(env: NodeJS.ProcessEnv) {
+  const apiKey = env.VOLC_ARK_API_KEY?.trim();
+  if (!apiKey) throw new Error('VOLC_ARK_API_KEY is required on the server');
+  const baseUrl = (env.VOLC_ARK_BASE_URL ?? 'https://ark.cn-beijing.volces.com/api/v3').replace(
+    /\/+$/,
+    '',
+  );
+  const url = URL.parse(baseUrl);
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
+    throw new Error('Invalid VOLC_ARK_BASE_URL');
+  return { apiKey, baseUrl };
+}
+
 export class VolcengineArkAdapter implements AiProviderAdapter {
   readonly provider = 'volcengine-ark';
   readonly #apiKey: string;
+  private readonly models?: ReturnType<typeof configuredModels>;
   private readonly baseUrl: string;
   private readonly controls: GatewayControls;
   private readonly submissions = new Submissions();
@@ -90,17 +105,19 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
     { points?: number; submissionResult?: AiPollResult; result?: AiPollResult }
   >();
 
-  constructor(
-    env: NodeJS.ProcessEnv,
-    private readonly fetcher: typeof fetch = fetch,
-  ) {
-    const apiKey = env.VOLC_ARK_API_KEY?.trim();
-    if (!apiKey) throw new Error('VOLC_ARK_API_KEY is required on the server');
+  private readonly fetcher: typeof fetch;
+  constructor(env: NodeJS.ProcessEnv, fetcher?: typeof fetch) {
+    this.fetcher = fetcher ?? fetch;
+    const { apiKey, baseUrl } = validateArkConfig(env);
     this.#apiKey = apiKey;
-    this.baseUrl = (env.VOLC_ARK_BASE_URL ?? 'https://ark.cn-beijing.volces.com/api/v3').replace(
-      /\/+$/,
-      '',
-    );
+    this.baseUrl = baseUrl;
+    if (
+      env.AI_GATEWAY_PROVIDER !== undefined ||
+      env.NODE_ENV === 'production' ||
+      env.CAS_ARK_MODELS !== undefined ||
+      !fetcher
+    )
+      this.models = configuredModels(env);
     this.controls = new GatewayControls(env);
   }
 
@@ -160,7 +177,8 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
   private async submitOnce(request: AiSubmitRequest): Promise<AiSubmitReceipt> {
     const kind = modality(request.category);
     const points = unitPrice(request);
-    const { modelId: model, prompt, params } = request;
+    const { prompt } = request;
+    const { model, image, params } = resolveArkRequest(request, this.models);
     const acceptedAt = new Date().toISOString();
     let id = localTaskId('ark', request);
     let result: ReturnType<typeof completedTask> | ReturnType<typeof unknownTask>;
@@ -173,7 +191,12 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
             {
               ...params,
               model,
-              content: [{ type: 'text', text: prompt }],
+              content: [
+                { type: 'text', text: prompt },
+                ...(image
+                  ? [{ type: 'image_url', image_url: { url: image }, role: 'first_frame' }]
+                  : []),
+              ],
             },
             (data) => idSchema.parse(data).id,
             request.traceId,
@@ -216,6 +239,7 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
                   ...params,
                   model,
                   prompt,
+                  image,
                   response_format: 'url',
                   stream: false,
                 },

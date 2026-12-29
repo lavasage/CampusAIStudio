@@ -13,6 +13,10 @@ import { QUEUE_NAMES, TIMEOUT_PATROL_THRESHOLD_MS } from './queues.js';
 export { redisOptions };
 export async function startWorker(env = process.env) {
   const limits = transferLimits(env);
+  const configured = createAiProviderAdapter(env);
+  if (configured.provider === 'volcengine-ark' && !env.CAS_ARK_MODELS)
+    throw new Error('Missing CAS_ARK_MODELS');
+  const storage = createStorageAdapter(env);
   const db = new PrismaClient({ datasourceUrl: env.DATABASE_URL });
   const prefix = env.WORKER_QUEUE_PREFIX || 'campus-ai';
   const owner = randomUUID();
@@ -28,13 +32,11 @@ export async function startWorker(env = process.env) {
   });
   const redis = new Redis({ ...connection, maxRetriesPerRequest: 1 });
   const provider =
-    (env.AI_GATEWAY_PROVIDER || 'mock') === 'mock'
-      ? new RedisMockProvider(redis, prefix, env)
-      : createAiProviderAdapter(env);
+    configured.provider === 'mock' ? new RedisMockProvider(redis, prefix, env) : configured;
   const consumer = new Consumer(
     db,
     provider,
-    createStorageAdapter(env),
+    storage,
     owner,
     env.PROVIDER_ACCOUNT || provider.provider,
     undefined,
@@ -49,7 +51,7 @@ export async function startWorker(env = process.env) {
       concurrency: 4,
     },
   );
-  const report = (error: unknown) => console.error('[campus-ai-worker]', error);
+  const report = () => console.error('[campus-ai-worker] processing failed');
   const manualPatrol = new Worker<{ tenantId: string }>(
     QUEUE_NAMES.TIMEOUT_PATROL,
     (job) => patrol(db, job.data.tenantId, owner, consumer),

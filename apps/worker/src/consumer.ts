@@ -53,6 +53,11 @@ export class Consumer {
           }
           receipt = await provider.submit(work.request);
         }
+        // An inconclusive POST has no confirmed upstream identity. A later signed callback can bind it.
+        if (receipt.status === 'UNKNOWN' && !provider.idempotentSubmit) {
+          await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'UNCONFIRMED_PROVIDER_ACCEPTANCE');
+          return;
+        }
         id = receipt.upstreamTaskId;
         if (!(await saveUpstream(db, work, id))) return;
       }
@@ -81,7 +86,7 @@ export class Consumer {
           work.action === 'submit' &&
           error instanceof GatewayError &&
           ['RATE_LIMITED', 'CIRCUIT_OPEN'].includes(error.code);
-        await deferWork(db, work, 'RETRY_WAIT', this.retryMs, undefined, knownUnsubmitted);
+        await this.retry(work, 'RETRY_WAIT', knownUnsubmitted);
       }
       return;
     }
@@ -94,8 +99,16 @@ export class Consumer {
       if (delivery) await transfer(db, this.storage, delivery, this.retryMs, this.limits);
       else await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'INCOMPLETE_PROVIDER_DELIVERY');
     } else {
-      await deferWork(db, work, 'RUNNING', this.retryMs);
+      await this.retry(work, 'RUNNING');
     }
+  }
+  private async retry(work: Work, status: 'RETRY_WAIT' | 'RUNNING', unsubmitted = false) {
+    // Stop fast queue retries after a day. Reconciliation can still obtain fresh evidence.
+    if (Date.now() - work.run.enqueuedAt.getTime() >= 24 * 60 * 60 * 1000) {
+      if (unsubmitted) return this.fail(work, false);
+      return deferWork(this.db, work, 'UNKNOWN_TIMEOUT', null, 'PROVIDER_DEADLINE_EXCEEDED');
+    }
+    return deferWork(this.db, work, status, this.retryMs, undefined, unsubmitted);
   }
   private fail(work: Work, cancelled: boolean) {
     return this.db.$transaction((tx) =>

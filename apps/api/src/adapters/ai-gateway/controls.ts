@@ -42,6 +42,7 @@ export class GatewayControls {
 
   constructor(env: NodeJS.ProcessEnv) {
     this.timeoutMs = positiveSetting(env, 'AI_GATEWAY_TIMEOUT_MS', 30_000);
+    if (this.timeoutMs > 2147483647) throw new Error('Invalid AI_GATEWAY_TIMEOUT_MS');
     this.maxRequests = positiveSetting(env, 'AI_GATEWAY_REQUESTS_PER_MINUTE', 120);
     this.threshold = positiveSetting(env, 'AI_GATEWAY_FAILURE_THRESHOLD', 5);
     this.cooldownMs = positiveSetting(env, 'AI_GATEWAY_COOLDOWN_MS', 30_000);
