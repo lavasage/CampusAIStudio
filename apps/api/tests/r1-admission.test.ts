@@ -320,3 +320,36 @@ it('preserves a verified identifier, account, roster and previous review through
   expect(login.user).toMatchObject({ userId, account: n, displayName: 'Ray' });
   expect(await db.memberWallet.count({ where: { userId } })).toBe(1);
 });
+
+it('limits a mobile invite to its verified recipient and target project without an academic ID', async () => {
+  const project = await space('PROJECT'),
+    course = await space(),
+    phone = '13980001234';
+  const invitation = await invite(project, 'TARGET', { phone });
+  expect(JSON.stringify(await ok(s.teacher, project + '/admission'))).not.toContain(phone);
+  const rejected = await invite(project, 'TARGET', { phone: '13980001235' });
+  const a = await register(phone),
+    b = await register('13980001235');
+  const offers = '/student/project-offers';
+  expect((await ok(a, offers)).map((o: { code: string }) => o.code)).toEqual([invitation.code]);
+  await ok(b, mine + '/respond', { code: invitation.code, accept: true, name: 'Kai' }, 403);
+  await ok(a, project, undefined, 403);
+  expect((await ok(b, mine + '/respond', { code: rejected.code, accept: false })).status).toBe(
+    'REJECTED',
+  );
+  await ok(b, project, undefined, 403);
+  await ok(a, mine + '/respond', { code: invitation.code, accept: true, name: 'Kai' });
+  expect(await ok(a, identity)).toMatchObject({
+    status: 'VERIFIED',
+    studentNumber: null,
+    name: 'Kai',
+  });
+  expect((await ok(a, project)).myLimitPoints).toBe('0');
+  const open = await invite(course, 'OPEN');
+  await ok(a, mine + '/respond', { code: open.code, accept: true }, 403);
+  await ok(a, course, undefined, 403);
+  await ok(a, mine + '/respond', { code: invitation.code, accept: true, name: 'Kai' }, 409);
+  await ok(a, project + '/exit', {});
+  await ok(a, project, undefined, 403);
+  await invariant(fixture.db, s);
+}, 40000);

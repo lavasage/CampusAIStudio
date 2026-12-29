@@ -743,6 +743,8 @@ model Invitation {
  mode String
  status String @default("OPEN")
  targetId String?
+ recipientHash String? @db.Char(64)
+ maskedRecipient String?
  ownerId String
  description String @default("")
  identity String @default("")
@@ -754,6 +756,7 @@ model Invitation {
  requests JoinRequest[]
  @@unique([tenantId,id])
  @@index([tenantId,targetId,status])
+ @@index([tenantId,recipientHash,status])
 }
 model JoinRequest {
  id String @id @default(cuid())

@@ -4,6 +4,8 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { PrismaClient, Invitation } from '@prisma/client';
 import { z } from 'zod';
 import { IdentifierSchema as id, type SessionUser } from '@campus-ai/shared';
+import { lookup, requireContact } from './auth-security.js';
+import { phoneHash, authorizeGuest, guestName, checkRecipient } from './project-guest.js';
 import { denied } from './session.js';
 import { actorFor, secure, errors, change, spaceParams, bySpace, verified } from './identity.js';
 import { addMember, teacherSpace } from './enrollment.js';
@@ -17,6 +19,7 @@ const invitation = z
     expiresAt: z.string().datetime(),
     memberLimit: z.number().int().positive().max(100000).optional(),
     targetId: id.optional(),
+    phone: z.string().trim().min(1).max(32).optional(),
     description: z.string().trim().max(600).optional(),
     identity: z.string().trim().max(80).optional(),
   })
@@ -133,7 +136,7 @@ async function overview(tx: Tx, a: SessionUser, spaceId: string) {
     invitations: invites.map((i) => ({
       ...row(i, status(i, a.userId, true)),
       memberLimit: i.memberLimit,
-      targetName: i.target?.displayName ?? null,
+      targetName: i.target?.displayName ?? i.maskedRecipient ?? null,
     })),
     requests: invites.flatMap((i) =>
       i.requests
@@ -168,7 +171,8 @@ async function preview(tx: Tx, a: SessionUser, inviteCode: string) {
     where: { tenantId, code: inviteCode },
     include: { ...details, requests: { where: { userId }, select: { status: true } } },
   });
-  if (!i || (i.targetId && i.targetId !== userId)) denied();
+  if (!i) denied();
+  await checkRecipient(tx, a, i);
   const active = status(i, i.space.ownerId, i.space.status === 'ACTIVE');
   const response = i.requests[0]?.status;
   const current =
@@ -237,7 +241,11 @@ export function registerInvitations(instance: FastifyInstance, db: PrismaClient)
       const a = await actor(req, 'TEACHER'),
         { spaceId } = req.params,
         { tenantId } = a,
-        { mode, targetId } = req.body;
+        { phone, ...input } = req.body;
+      const { mode, targetId } = input;
+      const recipient = phone ? requireContact(phone) : undefined;
+      if (recipient && (recipient.channel !== 'SMS' || targetId)) denied();
+      const recipientHash = recipient ? lookup(recipient.address) : null;
       return db.$transaction(async (tx) => {
         const space = await teacherSpace(tx, a, spaceId);
         const expiresAt = new Date(req.body.expiresAt);
@@ -245,20 +253,25 @@ export function registerInvitations(instance: FastifyInstance, db: PrismaClient)
         if (space.type === 'PROJECT') {
           if (
             mode !== 'TARGET' ||
-            !targetId ||
-            !(await candidates(tx, a)).some((u) => u.id === targetId)
+            (!recipientHash &&
+              (!targetId || !(await candidates(tx, a)).some((u) => u.id === targetId)))
           )
             denied();
-          if (await tx.spaceMember.count({ where: { tenantId, spaceId, userId: targetId } }))
+          if (
+            targetId &&
+            (await tx.spaceMember.count({ where: { tenantId, spaceId, userId: targetId } }))
+          )
             conflict('MEMBER_CONFIRMATION_REQUIRED');
-        } else if (mode === 'TARGET' || targetId) denied();
+        } else if (mode === 'TARGET' || targetId || recipient) denied();
         await tx.invitation.updateMany({
-          where: { tenantId, spaceId, targetId: targetId ?? null, status: 'OPEN' },
+          where: { tenantId, spaceId, targetId: targetId ?? null, recipientHash, status: 'OPEN' },
           data: { status: 'REVOKED' },
         });
         const item = await tx.invitation.create({
           data: {
-            ...req.body,
+            ...input,
+            recipientHash,
+            maskedRecipient: recipient?.masked,
             tenantId,
             spaceId,
             expiresAt,
@@ -297,16 +310,50 @@ export function registerInvitations(instance: FastifyInstance, db: PrismaClient)
     },
   );
   app.get(
+    '/api/v1/student/project-offers',
+    { schema: { ...secure, response: { 200: summary.array(), ...errors } } },
+    async (req) => {
+      const a = await actor(req, 'STUDENT');
+      return db.$transaction(
+        async (tx) => {
+          const hash = await phoneHash(tx, a);
+          if (!hash) return [];
+          const rows = await tx.invitation.findMany({
+            where: {
+              tenantId: a.tenantId,
+              recipientHash: hash,
+              targetId: null,
+              mode: 'TARGET',
+              status: 'OPEN',
+              space: { type: 'PROJECT', status: 'ACTIVE' },
+              expiresAt: { gt: new Date() },
+            },
+            select: { code: true },
+            orderBy: { createdAt: 'desc' },
+          });
+          const offers = await Promise.all(rows.map((r) => preview(tx, a, r.code)));
+          return offers.filter((o) => o.status === 'OPEN');
+        },
+        { isolationLevel: 'RepeatableRead' },
+      );
+    },
+  );
+  app.get(
     mine,
     { schema: { ...secure, response: { 200: summary.array(), ...errors } } },
     async (req) => {
       const a = await actor(req, 'STUDENT');
       return db.$transaction(async (tx) => {
         await verified(tx, a);
+        const hash = await phoneHash(tx, a);
         const rows = await tx.invitation.findMany({
           where: {
             tenantId: a.tenantId,
-            OR: [{ targetId: a.userId }, { requests: { some: { userId: a.userId } } }],
+            OR: [
+              ...(hash ? [{ recipientHash: hash, targetId: null, status: 'OPEN' }] : []),
+              { targetId: a.userId },
+              { requests: { some: { userId: a.userId } } },
+            ],
           },
           select: { code: true },
           orderBy: { createdAt: 'desc' },
@@ -335,7 +382,7 @@ export function registerInvitations(instance: FastifyInstance, db: PrismaClient)
     {
       schema: {
         ...secure,
-        body: z.object({ code, accept: z.boolean() }).strict(),
+        body: z.object({ code, accept: z.boolean(), name: guestName.optional() }).strict(),
         response: { 200: result, ...errors },
       },
     },
@@ -343,9 +390,12 @@ export function registerInvitations(instance: FastifyInstance, db: PrismaClient)
       const a = await actor(req, 'STUDENT'),
         { tenantId, userId } = a;
       return db.$transaction(async (tx) => {
-        const who = await verified(tx, a);
         const item = await locked(tx, tenantId, req.body.code);
-        if (item.targetId && item.targetId !== userId) denied();
+        await checkRecipient(tx, a, item);
+        if (item.recipientHash && req.body.accept)
+          await authorizeGuest(tx, a, item, req.body.name, req.id);
+        const who = item.recipientHash && !req.body.accept ? null : await verified(tx, a);
+        if (who?.studentNumber.startsWith('~guest:') && item.mode !== 'TARGET') denied();
         const key = { tenantId, userId, invitationId: item.id };
         const old = await tx.joinRequest.findUnique({
           where: { tenantId_invitationId_userId: key },
@@ -360,8 +410,8 @@ export function registerInvitations(instance: FastifyInstance, db: PrismaClient)
                 tenantId,
                 spaceId: item.spaceId,
                 userId,
-                studentNumber: who.studentNumber,
-                name: who.name,
+                studentNumber: who!.studentNumber,
+                name: who!.name,
                 conflictName: null,
               },
             }))
@@ -379,8 +429,11 @@ export function registerInvitations(instance: FastifyInstance, db: PrismaClient)
           create: { ...key, status: next },
           update: { status: next },
         });
-        if (item.targetId)
-          await tx.invitation.update({ where: { id: item.id }, data: { status: next } });
+        if (item.targetId || item.recipientHash)
+          await tx.invitation.update({
+            where: { id: item.id },
+            data: { status: next, targetId: userId },
+          });
         await appendAudit(tx, 'INVITATION_' + next, req.id, tenantId, userId, item.id);
         return { status: next };
       });

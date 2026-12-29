@@ -32,7 +32,13 @@ export function actorFor(db: PrismaClient) {
       req.headers.cookie,
       undefined,
       false,
-      req.routeOptions.url === '/api/v1/student/identity' ? 'account' : 'business',
+      [
+        '/api/v1/student/identity',
+        '/api/v1/student/project-offers',
+        '/api/v1/student/invitations/respond',
+      ].includes(req.routeOptions.url ?? '')
+        ? 'account'
+        : 'business',
     );
     if (!roles.includes(user.role)) denied();
     return user;
@@ -65,6 +71,7 @@ async function state(tx: Tx, a: SessionUser) {
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: shape,
   });
+  if (latest?.studentNumber.startsWith('~guest:')) return { ...latest, studentNumber: null };
   return latest ?? { studentNumber: null, name: null, reason: null, status: 'UNBOUND' };
 }
 const active = ['PENDING', 'CONFLICT'];
