@@ -199,7 +199,7 @@ export async function challenge(
   const subject = actor?.id ?? '';
   const scope = { tenantId, contactHash, purpose, subject };
   const nonce = randomUUID();
-  const code = randomInt(0, 1000000).toString().padStart(6, '0');
+  let code = randomInt(0, 1000000).toString().padStart(6, '0');
   const expiresAt = new Date(now + config.ttl * 1000);
   const payload = {
     nonce,
@@ -228,8 +228,18 @@ export async function challenge(
       data: { requested: { increment: 1 }, costMicros: { increment: route.price } },
     });
     if (!allowed.count) throw new ApiError(429, 'RATE_LIMITED');
+    const challengeKey = { tenantId_contactHash_purpose_subject: scope };
+    const prior = await tx.verificationChallenge.findUnique({ where: challengeKey });
+    // Even a coincidental draw of the same six digits must not revive the previous proof.
+    if (
+      prior &&
+      prior.digest === proof(tenantId, contactHash, purpose, subject, owner, prior.nonce, code)
+    ) {
+      code = String((Number(code) + randomInt(1, 1000000)) % 1000000).padStart(6, '0');
+      payload.digest = proof(tenantId, contactHash, purpose, subject, owner, nonce, code);
+    }
     await tx.verificationChallenge.upsert({
-      where: { tenantId_contactHash_purpose_subject: scope },
+      where: challengeKey,
       create: { ...scope, ...payload },
       update: payload,
     });
