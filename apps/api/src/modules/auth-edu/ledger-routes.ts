@@ -9,6 +9,7 @@ import {
   TeacherOptionsSchema,
   ApiErrorSchema,
   AssignmentViewSchema,
+  AssignmentLimitsSchema,
   BudgetControlSchema,
   CreateSpaceSchema,
   EntryIdSchema,
@@ -53,6 +54,7 @@ import { admitRun, assignmentModels } from '../workflow/admission.js';
 import { cancelRun, finalizeNode } from '../workflow/finalize.js';
 import { readFeeDelivery } from '../workflow/fee-delivery.js';
 import { reconcileNode } from '../workflow/reconcile.js';
+import { registerSchoolControls } from './school-controls.js';
 import { appendAudit } from '../observability-audit/audit.js';
 
 export function registerLedgerRoutes(
@@ -61,6 +63,7 @@ export function registerLedgerRoutes(
   policyFor: PolicyFactory,
   storage: StorageAdapter,
 ) {
+  registerSchoolControls(instance, db, policyFor);
   const app = instance.withTypeProvider<ZodTypeProvider>();
   const errors = {
     400: ApiErrorSchema,
@@ -424,11 +427,15 @@ export function registerLedgerRoutes(
     (req) =>
       authorized(req, 'read', 'Assignment', async (tx, actor) => {
         await readableSpace(tx, actor, req.params.spaceId);
-        return tx.assignment.findMany({
+        const assignments = await tx.assignment.findMany({
           where: { tenantId: actor.tenantId, spaceId: req.params.spaceId },
           select: {
             id: true,
             title: true,
+            requirements: true,
+            dueAt: true,
+            stage: true,
+            limits: true,
             isOpen: true,
             isClassroomMode: true,
             allowedModelIds: true,
@@ -436,6 +443,12 @@ export function registerLedgerRoutes(
           },
           orderBy: { createdAt: 'desc' },
         });
+        return assignments.map(({ dueAt, stage, limits, ...record }) => ({
+          ...record,
+          dueAt: dueAt?.toISOString() ?? null,
+          stage: stage ?? undefined,
+          limits: limits === null ? undefined : AssignmentLimitsSchema.parse(limits),
+        }));
       }),
   );
   app.get(

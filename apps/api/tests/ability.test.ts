@@ -764,6 +764,25 @@ describe.each([
     const db = database.db;
     const path = asset(a.course.own.asset);
     const target = run(a.course.own.run);
+    await forbidden(http(path, cookies.ops));
+    await forbidden(
+      http('/ops/tickets/' + a.ticket + '/asset-consent', cookies.ops, {
+        assetId: a.course.own.asset,
+        minutes: 5,
+      }),
+    );
+    await forbidden(
+      http('/ops/tickets/' + a.ticket + '/asset-consent', cookies.peer, {
+        assetId: a.course.own.asset,
+        minutes: 5,
+      }),
+    );
+    await json(
+      http('/ops/tickets/' + a.ticket + '/asset-consent', cookies.student, {
+        assetId: a.course.own.asset,
+        minutes: 5,
+      }),
+    );
     await bytes(path, cookies.ops, a.course.own.bytes);
     expect((await json(http(target, cookies.ops))).id).toBe(a.course.own.run);
     await forbidden(http(path, cookies.otherOps));

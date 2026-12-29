@@ -4,6 +4,7 @@ export * from './copy/index.js';
 export * from './contracts/auth.js';
 export * from './contracts/education.js';
 export * from './contracts/ledger.js';
+export * from './contracts/school.js';
 export * from './contracts/portal.js';
 export * from './contracts/health.js';
 export * from './adapters/storage.js';

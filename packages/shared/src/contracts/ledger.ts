@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AssignmentDetailSchema } from './school.js';
 import { BillingUnitSchema, SpaceTypeSchema } from '../rbac.js';
 import { GrantSchema, SupplementSchema, ReviewSchema } from './education.js';
 
@@ -76,16 +77,22 @@ export const InterventionSchema = MemberChangeSchema.extend({
 }).describe(
   'One approved adjustment per Idempotency-Key within a tenant. Reusing the key with a different space, member, action, points, reason or approver returns 409.',
 );
-export const PublishAssignmentSchema = z
-  .object({
-    title: z.string().trim().min(1).max(200),
-    isClassroomMode: z.boolean(),
-    allowedModelIds: z.array(IdentifierSchema).min(1).max(50),
-    billingUnit: BillingUnitSchema,
-  })
-  .strict();
+export const PublishAssignmentSchema = AssignmentDetailSchema.extend({
+  title: z.string().trim().min(1).max(200),
+  isClassroomMode: z.boolean(),
+  allowedModelIds: z.array(IdentifierSchema).min(1).max(50),
+  billingUnit: BillingUnitSchema,
+}).strict();
 export const WorkflowStepSchema = z
-  .object({ modelId: IdentifierSchema, quantity: z.number().int().min(1).max(100) })
+  .object({
+    modelId: IdentifierSchema,
+    quantity: z.number().int().min(1).max(100),
+    resolution: z
+      .string()
+      .regex(/^\d{3,5}(?:p|x\d{3,5})$/)
+      .optional(),
+    durationSeconds: z.number().int().positive().max(3600).optional(),
+  })
   .strict();
 export const SubmitRunSchema = z
   .object({

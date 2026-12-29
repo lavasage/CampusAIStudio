@@ -33,6 +33,7 @@ model SemesterBudget {
   totalPoolPoints    BigInt
   regularAvailPoints BigInt
   reserveAvailPoints BigInt
+  policy             Json?
   isPausedByAdmin    Boolean  @default(false)
   version            Int      @default(0)
   createdAt          DateTime @default(now())
@@ -259,6 +260,7 @@ model User {
   reviewedRequests   BudgetSupplementRequest[] @relation("approver")
   authoredReviews    SubmissionReview[]
   opsTickets         OpsTicket[]
+  ticketConsents OpsTicket[] @relation("TicketConsent")
 
   @@unique([tenantId, account])
   @@unique([tenantId, id])
@@ -308,6 +310,7 @@ model SpaceMember {
   spaceId           String
   userId            String
   status            MemberStatus  @default(ACTIVE)
+  groupName String? @db.VarChar(80)
   adminFrozenPoints BigInt        @default(0)
   taskFrozenPoints  BigInt        @default(0)
   space             Space         @relation(fields: [tenantId, spaceId], references: [tenantId, id])
@@ -347,6 +350,10 @@ model Assignment {
   spaceId         String
   title           String
   isOpen          Boolean       @default(true)
+  requirements    String @default("")
+  dueAt           DateTime?
+  stage           String? @db.VarChar(60)
+  limits          Json?
   isClassroomMode Boolean       @default(false)
   allowedModelIds String[]
   billingUnit     BillingUnit
@@ -392,6 +399,7 @@ model SubmissionReview {
 
 /// All new workflow execution uses this model. GenerationTask retains the bootstrap records.
 model WorkflowRun {
+  @@index([tenantId,studentId,assignmentId,enqueuedAt], map:"WorkflowRun_student_assignment_enqueued")
   id                  String              @id @default(cuid())
   tenantId            String
   spaceId             String
@@ -505,6 +513,10 @@ model OpsTicket {
   id           String       @id @default(cuid())
   tenantId     String
   operatorId   String
+  approvedAssetId String?
+  assetReadUntil DateTime?
+  consentingUserId String?
+  consentingUser User? @relation("TicketConsent",fields:[tenantId,consentingUserId],references:[tenantId,id],onDelete:Restrict,onUpdate:NoAction)
   targetTaskId String
   reason       String
   status       TicketStatus @default(OPEN)
@@ -547,6 +559,7 @@ model ProviderCallbackLog {
 }
 
 model AuditLog {
+  reason String?
   id         BigInt   @id @default(autoincrement())
   tenantId   String?
   actorId    String?

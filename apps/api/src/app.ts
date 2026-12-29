@@ -35,6 +35,17 @@ export interface BuildAppOptions {
 }
 
 export async function buildApp(options: BuildAppOptions = {}) {
+  const mode = process.env.NODE_ENV;
+  const configured = options.aiGatewayProvider ?? process.env.AI_GATEWAY_PROVIDER;
+  if (configured !== undefined && configured !== 'mock' && configured !== 'volcengine-ark')
+    throw new Error('Unsupported AI_GATEWAY_PROVIDER');
+  if (mode === 'production' && configured !== 'volcengine-ark')
+    throw new Error('Production requires a real AI gateway');
+  if (
+    process.env.STORAGE_PROVIDER !== undefined &&
+    !['local', 's3'].includes(process.env.STORAGE_PROVIDER)
+  )
+    throw new Error('Unsupported STORAGE_PROVIDER');
   const storageProvider: StorageProviderKind =
     options.storageAdapter?.provider ??
     options.storageProvider ??
@@ -46,7 +57,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   const app = Fastify({
     logger: process.env.NODE_ENV !== 'test',
     requestIdHeader: false,
-    logController: new LogController({ requestIdLogLabel: 'traceId' }),
+    logController: new LogController({ requestIdLogLabel: 'traceId', disableRequestLogging: true }),
     genReqId(req) {
       const trace = req.headers['x-trace-id'];
       return typeof trace === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(trace)

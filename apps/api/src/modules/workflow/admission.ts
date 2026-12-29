@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   MODEL_CATALOG,
+  AssignmentLimitsSchema,
+  SchoolPolicySchema,
+  DefaultSchoolPolicy,
   sumPoints,
   type SessionUser,
   type SubmitRun,
@@ -11,6 +14,7 @@ import { denied } from '../auth-edu/session.js';
 import {
   conflict,
   lockConcurrency,
+  semesterView,
   lockFundingSpace,
   lockMember,
   lockRunAndNodes,
@@ -177,15 +181,89 @@ export async function admitRun(
   });
   if (!assignment) denied();
   authorizeSteps(steps, assignment);
+  const term = await tx.semesterBudget.findUniqueOrThrow({
+    where: { tenantId_id: { tenantId, id: space.semesterId } },
+    select: { policy: true },
+  });
+  const policy = SchoolPolicySchema.parse(term.policy ?? DefaultSchoolPolicy);
+  const caps = AssignmentLimitsSchema.parse(assignment.limits ?? {});
+  const phase = policy.stages.find((s) => s.name === assignment.stage);
+  if (assignment.stage && !phase) conflict('STAGE_NOT_CONFIGURED');
+  for (const step of steps) {
+    const configured = policy.models.find((m) => m.modelId === step.modelId);
+    if (configured?.enabled === false || (phase && !phase.allowedModelIds.includes(step.modelId)))
+      conflict('MODEL_NOT_ALLOWED');
+    const category = catalog.get(step.modelId)!.category;
+    const visual = category === 'vid' || category === 'img';
+    if (
+      step.resolution !== undefined &&
+      (!visual || !configured?.resolutions?.includes(step.resolution))
+    )
+      conflict('UNSUPPORTED_RESOLUTION');
+    if (
+      visual &&
+      caps.resolutions &&
+      (!step.resolution || !caps.resolutions.includes(step.resolution))
+    )
+      conflict('RESOLUTION_LIMIT');
+    if (
+      step.durationSeconds !== undefined &&
+      (category !== 'vid' ||
+        !configured?.maxSeconds ||
+        step.durationSeconds > configured.maxSeconds)
+    )
+      conflict('UNSUPPORTED_DURATION');
+    if (
+      category === 'vid' &&
+      caps.maxSeconds &&
+      (!step.durationSeconds || step.durationSeconds > caps.maxSeconds)
+    )
+      conflict('DURATION_LIMIT');
+    // A retry keeps the quote in the original, immutable intent.
+    if (!prior && configured?.unitPoints !== undefined) {
+      step.unitPoints = configured.unitPoints;
+      step.points = step.quantity * step.unitPoints;
+    }
+  }
   // Silence is a model selection, with neither an upstream job nor a deliverable.
   steps = steps.filter((step) => step.modelId !== 'none');
   const points = sumPoints(steps.map((s) => s.points));
   if (!points) conflict('EMPTY_CHARGE');
+  if (caps.perRun && steps.reduce((n, s) => n + s.quantity, 0) > caps.perRun)
+    conflict('RUN_QUANTITY_LIMIT');
+  // Lock order is semester -> space -> member -> user concurrency. Count frozen receipts,
+  // including retries, only after idempotent replay has returned. Use the school calendar.
+  if (caps.perDay || caps.concurrent) {
+    const [usage] = await tx.$queryRaw<{ daily: number; active: number }[]>`SELECT
+      (SELECT count(*)::int FROM "WalletLedgerEntry" l JOIN "WorkflowRun" w
+       ON (w."tenantId",w.id)=(l."tenantId",l."taskId")
+       WHERE w."tenantId"=${tenantId} AND w."spaceId"=${spaceId} AND w."assignmentId"=${assignmentId}
+         AND w."studentId"=${userId} AND l."eventType"='FROZEN'
+         AND l."createdAt">=timezone('UTC',date_trunc('day',statement_timestamp() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai')) AS daily,
+      (SELECT count(*)::int FROM "WorkflowRun" w WHERE w."tenantId"=${tenantId} AND w."spaceId"=${spaceId}
+         AND w."assignmentId"=${assignmentId} AND w."studentId"=${userId} AND NOT w."accountingFinalized") AS active`;
+    if (caps.perDay && usage!.daily >= caps.perDay) conflict('DAILY_RUN_LIMIT');
+    if (caps.concurrent && usage!.active >= caps.concurrent) conflict('CONCURRENCY_LIMIT');
+  }
+  if (policy.stopPercent < 98) {
+    const budget = await semesterView(tx, tenantId, space.semesterId);
+    if (
+      (budget.exposurePoints + BigInt(points)) * 100n >=
+      budget.totalPoolPoints * BigInt(policy.stopPercent)
+    )
+      conflict('SEMESTER_CIRCUIT_OPEN');
+  }
   const available = await reserveCapacity(tx, space, member, memberKey, inFlight, points);
   const billingUnit = prior?.billingUnit ?? assignment.billingUnit;
   const priority = assignment.isClassroomMode ? 0 : space.type === 'COURSE' ? 1 : 2;
   if (!prior) {
-    const snapshot = { prompt, steps, priority };
+    const snapshot = {
+      prompt,
+      steps,
+      priority,
+      priceVersion: policy.version,
+      stage: assignment.stage,
+    };
     const inserted = await tx.$queryRaw<{ id: string }[]>`INSERT INTO "WorkflowRun"
       (id,"tenantId","spaceId","studentId","assignmentId","idempotencyKey","traceId","intentSnapshot","billingUnit","frozenPoints","updatedAt")
       VALUES (${runId},${tenantId},${spaceId},${userId},${assignmentId},${key},${traceId},${JSON.stringify(snapshot)}::jsonb,${billingUnit}::"BillingUnit",${points},now())

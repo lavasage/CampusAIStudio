@@ -178,7 +178,15 @@ export async function readableAsset(
       )
     )
   )`
-      : Prisma.empty;
+      : actor.role === 'PLATFORM_OPS'
+        ? Prisma.sql`AND EXISTS (
+        SELECT 1 FROM "OpsTicket" ticket
+        WHERE ticket."tenantId"=r."tenantId" AND ticket."targetTaskId"=r.id
+          AND ticket."operatorId"=${actor.userId} AND ticket.status='OPEN'
+          AND ticket."consentingUserId"=r."studentId" AND ticket."approvedAssetId"=a.id
+          AND ticket."assetReadUntil">timezone('UTC', statement_timestamp())
+      )`
+        : Prisma.empty;
   const [asset] = await db.$queryRaw<{ objectKey: string; contentType: string }[]>`
     SELECT a."objectKey", a."contentType" FROM "AssetObject" a
     JOIN "NodeRun" n ON (n."tenantId", n.id) = (a."tenantId", a."nodeRunId")
