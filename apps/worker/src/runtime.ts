@@ -4,6 +4,7 @@ import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { createAiProviderAdapter, createStorageAdapter, redisOptions } from '@campus-ai/api/worker';
 import { RedisMockProvider } from './mock-upstream.js';
+import { transferLimits } from './transfer.js';
 import { Consumer } from './consumer.js';
 import { patrol } from './patrol.js';
 import { publisher, relayOnce } from './relay.js';
@@ -11,6 +12,7 @@ import { QUEUE_NAMES, TIMEOUT_PATROL_THRESHOLD_MS } from './queues.js';
 
 export { redisOptions };
 export async function startWorker(env = process.env) {
+  const limits = transferLimits(env);
   const db = new PrismaClient({ datasourceUrl: env.DATABASE_URL });
   const prefix = env.WORKER_QUEUE_PREFIX || 'campus-ai';
   const owner = randomUUID();
@@ -35,6 +37,8 @@ export async function startWorker(env = process.env) {
     createStorageAdapter(env),
     owner,
     env.PROVIDER_ACCOUNT || provider.provider,
+    undefined,
+    limits,
   );
   const worker = new Worker<{ outboxId: string }>(
     queue.name,

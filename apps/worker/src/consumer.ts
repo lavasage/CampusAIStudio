@@ -9,7 +9,7 @@ import {
   type Work,
 } from '@campus-ai/api/worker';
 import { eventNode } from './relay.js';
-import { planDelivery, transfer } from './transfer.js';
+import { planDelivery, transfer, type TransferLimits } from './transfer.js';
 
 export class Consumer {
   constructor(
@@ -19,6 +19,7 @@ export class Consumer {
     readonly owner: string,
     readonly account = provider.provider as string,
     readonly retryMs = 2_000,
+    readonly limits?: TransferLimits,
   ) {}
   async consume(outboxId: string) {
     const event = await this.db.transactionalOutbox.findUniqueOrThrow({ where: { id: outboxId } });
@@ -30,7 +31,8 @@ export class Consumer {
     const work = await claimNode(this.db, tenantId, nodeId, this.owner, this.account);
     if (!work) return false;
     if (work.action === 'cancel') await this.fail(work, true);
-    else if (work.action === 'transfer') await transfer(this.db, this.storage, work, this.retryMs);
+    else if (work.action === 'transfer')
+      await transfer(this.db, this.storage, work, this.retryMs, this.limits);
     else await this.contactProvider(work);
     return true;
   }
@@ -89,7 +91,7 @@ export class Consumer {
       await this.fail(work, result.errorCode === 'CANCELLED');
     } else if (result.status === 'SUCCEEDED') {
       const delivery = await planDelivery(db, work, result);
-      if (delivery) await transfer(db, this.storage, delivery, this.retryMs);
+      if (delivery) await transfer(db, this.storage, delivery, this.retryMs, this.limits);
       else await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'INCOMPLETE_PROVIDER_DELIVERY');
     } else {
       await deferWork(db, work, 'RUNNING', this.retryMs);

@@ -46,17 +46,55 @@ export async function planDelivery(db: PrismaClient, work: Work, result: AiPollR
     Number.isFinite(expiry) ? new Date(expiry) : undefined,
   );
 }
+export type TransferLimits = { storageMaxBytes?: number; sourceMaxBytes: number };
+export function transferLimits(env: NodeJS.ProcessEnv): TransferLimits {
+  function maximum(key: string) {
+    if (env[key] === undefined) return;
+    const n = Number(env[key]);
+    if (!Number.isSafeInteger(n) || n <= 0) throw new Error('Invalid ' + key);
+    return n;
+  }
+  return {
+    storageMaxBytes: maximum('CAS_STORAGE_MAX_BYTES'),
+    sourceMaxBytes: maximum('CAS_TRANSFER_MAX_BYTES') ?? 128 * 1024 * 1024,
+  };
+}
 class SourceGone extends Error {}
-async function sourceBytes(unit: TransferUnit) {
+class SourceTooLarge extends Error {}
+async function sourceBytes(unit: TransferUnit, signal: AbortSignal, maxBytes: number) {
   const source = unit.source;
   if (source.artifactUrl) {
     const url = new URL(source.artifactUrl);
     if (!['https:', 'data:'].includes(url.protocol)) throw new Error('Unsupported artifact source');
-    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
-    if (response.status === 404 || response.status === 410) throw new SourceGone();
-    if (!response.ok) throw new Error('Artifact source unavailable');
+    const response = await fetch(url, {
+      redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+    });
+    const declared = Number(response.headers.get('content-length'));
+    if (!response.ok || !response.body || declared > maxBytes) {
+      await response.body?.cancel();
+      if (response.status === 404 || response.status === 410) throw new SourceGone();
+      if (declared > maxBytes) throw new SourceTooLarge();
+      throw new Error('Artifact source unavailable');
+    }
+    const reader = response.body.getReader();
+    const parts: Uint8Array[] = [];
+    let length = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > maxBytes) throw new SourceTooLarge();
+        parts.push(value);
+      }
+    } finally {
+      await reader.cancel();
+    }
+    if (declared && !response.headers.get('content-encoding') && declared !== length)
+      throw new Error('Incomplete source');
     return {
-      bytes: new Uint8Array(await response.arrayBuffer()),
+      bytes: Buffer.concat(parts, length),
       contentType: response.headers.get('content-type') ?? 'application/octet-stream',
     };
   }
@@ -70,6 +108,7 @@ export async function transfer(
   storage: StorageAdapter,
   work: Work,
   retryMs: number,
+  limits: TransferLimits = transferLimits(process.env),
 ): Promise<void> {
   const controller = new AbortController();
   // Stop an in-flight PUT before another process can acquire our expired transfer lease.
@@ -89,13 +128,13 @@ export async function transfer(
   }, WORKER_LEASE_MS / 3);
   let repair: Work | null | void;
   try {
-    repair = await verifyDelivery(db, storage, work, retryMs, controller.signal);
+    repair = await verifyDelivery(db, storage, work, retryMs, controller.signal, limits);
   } finally {
     clearInterval(heartbeat);
     await renewal;
     clearTimeout(deadline);
   }
-  if (repair) await transfer(db, storage, repair, retryMs);
+  if (repair) await transfer(db, storage, repair, retryMs, limits);
 }
 async function verifyDelivery(
   db: PrismaClient,
@@ -103,6 +142,7 @@ async function verifyDelivery(
   work: Work,
   retryMs: number,
   signal: AbortSignal,
+  limits: TransferLimits,
 ) {
   const plan = work.node.transferPlan as unknown as TransferUnit[] | null;
   if (!plan || plan.length !== work.quantity) {
@@ -119,12 +159,25 @@ async function verifyDelivery(
         return;
       }
       if (!matchesSource(object, unit) && !work.fence.expiryProbe) {
-        const { bytes, contentType } = await sourceBytes(unit);
+        const { bytes, contentType } = await sourceBytes(unit, signal, limits.sourceMaxBytes);
+        if (bytes.length > limits.sourceMaxBytes) throw new SourceTooLarge();
         const sha256 = createHash('sha256').update(bytes).digest('hex');
-        if (
-          !bytes.byteLength ||
-          !(await pinSource(db, work, i, sha256, bytes.byteLength, contentType))
-        ) {
+        const pinned =
+          bytes.length &&
+          (await pinSource(
+            db,
+            work,
+            i,
+            sha256,
+            bytes.byteLength,
+            contentType,
+            limits.storageMaxBytes,
+          ));
+        if (pinned === 'STORAGE_CAPACITY') {
+          await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, pinned);
+          return;
+        }
+        if (!pinned) {
           await deferWork(db, work, 'TRANSFERRING', retryMs);
           return;
         }
@@ -145,6 +198,10 @@ async function verifyDelivery(
       objects.push(object);
     }
   } catch (error) {
+    if (error instanceof SourceTooLarge) {
+      await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'TRANSFER_SIZE_LIMIT');
+      return;
+    }
     if (error instanceof SourceGone)
       await withWork(db, work, (tx, node, now) =>
         tx.nodeRun.update({ where: { id: node.id }, data: { sourceExpiresAt: now } }),
