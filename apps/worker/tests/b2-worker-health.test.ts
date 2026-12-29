@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
@@ -43,29 +43,46 @@ const eventually = { timeout: 20_000, interval: 100 };
 it('keeps API health independent but fails the health command without a generation worker', async () => {
   const { env, app, probe, close } = await setup();
   const script = fileURLToPath(new URL('../../../infra/preflight.mjs', import.meta.url));
-  const health = () =>
-    new Promise<number | string>((resolve) => {
-      execFile(
-        process.execPath,
-        [script, 'health'],
-        { env, windowsHide: true, timeout: 20_000 },
-        (error, stdout, stderr) => {
-          if (!error && stdout.includes('"configuration":"ok"')) resolve(0);
-          else if (error?.code === 1 && stderr.includes('/ready/worker')) resolve(1);
-          else resolve('unexpected exit');
-        },
-      );
+  // Check the actual HTTP traffic. A failed spawn or an unrelated configuration
+  // error must not count as the command rejecting a missing generation worker.
+  const responses: string[] = [];
+  app.server.prependListener('request', (req, reply) => {
+    reply.once('finish', () => responses.push(req.url + ' ' + reply.statusCode));
+  });
+  const health = async (ready: boolean) => {
+    responses.length = 0;
+    const cli = spawn(process.execPath, [script, 'health'], {
+      env,
+      windowsHide: true,
+      timeout: 20_000,
+      killSignal: 'SIGKILL',
+      stdio: ['ignore', 'pipe', 'ignore'],
     });
+    let output = '';
+    cli.stdout.on('data', (chunk) => {
+      output += chunk;
+    });
+    const [code, signal] = await once(cli, 'close');
+    expect(cli.killed).toBe(false);
+    expect(signal).toBeNull();
+    expect(responses.sort()).toEqual([
+      '/health 200',
+      '/ready 200',
+      ready ? '/ready/worker 200' : '/ready/worker 503',
+    ]);
+    expect(code).toBe(ready ? 0 : 1);
+    expect(output.includes('"configuration":"ok"')).toBe(ready);
+  };
   let stop;
   try {
     await app.listen({ host: '127.0.0.1', port: testPort });
     expect((await app.inject('/health')).statusCode).toBe(200);
     expect((await app.inject('/ready')).json()).toEqual({ ready: true });
-    expect(await health()).toBe(1);
+    await health(false);
     await probe(false);
     stop = await startWorker(env);
     await vi.waitFor(() => probe(true), eventually);
-    expect(await health()).toBe(0);
+    await health(true);
   } finally {
     await stop?.();
     await close();
