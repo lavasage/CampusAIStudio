@@ -250,6 +250,7 @@ model User {
   createdAt          DateTime                  @default(now())
   tenant             Tenant                    @relation(fields: [tenantId], references: [id])
   sessions           Session[]
+  accountProfile     Account?
   ownedSpaces        Space[]
   previousHandovers  SpaceHandover[]           @relation("previousOwner")
   receivedHandovers  SpaceHandover[]           @relation("newOwner")
@@ -264,6 +265,74 @@ model User {
 
   @@unique([tenantId, account])
   @@unique([tenantId, id])
+}
+
+model Account {
+  id              String            @id @default(cuid())
+  tenantId        String
+  userId          String
+  passwordHash    String
+  securityVersion Int               @default(0)
+  createdAt       DateTime          @default(now())
+  user            User              @relation(fields: [tenantId, userId], references: [tenantId, id])
+  identities      AccountIdentity[]
+
+  @@unique([tenantId, userId])
+  @@unique([tenantId, id])
+}
+
+model AccountIdentity {
+  id          String   @id @default(cuid())
+  tenantId    String
+  accountId   String
+  channel     String
+  contactHash String   @db.Char(64)
+  masked      String
+  verifiedAt  DateTime @default(now())
+  account     Account  @relation(fields: [tenantId, accountId], references: [tenantId, id])
+
+  @@unique([tenantId, contactHash])
+  @@unique([tenantId, accountId, channel])
+}
+
+model VerificationChallenge {
+  tenantId    String
+  contactHash String    @db.Char(64)
+  purpose     String
+  subject     String
+  nonce       String
+  digest      String    @db.Char(64)
+  attempts    Int       @default(0)
+  sent        Boolean   @default(false)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+
+  @@id([tenantId, contactHash, purpose, subject])
+  @@index([expiresAt])
+}
+
+model SecurityBucket {
+  tenantId    String
+  bucket      String
+  windowStart DateTime
+  used        Int
+
+  @@id([tenantId, bucket])
+}
+
+model VerificationStat {
+  tenantId       String
+  channel        String
+  day            String
+  simulated      Boolean
+  requested      Int     @default(0)
+  sent           Int     @default(0)
+  providerErrors Int     @default(0)
+  timeouts       Int     @default(0)
+  throttled      Int     @default(0)
+  costMicros     BigInt  @default(0)
+
+  @@id([tenantId, channel, day, simulated])
 }
 
 model Session {
