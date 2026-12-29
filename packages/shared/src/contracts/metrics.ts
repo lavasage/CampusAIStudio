@@ -46,6 +46,8 @@ export const SharedAssetsSchema = z.array(
   z
     .object({
       id: z.string(),
+      createdAt: z.string().datetime().optional(),
+      retainUntil: z.string().datetime().optional(),
       contentType: z.string(),
       byteLength: decimal,
       author: z.string(),

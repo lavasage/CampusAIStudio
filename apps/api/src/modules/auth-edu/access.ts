@@ -1,3 +1,4 @@
+import { sharedMediaFor } from './media.js';
 import { Prisma } from '@prisma/client';
 import { RunViewSchema, SpaceViewSchema, type SessionUser } from '@campus-ai/shared';
 import type { Action, Resource, RolePolicy } from './ability.js';
@@ -181,9 +182,7 @@ export async function readableAsset(
       : Prisma.empty;
   const access =
     actor.role === 'STUDENT'
-      ? Prisma.sql`(${runReadScope(actor)} OR (s.status='ACTIVE' AND r."accountingFinalized" AND n."isActiveAttempt" AND n.status='SUCCEEDED' AND n."accountingFinalized"
-  AND EXISTS(SELECT 1 FROM "SpaceMember" m WHERE m."tenantId"=r."tenantId" AND m."spaceId"=s.id AND m."userId"=${actor.userId} AND m.status='ACTIVE' AND (
-   (s.type='PROJECT' AND a."sharedScope"='PROJECT') OR (a."sharedScope"='GROUP' AND a."sharedGroupId"=m."groupId")))))`
+      ? Prisma.sql`(${runReadScope(actor)} OR ${sharedMediaFor(actor.userId)})`
       : runReadScope(actor);
   const [asset] = await db.$queryRaw<
     { objectKey: string; contentType: string; byteLength: bigint; sha256: string }[]

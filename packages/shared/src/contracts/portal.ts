@@ -14,6 +14,8 @@ export const RunStatusSchema = z.enum([
 ]);
 export const DeliverableSchema = z.object({
   id,
+  createdAt: z.string().datetime().optional(),
+  retainUntil: z.string().datetime().optional(),
   contentType: z.string(),
   byteLength: z.string().regex(/^\d+$/),
 });
