@@ -85,7 +85,12 @@ import {
   type Page,
 } from './prototype-views.js';
 
-type Callbacks = { logout: () => void; expired: () => void; theme: () => void };
+type Callbacks = {
+  logout: () => void;
+  expired: () => void;
+  theme: () => void;
+  onAccountHost?: (host: HTMLElement | null) => void;
+};
 export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: Callbacks) {
   if (user.role === 'PLATFORM_OPS') throw Error('CAMPUS_REQUIRED');
   const role = user.role,
@@ -235,6 +240,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       studio: 'studio',
       tasks: 'task',
       gallery: 'gallery',
+      account: 'lock',
     };
     $('nav').innerHTML = menus[role]
       .map(
@@ -326,6 +332,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     if (user.role === 'STUDENT' && state.page === 'detail' && view.s?.status === 'ACTIVE')
       main.insertAdjacentHTML('beforeend', view.v.btn(c.exit, 'leave', '', 'ghost small'));
+    callbacks.onAccountHost?.(
+      state.page === 'account' ? root.querySelector<HTMLElement>('#student-account-host') : null,
+    );
     if (state.page === 'studio') {
       if (fit) canvas.fit();
       else canvas.draw();
@@ -1040,7 +1049,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const { v } = view;
     modal(
       c.createAccount,
-      input('accountName', c.accountName, 'text', '', 'maxlength="128" autocomplete="off"') +
+      '<p class="field-hint">' +
+        esc(c.createAccountStaffOnlyHint) +
+        '</p>' +
+        input('accountName', c.accountName, 'text', '', 'maxlength="128" autocomplete="off"') +
         input(
           'accountDisplayName',
           c.accountDisplayName,
@@ -1053,11 +1065,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           v.sel(
             'accountRole',
             [
-              ['STUDENT', COPY.roles.STUDENT],
               ['TEACHER', COPY.roles.TEACHER],
               ['TA', COPY.roles.TA],
             ],
-            'STUDENT',
+            'TEACHER',
           ),
         ) +
         input(
@@ -1897,6 +1908,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   signal.addEventListener(
     'abort',
     () => {
+      callbacks.onAccountHost?.(null);
       themeObserver.disconnect();
       for (const timer of polls.values()) clearTimeout(timer);
       polls.clear();

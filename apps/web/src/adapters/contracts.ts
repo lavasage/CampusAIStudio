@@ -208,7 +208,7 @@ export const HealthStatusSchema = HealthResponseSchema.extend({
   aiGatewayProvider: baseString.trim().min(1),
 }).passthrough();
 
-export const ManagedAccountRoleSchema = RoleSchema.extract(['TEACHER', 'TA', 'STUDENT'] as const);
+export const ManagedAccountRoleSchema = RoleSchema.extract(['TEACHER', 'TA'] as const);
 
 export const AccountItemSchema = TeacherOptionsSchema.element
   .extend({

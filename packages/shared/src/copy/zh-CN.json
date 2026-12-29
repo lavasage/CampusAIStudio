@@ -27,7 +27,7 @@
     "profiles": {
       "STUDENT": {
         "hint": "学习课程，提交作品",
-        "intro": "使用学号登录，进入课程与创作空间。"
+        "intro": "使用手机号或邮箱登录，进入课程与创作空间。"
       },
       "TEACHER": {
         "hint": "发布任务，指导创作",
@@ -47,9 +47,9 @@
     },
     "identifiers": {
       "student": {
-        "label": "学号",
-        "placeholder": "请输入学号",
-        "required": "请输入学号。"
+        "label": "手机号 / 邮箱",
+        "placeholder": "请输入手机号或邮箱",
+        "required": "请输入手机号或邮箱。"
       },
       "staff": {
         "label": "工号",
@@ -86,6 +86,39 @@
     },
     "submit": "登录",
     "submitting": "正在登录…",
+    "registerLink": "学生自主注册",
+    "forgotLink": "忘记密码",
+    "backToLogin": "返回登录",
+    "registerTitle": "学生账号注册",
+    "registerIntro": "使用手机号或邮箱注册个人账号，仅用于普通学生身份。",
+    "registerSubmit": "完成注册",
+    "registering": "正在注册…",
+    "resetTitle": "找回密码",
+    "resetIntro": "通过已绑定的手机号或邮箱验证码重置密码，重置后所有旧会话将立即失效。",
+    "resetSubmit": "重置密码",
+    "resetting": "正在重置…",
+    "resetSuccess": "密码已重置，所有旧会话已失效，请使用新密码登录。",
+    "contactLabel": "手机号或邮箱",
+    "contactPlaceholder": "请输入手机号或邮箱",
+    "contactInvalid": "请输入有效的手机号或邮箱地址。",
+    "channelDetected": {
+      "SMS": "将发送短信验证码",
+      "EMAIL": "将发送邮箱验证码"
+    },
+    "codeLabel": "验证码",
+    "codePlaceholder": "请输入收到的验证码",
+    "codeRequired": "请输入验证码。",
+    "sendCode": "获取验证码",
+    "sendingCode": "发送中…",
+    "resendWait": "{seconds} 秒后重发",
+    "codeSent": "验证码已发送，请注意查收。",
+    "newPasswordLabel": "设置密码（至少 12 位）",
+    "newPasswordPlaceholder": "请输入至少 12 位密码",
+    "confirmPasswordLabel": "确认密码",
+    "confirmPasswordPlaceholder": "请再次输入密码",
+    "passwordMinLength": "密码长度至少需要 12 个字符。",
+    "passwordMismatch": "两次输入的密码不一致。",
+    "pendingInviteNotice": "已暂存课程/项目邀请，完成登录与身份核验后将继续加入。",
     "demo": {
       "fill": "填入{role}演示账号"
     },
@@ -104,8 +137,8 @@
   },
   "errors": {
     "login": {
-      "invalidRequest": "登录信息格式有误，请核对学校编码、学号或工号后重试。",
-      "invalidCredentials": "账号或密码错误，请核对学校编码和登录信息后重试。",
+      "invalidRequest": "登录信息格式有误，请核对账号与密码后重试。",
+      "invalidCredentials": "账号或密码错误，请核对登录信息后重试。",
       "accountDisabled": "账号已停用或已退课，请联系学校管理员。",
       "endpointUnavailable": "登录接口尚未开通，请稍后重试或联系学校管理员。",
       "rateLimited": "登录尝试过于频繁，请稍后再试。",
@@ -157,7 +190,16 @@
       "ALREADY_SUBMITTED": "该作业已提交，无需重复提交。",
       "MANUAL_SUBMISSION_DISABLED": "该作业采用自动提交模式，无需手动提交。",
       "ASSISTANT_NOT_FOUND": "未找到对应助教账号，请核对工号后重试。",
-      "POLICY_VERSION_CONFLICT": "学期策略版本已更新，请刷新后重新编辑。"
+      "POLICY_VERSION_CONFLICT": "学期策略版本已更新，请刷新后重新编辑。",
+      "INVALID_CODE": "验证码错误或已过期，请重新获取。",
+      "CODE_EXPIRED": "验证码已过期，请重新获取。",
+      "CODE_REQUIRED": "请输入有效验证码。",
+      "RATE_LIMITED": "操作过于频繁，请稍后再试。",
+      "CONTACT_EXISTS": "该手机号或邮箱已被注册或绑定。",
+      "CONTACT_NOT_FOUND": "未找到该绑定联系方式，请核对后重试。",
+      "CHANNEL_DISABLED": "当前验证渠道未启用，请改用其他渠道或联系管理员。",
+      "IDENTITY_CONFLICT": "该学号存在身份冲突，已转入人工核查。",
+      "IDENTITY_ALREADY_VERIFIED": "您的学生身份已完成核验，无需重复提交。"
     }
   },
   "ops": {
@@ -165,7 +207,7 @@
     "title": "运维控制台",
     "login": "运维登录",
     "account": "运维账号",
-    "accountHint": "工号或学校编码/工号",
+    "accountHint": "请输入运维工号",
     "password": "密码",
     "overview": "学校运行概览",
     "term": "学期",
@@ -742,7 +784,83 @@
     "policyStagesLabel": "每行一条：阶段名: 模型ID1, 模型ID2",
     "policyStagesPlaceholder": "例如：草稿阶段: seedream-5.5, seedance-2.0-mini",
     "policyStagesInvalid": "阶段白名单格式有误，请使用“阶段名: 模型ID1, 模型ID2”。",
-    "policySaved": "学期策略已更新"
+    "policySaved": "学期策略已更新",
+    "createAccountStaffOnlyHint": "此处仅创建教师与助教账号；学生请通过手机号或邮箱自主注册，管理员可在列表中停用或恢复学生账号。",
+    "studentAccountNav": "安全与身份",
+    "studentGate": {
+      "checkingIdentity": "正在检查学生学籍核验状态…",
+      "identityLoadFailed": "暂时无法读取学籍核验状态，请重试。",
+      "tabIdentity": "学生身份绑定",
+      "tabSecurity": "账号与安全",
+      "title": "完成学生身份绑定",
+      "subtitle": "个人账号已登录，绑定并核验校内学籍后即可进入课程与创作空间；未完成时下次登录可继续。",
+      "studentNumberLabel": "学号",
+      "studentNumberPlaceholder": "请输入校内学号",
+      "studentNumberInvalid": "请输入 2–24 位有效学号（仅支持字母、数字、下划线或连字符）。",
+      "nameLabel": "姓名",
+      "namePlaceholder": "请输入真实姓名",
+      "nameInvalid": "请输入 1–25 位有效姓名。",
+      "submitIdentity": "提交身份核验",
+      "submittingIdentity": "正在提交…",
+      "resubmitIdentity": "修改并重新提交",
+      "refreshStatus": "刷新核验状态",
+      "submittedInfo": "已提交信息",
+      "statusLabel": "当前核验状态",
+      "reasonLabel": "说明",
+      "statuses": {
+        "UNBOUND": "未绑定",
+        "PENDING": "待核验",
+        "VERIFIED": "已核验",
+        "REJECTED": "核验未通过",
+        "CONFLICT": "身份冲突待处理"
+      },
+      "statusDescriptions": {
+        "UNBOUND": "请填写您的校内学号与姓名以发起首次学籍核验，核验通过后全校课程长期复用。",
+        "PENDING": "身份申请已提交，等待授权教师或学院管理员核验；核验通过后刷新即可进入全部授权课程。",
+        "VERIFIED": "您的学籍身份已通过核验，后续加入新课程无需重复验证。",
+        "REJECTED": "上次提交的学籍信息未通过核验，请核对原因后修改重新提交。",
+        "CONFLICT": "该学号存在身份冲突，已转入人工核查，系统不会覆盖已有正式身份；如有填错可修改后重新提交或联系教师核实。"
+      },
+      "pendingInviteTitle": "待处理邀请",
+      "pendingInviteCode": "已保存邀请凭证：{code}",
+      "pendingInviteHint": "邀请记录已安全保留，完成身份核验后可在邀请功能开放时直接继续加入。"
+    },
+    "security": {
+      "title": "账号与安全",
+      "loading": "正在读取安全配置…",
+      "loadFailed": "暂时无法读取账号安全信息，请刷新重试。",
+      "refresh": "刷新安全信息",
+      "contactsTitle": "已绑定联系方式",
+      "noContacts": "尚未绑定手机或邮箱。",
+      "channelLabels": {
+        "SMS": "手机号",
+        "EMAIL": "邮箱"
+      },
+      "channelsStatusTitle": "验证码渠道状态",
+      "channelAvailable": "可用",
+      "channelUnavailable": "未开通",
+      "simulatedBanner": "当前验证码服务处于测试模拟模式，非真实短信或邮件通道。",
+      "addContactTitle": "新增备用联系方式",
+      "addContactHint": "绑定第二种联系方式作为备用找回与验证渠道。",
+      "addContactSubmit": "绑定备用联系方式",
+      "addContactSuccess": "备用联系方式已绑定。",
+      "replaceContactTitle": "更换已绑定联系方式",
+      "replaceContactHint": "须先验证原有可信联系方式，再验证新的手机号或邮箱。",
+      "oldContactLabel": "原有联系方式（完整手机号或邮箱）",
+      "oldContactPlaceholder": "请输入当前已绑定的完整手机号或邮箱",
+      "oldCodeLabel": "原联系方式验证码",
+      "newContactLabel": "新联系方式（手机号或邮箱）",
+      "newContactPlaceholder": "请输入要更换的新手机号或邮箱",
+      "newCodeLabel": "新联系方式验证码",
+      "replaceContactSubmit": "确认更换联系方式",
+      "replaceContactSuccess": "联系方式已更换。",
+      "changePasswordTitle": "修改登录密码",
+      "changePasswordHint": "通过已绑定手机号或邮箱验证码修改密码，成功后所有在线会话将立即撤销并需重新登录。",
+      "changePasswordContactLabel": "接收验证码的已绑定联系方式",
+      "changePasswordSubmit": "确认修改密码",
+      "changePasswordSuccess": "密码已修改，旧会话已撤销，请使用新密码重新登录。",
+      "submitting": "正在提交…"
+    }
   },
   "prototype": {
     "业务导航": "业务导航",

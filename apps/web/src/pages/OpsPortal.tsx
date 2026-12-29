@@ -4,7 +4,6 @@ import {
   copyLabel,
   formatCopy,
   LoginResponseSchema,
-  OpsLoginRequestSchema,
   OpenTicketSchema,
   OpsOverviewSchema,
   TicketDetailSchema,
@@ -16,6 +15,7 @@ import {
   type PatrolStatus,
   type TicketDetail,
 } from '@campus-ai/shared';
+import { SingleSchoolLoginSchema } from '../adapters/auth-contracts.js';
 import { api, errorText, RequestError, segment } from '../adapters/http.js';
 import './ops.css';
 const c = COPY.ops;
@@ -28,11 +28,8 @@ export function OpsLogin({ onAuthenticated }: { onAuthenticated: (user: SessionU
     e.preventDefault();
     if (busy) return;
     const data = new FormData(e.currentTarget);
-    const identifier = String(data.get('account')).trim(),
-      split = identifier.indexOf('/');
-    const request = OpsLoginRequestSchema.safeParse({
-      ...(split >= 0 && { tenantCode: identifier.slice(0, split) }),
-      account: identifier.slice(split + 1),
+    const request = SingleSchoolLoginSchema.safeParse({
+      account: String(data.get('account') ?? '').trim(),
       password: data.get('password'),
     });
     if (!request.success) {
