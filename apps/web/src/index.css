@@ -369,6 +369,66 @@ input:focus-visible {
   border-radius: 7px;
   background: var(--error-bg);
 }
+.login-notice {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--wash);
+  color: var(--ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.field-channel-hint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.otp-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  min-width: 0;
+}
+.otp-row input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.otp-button {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--input);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.otp-button:not(:disabled):hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.auth-mode-links {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.text-link-button {
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.text-link-button:hover {
+  text-decoration: underline;
+}
 .primary-button {
   width: 100%;
   min-height: 44px;
@@ -524,5 +584,22 @@ input:focus-visible {
   .demo-action {
     margin-top: 13px;
     padding-top: 7px;
+  }
+}
+
+@media (max-width: 420px) {
+  .otp-row {
+    flex-wrap: wrap;
+  }
+  .otp-button {
+    width: 100%;
+    min-height: 40px;
+  }
+  .brand-logo {
+    max-width: 140px;
+    height: 24px;
+  }
+  .brand strong {
+    font-size: 14px;
   }
 }

@@ -10,14 +10,26 @@ import {
   resolveBrandTitle,
   type BrandConfig,
 } from './brand.js';
+import type { StudentIdentityView } from './adapters/auth-contracts.js';
+import { RequestError } from './adapters/http.js';
+import { fetchStudentIdentity } from './auth-actions.js';
+import { captureInviteFromLocation } from './invite-context.js';
 import { Icon } from './components/Icon.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { OpsLogin, OpsConsole } from './pages/OpsPortal.js';
+import { StudentGate } from './pages/StudentGate.js';
 const CampusWorkspace = lazy(() =>
   import('./pages/CampusWorkspace.js').then((m) => ({ default: m.CampusWorkspace })),
 );
 
 const schoolLogo = new URL('./assets/bfa-logo-horizontal.png', import.meta.url).href;
+
+type StudentGateState =
+  | { phase: 'idle' }
+  | { phase: 'checking' }
+  | { phase: 'error'; message: string }
+  | { phase: 'verified'; identity: StudentIdentityView | null }
+  | { phase: 'gated'; identity: StudentIdentityView };
 
 export function App() {
   const path = location.pathname;
@@ -26,6 +38,8 @@ export function App() {
   const [attempt, setAttempt] = useState(0);
   const [logout, setLogout] = useState<'idle' | 'pending' | 'failed'>('idle');
   const [brand, setBrand] = useState<BrandConfig>(() => loadBrandConfig());
+  const [studentGate, setStudentGate] = useState<StudentGateState>({ phase: 'idle' });
+  const [identityAttempt, setIdentityAttempt] = useState(0);
   const key = ops ? 'ops_theme' : 'campus_theme';
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
@@ -39,6 +53,11 @@ export function App() {
     }
     return ops ? 'dark' : 'light';
   });
+
+  useEffect(() => {
+    captureInviteFromLocation();
+  }, []);
+
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
@@ -72,23 +91,66 @@ export function App() {
     });
     return () => controller.abort();
   }, [attempt]);
+
   const user = session.phase === 'authenticated' ? session.user : null;
   const route = portalRoute(path, user);
   const ready = session.phase === 'guest' || session.phase === 'authenticated';
+
+  useEffect(() => {
+    if (!ready || route.page !== 'campus' || !user || user.role !== 'STUDENT') {
+      setStudentGate({ phase: 'idle' });
+      return;
+    }
+    const controller = new AbortController();
+    setStudentGate((prev) => (prev.phase === 'gated' ? prev : { phase: 'checking' }));
+    void fetchStudentIdentity(controller.signal)
+      .then(({ identity, unsupported }) => {
+        if (controller.signal.aborted) return;
+        if (unsupported || identity?.status === 'VERIFIED') {
+          setStudentGate({ phase: 'verified', identity });
+        } else if (identity) {
+          setStudentGate({ phase: 'gated', identity });
+        } else {
+          setStudentGate({
+            phase: 'error',
+            message: COPY.campus.studentGate.identityLoadFailed,
+          });
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        if (
+          err instanceof RequestError &&
+          (err.status === 401 || err.code === 'ACCOUNT_DISABLED')
+        ) {
+          setSession({ phase: 'checking' });
+          setAttempt((n) => n + 1);
+          return;
+        }
+        setStudentGate({
+          phase: 'error',
+          message: COPY.campus.studentGate.identityLoadFailed,
+        });
+      });
+    return () => controller.abort();
+  }, [ready, route.page, user, identityAttempt]);
+
   useEffect(() => {
     if (ready && route.redirect) location.replace(route.redirect);
   }, [ready, route.redirect]);
   useEffect(() => {
     document.title = resolveBrandTitle(brand, { ops, path });
   }, [brand, ops, path]);
-  function authenticated(user: SessionUser) {
-    setSession({ phase: 'authenticated', user });
+
+  function authenticated(nextUser: SessionUser) {
+    setSession({ phase: 'authenticated', user: nextUser });
   }
   async function signOut() {
     if (logout === 'pending') return;
     setLogout('pending');
     if (await endSession()) {
       setLogout('idle');
+      setStudentGate({ phase: 'idle' });
       setSession({ phase: 'guest' });
     } else setLogout('failed');
   }
@@ -159,13 +221,81 @@ export function App() {
         )}
       </div>
     );
-  if (ready && route.page === 'campus' && user)
+  const frameStyle = brand.backgroundUrl
+    ? {
+        backgroundImage: `linear-gradient(180deg, var(--sky), transparent 24%), var(--veil), url("${brand.backgroundUrl}")`,
+      }
+    : undefined;
+  if (ready && route.page === 'campus' && user) {
+    if (user.role === 'STUDENT') {
+      if (studentGate.phase === 'idle' || studentGate.phase === 'checking') {
+        return (
+          <div className="app-frame" style={frameStyle}>
+            <main className="login-stage">
+              <section className="login-panel session-panel" role="status">
+                <p>{COPY.campus.studentGate.checkingIdentity}</p>
+              </section>
+            </main>
+          </div>
+        );
+      }
+      if (studentGate.phase === 'error') {
+        return (
+          <div className="app-frame" style={frameStyle}>
+            <main className="login-stage">
+              <section className="login-panel session-panel" role="alert">
+                <p>{studentGate.message}</p>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => setIdentityAttempt((n) => n + 1)}
+                >
+                  {COPY.login.session.retry}
+                </button>
+                <div className="auth-mode-links">
+                  <button type="button" className="text-link-button" onClick={signOut}>
+                    {COPY.login.session.logout}
+                  </button>
+                </div>
+              </section>
+            </main>
+          </div>
+        );
+      }
+      if (studentGate.phase === 'gated') {
+        return (
+          <>
+            {logoutError}
+            <StudentGate
+              user={user}
+              brand={brand}
+              defaultLogo={schoolLogo}
+              identity={studentGate.identity}
+              refreshing={false}
+              themeNext={next}
+              onToggleTheme={() => setTheme(next)}
+              onRefreshIdentity={() => setIdentityAttempt((n) => n + 1)}
+              onIdentityUpdated={(nextIdentity) => {
+                if (nextIdentity.status === 'VERIFIED') {
+                  setStudentGate({ phase: 'verified', identity: nextIdentity });
+                } else {
+                  setStudentGate({ phase: 'gated', identity: nextIdentity });
+                }
+              }}
+              onLogout={signOut}
+              onExpired={restore}
+            />
+          </>
+        );
+      }
+    }
     return (
       <>
         {logoutError}
         <Suspense fallback={waiting}>
           <CampusWorkspace
             user={user}
+            studentIdentity={studentGate.phase === 'verified' ? studentGate.identity : null}
             onLogout={signOut}
             onExpired={restore}
             onTheme={() => setTheme(next)}
@@ -173,11 +303,7 @@ export function App() {
         </Suspense>
       </>
     );
-  const frameStyle = brand.backgroundUrl
-    ? {
-        backgroundImage: `linear-gradient(180deg, var(--sky), transparent 24%), var(--veil), url("${brand.backgroundUrl}")`,
-      }
-    : undefined;
+  }
   return (
     <div className="app-frame" style={frameStyle}>
       <header className="app-bar">

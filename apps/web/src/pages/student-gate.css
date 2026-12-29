@@ -1,0 +1,365 @@
+.student-gate {
+  min-height: 100dvh;
+  background: var(--shell, #f2f4f7);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  overflow-x: clip;
+}
+html[data-theme='dark'] .student-gate {
+  background: #0f1115;
+}
+.gate-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px clamp(12px, 3vw, 32px);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.gate-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.gate-logo {
+  height: 30px;
+  width: auto;
+  max-width: 140px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.gate-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.gate-brand-text strong {
+  font-size: 15px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.gate-brand-text span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.gate-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.gate-user {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.gate-main {
+  width: min(100%, 960px);
+  margin: 0 auto;
+  padding: clamp(14px, 3vw, 28px) clamp(12px, 3vw, 24px) 36px;
+  display: grid;
+  gap: 14px;
+}
+.gate-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.gate-tabs button {
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.gate-tabs button.on {
+  color: var(--ink);
+  border-bottom-color: var(--red);
+}
+.gate-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gate-card-head h1 {
+  font-size: clamp(19px, 2.5vw, 24px);
+  font-weight: 650;
+  margin: 0 0 4px;
+}
+.gate-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 10px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--input);
+}
+.gate-summary dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.gate-summary dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.gate-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.gate-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+/* Shared AccountSecurityPanel styles (works inside both StudentGate and CampusWorkspace) */
+.security-panel {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.security-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.security-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+.sec-card {
+  padding: clamp(14px, 2vw, 20px);
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-width: 0;
+}
+.sec-card h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.sec-muted {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.sec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 14px;
+}
+.sec-field {
+  display: grid;
+  gap: 5px;
+  margin: 10px 0;
+  font-size: 13px;
+  min-width: 0;
+}
+.sec-field > span {
+  font-weight: 600;
+}
+.sec-field small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.sec-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--input);
+  color: var(--ink);
+  font: inherit;
+}
+.code-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  min-width: 0;
+}
+.code-input-row input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.code-input-row button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.sec-primary,
+.sec-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 13px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  max-width: 100%;
+}
+.sec-primary {
+  background: var(--red);
+  color: #fff;
+  border: 1px solid var(--red);
+}
+.sec-ghost {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.sec-ghost svg {
+  width: 15px;
+  height: 15px;
+}
+.sec-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--input);
+}
+.sec-pill.good {
+  color: #067647;
+  border-color: #abefc6;
+  background: #ecfdf3;
+}
+.sec-pill.warn {
+  color: #b54708;
+  border-color: #fedf89;
+  background: #fffaeb;
+}
+.sec-pill.err {
+  color: #b42318;
+  border-color: #fecdca;
+  background: #fef3f2;
+}
+html[data-theme='dark'] .sec-pill.good {
+  color: #83d9ae;
+  border-color: #2f5e4b;
+  background: #1b302a;
+}
+html[data-theme='dark'] .sec-pill.warn {
+  color: #efc385;
+  border-color: #7c5828;
+  background: #392e21;
+}
+html[data-theme='dark'] .sec-pill.err {
+  color: #ffa0a3;
+  border-color: #7a2d36;
+  background: #3a232a;
+}
+.sec-banner {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  display: grid;
+  gap: 3px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.sec-banner.warn {
+  border-color: #d97706;
+  color: #b54708;
+  background: #fffaeb;
+}
+.sec-banner.err {
+  border-color: var(--error-ink, #b42318);
+  color: var(--error-ink, #b42318);
+  background: var(--error-bg, #fef3f2);
+}
+.sec-banner.ok {
+  border-color: #15803d;
+  color: #067647;
+  background: #ecfdf3;
+}
+.sec-banner.info {
+  border-color: var(--line);
+  color: var(--ink);
+}
+html[data-theme='dark'] .sec-banner.warn {
+  color: #efc385;
+  background: #392e21;
+  border-color: #7c5828;
+}
+html[data-theme='dark'] .sec-banner.ok {
+  color: #83d9ae;
+  background: #1b302a;
+  border-color: #2f5e4b;
+}
+.sec-contact-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 12px;
+  display: grid;
+  gap: 8px;
+}
+.sec-contact-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sec-channels {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sec-retry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.student-account-view {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .code-input-row {
+    flex-wrap: wrap;
+  }
+  .code-input-row button {
+    width: 100%;
+  }
+  .sec-field input {
+    font-size: 16px;
+  }
+  .gate-actions button {
+    width: 100%;
+  }
+}

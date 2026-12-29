@@ -39,7 +39,7 @@ export const menus = {
   SCHOOL_ADMIN: ['home', 'spaces', 'members', 'accounts', 'wallet', 'handover', 'ledger', 'brand'],
   TEACHER: ['home', 'spaces', 'members', 'reviews', 'studio', 'tasks', 'ledger'],
   TA: ['home', 'spaces', 'members'],
-  STUDENT: ['home', 'spaces', 'studio', 'tasks', 'gallery', 'reviews', 'ledger'],
+  STUDENT: ['home', 'spaces', 'studio', 'tasks', 'gallery', 'reviews', 'ledger', 'account'],
 } as const;
 export type CampusRole = keyof typeof menus;
 const ledgerReasons = new Map<string, Readonly<Record<string, string>>>(
@@ -58,6 +58,7 @@ export const menuLabels = {
   studio: c.studio,
   tasks: c.tasks,
   gallery: c.gallery,
+  account: c.studentAccountNav,
   detail: c.detail,
   task: c.task,
 };
@@ -1521,6 +1522,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
               '</div>',
           )
         );
+      case 'account':
+        return heading(c.studentAccountNav) + '<div id="student-account-host"></div>';
       case 'handover':
         return (
           heading(c.handover) +

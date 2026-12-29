@@ -379,4 +379,8 @@ it('exposes TA management and progress export only to the responsible teacher, a
   expect(adminWallet).toContain('data-a="rejectSupplement" data-v="sup-pending"');
   expect(adminWallet).toContain(c.pendingStatus.REJECTED);
   expect(adminWallet).toContain('data-a="editPolicy"');
+
+  const studentAccount = presentation(student, state('account'), richData).page();
+  expect(studentAccount).toContain('id="student-account-host"');
+  expect(studentAccount).toContain(c.studentAccountNav);
 });

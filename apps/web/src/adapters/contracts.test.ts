@@ -281,6 +281,7 @@ describe('incremental frontend zod contracts', () => {
     expect(CreateAccountSchema.safeParse({ ...validCreate, password: 'short' }).success).toBe(
       false,
     );
+    expect(CreateAccountSchema.safeParse({ ...validCreate, role: 'STUDENT' }).success).toBe(false);
     expect(CreateAccountSchema.safeParse({ ...validCreate, role: 'SCHOOL_ADMIN' }).success).toBe(
       false,
     );
