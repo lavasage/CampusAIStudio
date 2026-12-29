@@ -270,6 +270,15 @@ it('preserves a verified identifier, account, roster and previous review through
     approve: true,
   });
   const { userId } = (await ok(a, '/auth/me')).user;
+  expect(await ok(s.admin, '/accounts')).toContainEqual({
+    id: userId,
+    account: n,
+    role: 'STUDENT',
+    displayName: 'Rei',
+    status: 'ACTIVE',
+    provisioned: true,
+    verified: true,
+  });
   const path = '/accounts/' + userId + '/student-name',
     change = { previous: 'Rei', name: 'Ray', reason: 'Official record checked' };
   await ok(s.teacher, path, change, 403);

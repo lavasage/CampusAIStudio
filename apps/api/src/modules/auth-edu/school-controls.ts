@@ -108,7 +108,7 @@ export function registerSchoolControls(
         .map(({ passwordHash, accountProfile, identityClaims, ...user }) =>
           AccountSummarySchema.parse({
             ...user,
-            verified: identityClaims.length === 1,
+            ...(user.role === 'STUDENT' && identityClaims.length === 1 ? { verified: true } : {}),
             provisioned: !!accountProfile || passwordHash !== 'UNPROVISIONED',
           }),
         );
