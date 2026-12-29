@@ -1,0 +1,603 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// 租户 / 学校
+model Tenant {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  createdAt DateTime @default(now())
+
+  semesters       SemesterBudget[]
+  spaces          Space[]
+  users           User[]
+  auditLogs       AuditLog[]
+  ledgerEntries   WalletLedgerEntry[]
+  outbox          TransactionalOutbox[]
+  reconciliations ReconciliationRun[]
+  alerts          ReconciliationAlert[]
+  patrolLeases    PatrolLease[]
+}
+
+/// 学期总池（整型点数，1 元 = 100 点）
+model SemesterBudget {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  termCode           String
+  totalPoolPoints    BigInt
+  regularAvailPoints BigInt
+  reserveAvailPoints BigInt
+  isPausedByAdmin    Boolean  @default(false)
+  version            Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  tenant        Tenant              @relation(fields: [tenantId], references: [id])
+  spaces        Space[]
+  ledgerEntries WalletLedgerEntry[]
+
+  @@unique([tenantId, termCode])
+  @@unique([tenantId, id])
+}
+
+enum SpaceType {
+  COURSE
+  PROJECT
+}
+
+enum SpaceStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+/// 课程或项目空间（强租户与空间隔离）
+model Space {
+  id            String      @id @default(cuid())
+  tenantId      String
+  semesterId    String
+  ownerId       String?
+  type          SpaceType
+  status        SpaceStatus @default(ACTIVE)
+  name          String
+  budgetPoints  BigInt      @default(0)
+  frozenPoints  BigInt      @default(0)
+  settledPoints BigInt      @default(0)
+  version       Int         @default(0)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  tenant        Tenant                    @relation(fields: [tenantId], references: [id])
+  semester      SemesterBudget            @relation(fields: [tenantId, semesterId], references: [tenantId, id])
+  owner         User?                     @relation(fields: [tenantId, ownerId], references: [tenantId, id], onDelete: Restrict)
+  tasks         GenerationTask[]
+  balance       SpaceBalance?
+  members       SpaceMember[]
+  handovers     SpaceHandover[]
+  assignments   Assignment[]
+  supplements   BudgetSupplementRequest[]
+  ledgerEntries WalletLedgerEntry[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, semesterId])
+}
+
+enum TaskStatus {
+  QUEUED
+  RUNNING
+  TRANSFERRING
+  SUCCEEDED
+  PARTIAL_SUCCEEDED
+  FAILED
+  CANCELLED
+  UNKNOWN_TIMEOUT
+}
+
+/// 生成任务表（唯一幂等约束防重复扣费；外部 AI API 严禁在事务内调用）
+model GenerationTask {
+  id             String     @id @default(cuid())
+  tenantId       String
+  spaceId        String
+  studentId      String
+  idempotencyKey String
+  status         TaskStatus @default(QUEUED)
+  frozenPoints   Int
+  settledPoints  Int        @default(0)
+  releasedPoints Int        @default(0)
+  upstreamTaskId String?
+  enqueuedAt     DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  space Space @relation(fields: [tenantId, spaceId], references: [tenantId, id])
+  alerts ReconciliationAlert[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, spaceId, studentId, idempotencyKey])
+  @@index([tenantId, studentId, status])
+  @@index([status, enqueuedAt])
+}
+
+/// 只追加审计与资金台账（业务层严禁 UPDATE/DELETE）
+model WalletLedgerEntry {
+  id                   BigInt              @id @default(autoincrement())
+  tenantId             String
+  spaceId              String?
+  actorId              String
+  targetStudent        String?
+  taskId               String?
+  eventType            String
+  deltaPoints          Int
+  reason               String
+  approver             String?
+  traceId              String?
+  reversalOfEntryId    BigInt?
+  availableAfterPoints BigInt?
+  nodeRunId            String?
+  semesterId           String?
+  nodeRun              NodeRun?            @relation(fields: [tenantId, nodeRunId], references: [tenantId, id], onDelete: Restrict)
+  semester             SemesterBudget?     @relation(fields: [tenantId, semesterId], references: [tenantId, id], onDelete: Restrict)
+  operationKey         String?
+  tenant               Tenant              @relation(fields: [tenantId], references: [id])
+  space                Space?              @relation(fields: [tenantId, spaceId], references: [tenantId, id], onDelete: Restrict)
+  reversalOf           WalletLedgerEntry?  @relation("entryReversals", fields: [tenantId, reversalOfEntryId], references: [tenantId, id], onDelete: Restrict)
+  reversals            WalletLedgerEntry[] @relation("entryReversals")
+  reversalOperations   LedgerReversal[]
+  createdAt            DateTime            @default(now())
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, operationKey])
+  @@index([tenantId, spaceId, createdAt])
+  @@index([tenantId, taskId])
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  DEAD_LETTER
+}
+
+/// Transactional Outbox：保证数据库建单/预扣与 BullMQ 投递原子一致
+model TransactionalOutbox {
+  id             String       @id @default(cuid())
+  tenantId       String
+  aggregateType  String
+  aggregateId    String
+  eventType      String
+  payloadJson    Json
+  status         OutboxStatus @default(PENDING)
+  attempts       Int          @default(0)
+  availableAt    DateTime     @default(dbgenerated("timezone('UTC'::text, now())"))
+  publishedAt    DateTime?
+  lastError      String?
+  traceId        String?
+  leaseOwner     String?
+  leaseToken     String?      @db.Uuid
+  leaseExpiresAt DateTime?
+  enqueueUncertain Boolean   @default(false)
+  tenant         Tenant       @relation(fields: [tenantId], references: [id])
+  createdAt      DateTime     @default(dbgenerated("timezone('UTC'::text, now())"))
+
+  @@index([status, availableAt])
+}
+
+enum Role {
+  SCHOOL_ADMIN
+  TEACHER
+  TA
+  STUDENT
+  PLATFORM_OPS
+}
+
+enum AccountStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum MemberStatus {
+  ACTIVE
+  PENDING_EXIT
+  EXITED
+  ARCHIVED
+}
+
+enum BillingUnit {
+  PER_STEP
+  WHOLE_ORDER
+}
+
+enum NodeStatus {
+  QUEUED
+  RUNNING
+  RETRY_WAIT
+  TRANSFERRING
+  DELIVERED_PENDING_FINAL
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  UNKNOWN_TIMEOUT
+}
+
+enum SettlementSubstatus {
+  NORMAL
+  FEE_RECONCILIATION_REQUIRED
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum TicketStatus {
+  OPEN
+  CLOSED
+}
+
+model User {
+  id                 String                    @id @default(cuid())
+  tenantId           String
+  account            String
+  displayName        String
+  role               Role
+  status             AccountStatus             @default(ACTIVE)
+  passwordHash       String
+  createdAt          DateTime                  @default(now())
+  tenant             Tenant                    @relation(fields: [tenantId], references: [id])
+  sessions           Session[]
+  ownedSpaces        Space[]
+  previousHandovers  SpaceHandover[]           @relation("previousOwner")
+  receivedHandovers  SpaceHandover[]           @relation("newOwner")
+  memberships        SpaceMember[]
+  concurrencyLock    UserConcurrencyLock?
+  registeredRequests BudgetSupplementRequest[] @relation("registrar")
+  assignedRequests   BudgetSupplementRequest[] @relation("responsibleTeacher")
+  reviewedRequests   BudgetSupplementRequest[] @relation("approver")
+  authoredReviews    SubmissionReview[]
+  opsTickets         OpsTicket[]
+
+  @@unique([tenantId, account])
+  @@unique([tenantId, id])
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  tenantId  String
+  userId    String
+  tokenHash String    @unique @db.Char(64)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [tenantId, userId], references: [tenantId, id])
+
+  @@index([tenantId, userId, expiresAt])
+}
+
+model SpaceHandover {
+  id                String   @id @default(cuid())
+  tenantId          String
+  spaceId           String
+  previousOwnerId   String
+  newOwnerId        String
+  transferredAt     DateTime @default(now())
+  handoverReadUntil DateTime
+  space             Space    @relation(fields: [tenantId, spaceId], references: [tenantId, id])
+  previousOwner     User     @relation("previousOwner", fields: [tenantId, previousOwnerId], references: [tenantId, id])
+  newOwner          User     @relation("newOwner", fields: [tenantId, newOwnerId], references: [tenantId, id])
+
+  @@index([tenantId, spaceId, previousOwnerId, handoverReadUntil])
+}
+
+/// Course funds awaiting distribution. Project pool availability is derived from Space.
+model SpaceBalance {
+  tenantId          String
+  spaceId           String
+  unallocatedPoints BigInt @default(0)
+  space             Space  @relation(fields: [tenantId, spaceId], references: [tenantId, id])
+
+  @@id([tenantId, spaceId])
+}
+
+model SpaceMember {
+  id                String        @id @default(cuid())
+  tenantId          String
+  spaceId           String
+  userId            String
+  status            MemberStatus  @default(ACTIVE)
+  adminFrozenPoints BigInt        @default(0)
+  taskFrozenPoints  BigInt        @default(0)
+  space             Space         @relation(fields: [tenantId, spaceId], references: [tenantId, id])
+  user              User          @relation(fields: [tenantId, userId], references: [tenantId, id])
+  wallet            MemberWallet?
+  submissions       Submission[]
+  runs              WorkflowRun[]
+
+  @@unique([tenantId, spaceId, userId])
+  @@unique([spaceId, userId])
+}
+
+model MemberWallet {
+  tenantId            String
+  spaceId             String
+  userId              String
+  availablePoints     BigInt      @default(0)
+  settledPoints       BigInt      @default(0)
+  personalLimitPoints BigInt      @default(0)
+  member              SpaceMember @relation(fields: [tenantId, spaceId, userId], references: [tenantId, spaceId, userId])
+
+  @@id([tenantId, spaceId, userId])
+}
+
+model UserConcurrencyLock {
+  tenantId String
+  userId   String
+  inFlight Int    @default(0)
+  user     User   @relation(fields: [tenantId, userId], references: [tenantId, id])
+
+  @@id([tenantId, userId])
+}
+
+model Assignment {
+  id              String        @id @default(cuid())
+  tenantId        String
+  spaceId         String
+  title           String
+  isOpen          Boolean       @default(true)
+  isClassroomMode Boolean       @default(false)
+  allowedModelIds String[]
+  billingUnit     BillingUnit
+  createdAt       DateTime      @default(now())
+  space           Space         @relation(fields: [tenantId, spaceId], references: [tenantId, id])
+  runs            WorkflowRun[]
+  submissions     Submission[]
+
+  @@unique([tenantId, spaceId, id])
+}
+
+model Submission {
+  id            String            @id @default(cuid())
+  tenantId      String
+  spaceId       String
+  assignmentId  String
+  studentId     String
+  workflowRunId String?
+  submittedAt   DateTime          @default(now())
+  assignment    Assignment        @relation(fields: [tenantId, spaceId, assignmentId], references: [tenantId, spaceId, id])
+  member        SpaceMember       @relation(fields: [tenantId, spaceId, studentId], references: [tenantId, spaceId, userId])
+  workflowRun   WorkflowRun?      @relation(fields: [tenantId, spaceId, assignmentId, studentId, workflowRunId], references: [tenantId, spaceId, assignmentId, studentId, id], onDelete: Restrict)
+  review        SubmissionReview?
+
+  @@unique([tenantId, spaceId, id])
+}
+
+model SubmissionReview {
+  id           String     @id @default(cuid())
+  tenantId     String
+  spaceId      String
+  submissionId String
+  reviewerId   String
+  score        Int
+  comment      String
+  recommended  Boolean    @default(false)
+  updatedAt    DateTime   @updatedAt
+  submission   Submission @relation(fields: [tenantId, spaceId, submissionId], references: [tenantId, spaceId, id])
+  reviewer     User       @relation(fields: [tenantId, reviewerId], references: [tenantId, id])
+
+  @@unique([tenantId, spaceId, submissionId])
+}
+
+/// All new workflow execution uses this model. GenerationTask retains the bootstrap records.
+model WorkflowRun {
+  id                  String              @id @default(cuid())
+  tenantId            String
+  spaceId             String
+  studentId           String
+  assignmentId        String
+  idempotencyKey      String
+  traceId             String
+  intentSnapshot      Json
+  billingUnit         BillingUnit
+  status              TaskStatus          @default(QUEUED)
+  accountingFinalized Boolean             @default(false)
+  settlementSubstatus SettlementSubstatus @default(NORMAL)
+  frozenPoints        Int                 @default(0)
+  settledPoints       Int                 @default(0)
+  releasedPoints      Int                 @default(0)
+  cancelRequested     Boolean             @default(false)
+  enqueuedAt          DateTime            @default(dbgenerated("timezone('UTC'::text, now())"))
+  updatedAt           DateTime            @updatedAt
+  assignment          Assignment          @relation(fields: [tenantId, spaceId, assignmentId], references: [tenantId, spaceId, id])
+  member              SpaceMember         @relation(fields: [tenantId, spaceId, studentId], references: [tenantId, spaceId, userId])
+  nodes               NodeRun[]
+  submissions         Submission[]
+  tickets             OpsTicket[]
+
+  @@unique([tenantId, spaceId, studentId, idempotencyKey])
+  @@unique([tenantId, id])
+  @@unique([tenantId, spaceId, assignmentId, studentId, id])
+  @@index([tenantId, studentId, status])
+}
+
+model NodeRun {
+  id                     String                @id @default(cuid())
+  tenantId               String
+  workflowRunId          String
+  stepIndex              Int
+  modelId                String
+  status                 NodeStatus            @default(QUEUED)
+  logicalAttempt         Int                   @default(0)
+  clientRequestKey       String?               @unique
+  isActiveAttempt        Boolean               @default(true)
+  accountingFinalized    Boolean               @default(false)
+  settlementSubstatus    SettlementSubstatus   @default(NORMAL)
+  frozenPoints           Int                   @default(0)
+  settledPoints          Int                   @default(0)
+  releasedPoints         Int                   @default(0)
+  leaseEpoch             Int                   @default(0)
+  workerLeaseOwner       String?
+  workerLeaseExpiresAt   DateTime?
+  nextRetryAt            DateTime?
+  providerAccount        String?
+  upstreamTaskId         String?
+  plannedObjectKey       String?
+  sourceSha256           String?               @db.Char(64)
+  sourceByteLength       BigInt?
+  sourceExpiresAt        DateTime?
+  transferLeaseEpoch     Int                   @default(0)
+  transferLeaseExpiresAt DateTime?
+  transferPlan           Json?
+  deliveryPoints         Int?
+  transferStartedAt      DateTime?
+  evidenceVersion        Int                   @default(0)
+  retryUnsubmitted       Boolean               @default(false)
+  conflictDetected       Boolean               @default(false)
+  cancelRequested        Boolean               @default(false)
+  workflowRun            WorkflowRun           @relation(fields: [tenantId, workflowRunId], references: [tenantId, id])
+  assets                 AssetObject[]
+  callbacks              ProviderCallbackLog[]
+  alerts                 ReconciliationAlert[]
+  ledgerEntries          WalletLedgerEntry[]
+
+  @@unique([tenantId, id])
+  @@index([status, nextRetryAt])
+}
+
+model AssetObject {
+  id          String   @id @default(cuid())
+  tenantId    String
+  nodeRunId   String
+  objectKey   String   @unique
+  byteLength  BigInt
+  sha256      String   @db.Char(64)
+  contentType String
+  aigcMarked  Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  nodeRun     NodeRun  @relation(fields: [tenantId, nodeRunId], references: [tenantId, id])
+
+  @@index([tenantId, nodeRunId])
+}
+
+model BudgetSupplementRequest {
+  id                   String        @id @default(cuid())
+  tenantId             String
+  spaceId              String
+  registeredBy         String
+  responsibleTeacherId String
+  approvedBy           String?
+  requestedPoints      Int
+  evidence             String
+  status               RequestStatus @default(PENDING)
+  createdAt            DateTime      @default(now())
+  decidedAt            DateTime?
+  space                Space         @relation(fields: [tenantId, spaceId], references: [tenantId, id])
+  registrar            User          @relation("registrar", fields: [tenantId, registeredBy], references: [tenantId, id])
+  responsibleTeacher   User          @relation("responsibleTeacher", fields: [tenantId, responsibleTeacherId], references: [tenantId, id])
+  approver             User?         @relation("approver", fields: [tenantId, approvedBy], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, spaceId, status])
+}
+
+model OpsTicket {
+  id           String       @id @default(cuid())
+  tenantId     String
+  operatorId   String
+  targetTaskId String
+  reason       String
+  status       TicketStatus @default(OPEN)
+  openedAt     DateTime     @default(now())
+  closedAt     DateTime?
+  operator     User         @relation(fields: [tenantId, operatorId], references: [tenantId, id])
+  target       WorkflowRun  @relation(fields: [tenantId, targetTaskId], references: [tenantId, id])
+
+  @@index([tenantId, operatorId, targetTaskId, status])
+}
+
+model LedgerReversal {
+  id              String            @id @default(cuid())
+  tenantId        String
+  operationKey    String
+  originalEntryId BigInt
+  points          Int
+  traceId         String
+  createdAt       DateTime          @default(now())
+  original        WalletLedgerEntry @relation(fields: [tenantId, originalEntryId], references: [tenantId, id])
+
+  @@unique([tenantId, operationKey])
+  @@index([tenantId, originalEntryId])
+}
+
+model ProviderCallbackLog {
+  id              String   @id @default(cuid())
+  tenantId        String
+  providerAccount String
+  eventId         String
+  nodeRunId       String
+  logicalAttempt  Int
+  payload         Json
+  traceId         String
+  receivedAt      DateTime @default(now())
+  nodeRun         NodeRun  @relation(fields: [tenantId, nodeRunId], references: [tenantId, id])
+
+  @@unique([tenantId, providerAccount, eventId])
+  @@index([nodeRunId, logicalAttempt], map: "ProviderCallbackLog_attempt")
+}
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  tenantId   String?
+  actorId    String?
+  action     String
+  resourceId String?
+  traceId    String
+  createdAt  DateTime @default(now())
+  tenant     Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, createdAt])
+  @@index([traceId])
+}
+
+model ReconciliationRun {
+  id          String                @id @default(cuid())
+  tenantId    String
+  startedAt   DateTime              @default(now())
+  completedAt DateTime?
+  traceId     String
+  alerts      ReconciliationAlert[]
+  tenant      Tenant                @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+}
+
+model ReconciliationAlert {
+  id                  String             @id @default(cuid())
+  tenantId            String
+  nodeRunId           String?
+  generationTaskId    String?
+  reconciliationRunId String?
+  reason              String
+  traceId             String
+  createdAt           DateTime           @default(now())
+  resolvedAt          DateTime?
+  tenant              Tenant             @relation(fields: [tenantId], references: [id])
+  nodeRun             NodeRun?           @relation(fields: [tenantId, nodeRunId], references: [tenantId, id], onDelete: Restrict)
+  generationTask      GenerationTask?    @relation(fields: [tenantId, generationTaskId], references: [tenantId, id], onDelete: Restrict)
+  run                 ReconciliationRun? @relation(fields: [tenantId, reconciliationRunId], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, resolvedAt])
+  @@index([tenantId, generationTaskId])
+}
+
+model PatrolLease {
+  tenantId       String
+  name           String
+  leaseOwner     String
+  leaseToken     String   @db.Uuid
+  leaseExpiresAt DateTime
+  tenant         Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@id([tenantId, name])
+}

@@ -1,0 +1,418 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test, type Page } from '@playwright/test';
+import copy from '../../packages/shared/src/copy/zh-CN.json';
+
+const c = copy.campus;
+async function signIn(page: Page, role: 'TEACHER' | 'STUDENT' | 'SCHOOL_ADMIN' | 'TA') {
+  await page.goto('/');
+  await page.getByRole('button', { name: copy.roles[role], exact: true }).click();
+  await page
+    .getByRole('button', { name: copy.login.demo.fill.replace('{role}', copy.roles[role]) })
+    .click();
+  await page.getByRole('button', { name: copy.login.submit, exact: true }).click();
+  await expect(page.locator('#main')).toHaveAttribute('data-page', 'home');
+}
+const act = (page: Page, action: string, value?: string) =>
+  page
+    .locator('[data-a="' + action + '"]' + (value ? '[data-v="' + value + '"]' : ''))
+    .first()
+    .click();
+const confirm = (page: Page) =>
+  page.locator('dialog').getByRole('button', { name: c.save, exact: true }).click();
+test('teacher to budget to mobile generation and protected review, then archive', async ({
+  browser,
+  baseURL,
+}, info) => {
+  test.setTimeout(150000);
+  const teacher = await browser.newPage({ baseURL }),
+    admin = await browser.newPage({ baseURL }),
+    student = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 } });
+  const exceptions: string[] = [];
+  for (const p of [teacher, admin, student]) p.on('pageerror', (e) => exceptions.push(e.message));
+  const title = 'Studio ' + randomUUID().slice(0, 8),
+    assignment = 'Lighting ' + title;
+  try {
+    await signIn(teacher, 'TEACHER');
+    await act(teacher, 'create');
+    await teacher.locator('#spaceName').fill(title);
+    const made = teacher.waitForResponse(
+      (r) => r.url().endsWith('/api/v1/spaces') && r.request().method() === 'POST',
+    );
+    await confirm(teacher);
+    const { id: space } = await (await made).json();
+    await expect(teacher.locator('#main')).toHaveAttribute('data-page', 'detail');
+    await act(teacher, 'publish');
+    await teacher.locator('#title').fill(assignment);
+    await confirm(teacher);
+    await expect(teacher.getByRole('heading', { name: assignment })).toBeVisible();
+    const anotherAssignment = 'Editing ' + title;
+    await act(teacher, 'publish');
+    await teacher.locator('#title').fill(anotherAssignment);
+    await confirm(teacher);
+    await expect(teacher.getByRole('heading', { name: anotherAssignment })).toBeVisible();
+    await act(teacher, 'nav', 'members');
+    await act(teacher, 'import');
+    await teacher.locator('#csv').fill('studentNumber,name\nS2401,Student\nS2402,Robin');
+    await confirm(teacher);
+    await expect(teacher.locator('.member-row')).toHaveCount(2);
+    await expect(teacher.locator('.member-id .spacecode')).toHaveText(['S2401', 'S2402']);
+    await signIn(admin, 'SCHOOL_ADMIN');
+    await act(admin, 'nav', 'wallet');
+    await admin.locator('#spacePick').selectOption(space);
+    await admin.locator('#fundamt').fill('1200');
+    await admin.locator('#proof').fill('=BUDGET-73');
+    await act(admin, 'fund');
+    await expect(admin.locator('#fundamt')).toHaveValue('');
+    await act(admin, 'nav', 'members');
+    await admin
+      .locator('.member-row')
+      .filter({ hasText: 'S2401' })
+      .locator('[data-a=editCap]')
+      .click();
+    await admin.locator('#points').fill('600');
+    await admin.locator('#why').fill('Approved allowance');
+    await admin.locator('#approver').fill('Finance');
+    const adjusted = admin.waitForRequest((r) => r.url().endsWith('/interventions'));
+    await confirm(admin);
+    const req = await adjusted;
+    expect(req.headers()['idempotency-key']).toBeTruthy();
+    expect(req.postDataJSON()).toMatchObject({
+      points: 600,
+      approver: 'Finance',
+      reason: 'Approved allowance',
+    });
+    await expect(
+      admin.locator('.member-row').filter({ hasText: 'S2401' }).locator('.member-avail'),
+    ).toContainText('600');
+    await signIn(student, 'STUDENT');
+    await act(student, 'space', space);
+    await student
+      .locator('.asgn-card')
+      .filter({ hasText: assignment })
+      .locator('[data-a=launch]')
+      .click();
+    await expect(student.locator('.libtv-bar button')).toHaveCount(5);
+    await act(student, 'studioMod', 'script');
+    await student.locator('[data-shot="0"]').fill('Wide');
+    await act(student, 'studioMod', 'asset');
+    await student.locator('#styleRef').fill('Ochre');
+    await act(student, 'studioMod', 'director');
+    await act(student, 'setRatio', '9:16');
+    await act(student, 'studioMod', 'audio');
+    await student.locator('#narration').fill('Dawn');
+    await act(student, 'studioMod', 'canvas');
+    await student.locator('#prompt').fill('A sunlit courtyard');
+    await expect(student.locator('.quote-line strong')).toContainText('287');
+    expect(await student.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await student.screenshot({ path: info.outputPath('studio-390-light.png') });
+    await act(student, 'theme');
+    await expect(student.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await student.screenshot({ path: info.outputPath('studio-390-dark.png') });
+    const accepted = student.waitForResponse(
+      (r) => r.url().endsWith('/workflows/runs') && r.request().method() === 'POST',
+    );
+    await act(student, 'generate');
+    const admission = await accepted;
+    expect(admission.status()).toBe(202);
+    expect(admission.request().headers()['idempotency-key']).toBeTruthy();
+    const receipt = await admission.json();
+    expect(receipt).toMatchObject({ frozenPoints: 287, availablePoints: '313' });
+    expect(admission.request().postDataJSON().prompt).toContain('Ochre');
+    await expect(student.locator('#toast')).toContainText('313');
+    await expect(student.locator('#main')).toContainText(c.runStatus.SUCCEEDED, { timeout: 60000 });
+    await act(student, 'asset');
+    const image = student.locator('dialog img');
+    await expect(image).toBeVisible();
+    expect(
+      await image.evaluate((el: HTMLImageElement) => el.decode().then(() => el.naturalWidth)),
+    ).toBeGreaterThan(0);
+    const url = await student.locator('dialog a[download]').getAttribute('href');
+    expect(url).toMatch(/^\/api\/v1\/assets\/.+\/content$/);
+    const original = await student.request.get(url!);
+    expect(original.status()).toBe(200);
+    const bytes = await original.body();
+    expect(bytes.length).toBeGreaterThan(0);
+    await teacher.reload();
+    await expect(teacher.locator('#main')).toHaveAttribute('data-page', 'home');
+    await act(teacher, 'nav', 'reviews');
+    const thumbnail = teacher
+      .locator('.review-card')
+      .filter({ hasText: assignment })
+      .locator('.review-thumb img');
+    await expect(thumbnail).toBeVisible();
+    expect(
+      await thumbnail.evaluate((el: HTMLImageElement) => el.decode().then(() => el.naturalWidth)),
+    ).toBeGreaterThan(0);
+    await teacher.screenshot({ path: info.outputPath('review-wall.png') });
+    await teacher
+      .locator('.review-card')
+      .filter({ hasText: assignment })
+      .locator('[data-a=work]')
+      .click();
+    await teacher.locator('#score').fill('93');
+    await teacher.locator('#comment').fill('Light and shadow');
+    await teacher.locator('#recommend').check();
+    await confirm(teacher);
+    await expect(teacher.locator('.review-card').filter({ hasText: assignment })).toContainText(
+      '93',
+    );
+    const progress = teacher.locator('.class-progress');
+    const completedRow = progress.locator('.row').filter({ hasText: 'S2401' });
+    const openProgress = async () => {
+      await act(teacher, 'nav', 'spaces');
+      await act(teacher, 'space', space);
+      await progress.getByLabel(c.selectAssignment).selectOption({ label: assignment });
+    };
+    await openProgress();
+    await expect(completedRow).toContainText(c.graded.replace('{score}', '93'));
+    const waitingRow = progress.locator('.row').filter({ hasText: 'S2402' });
+    await expect(waitingRow).toContainText(c.notStarted);
+    await expect(completedRow).toBeInViewport();
+    await expect(waitingRow).toBeInViewport();
+    await teacher.screenshot({ path: info.outputPath('class-progress.png') });
+    await progress.getByLabel(c.selectAssignment).selectOption({ label: anotherAssignment });
+    await expect(progress.getByText(c.notStarted, { exact: true })).toHaveCount(2);
+    await progress.getByLabel(c.selectAssignment).selectOption({ label: assignment });
+    await completedRow.getByRole('button', { name: c.task }).click();
+    await expect(teacher.locator('#main')).toContainText(receipt.runId);
+    await openProgress();
+    await completedRow.getByRole('button', { name: c.viewResult }).click();
+    await expect(teacher.locator('dialog a[download]')).toBeVisible();
+    await act(teacher, 'close');
+    await completedRow.getByRole('button', { name: c.reviewNote }).click();
+    await expect(teacher.locator('#comment')).toHaveValue('Light and shadow');
+    await expect(teacher.locator('#recommend')).toBeChecked();
+    await act(teacher, 'close');
+    await act(student, 'close');
+    // A navigation selected during a slow refresh must reach its destination.
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    await student.route(
+      '**/api/v1/spaces',
+      async (route) => {
+        await readGate;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      await act(student, 'refresh');
+      await act(student, 'nav', 'reviews');
+    } finally {
+      releaseRead();
+    }
+    await expect(student.locator('#main')).toHaveAttribute('data-page', 'reviews');
+    await student
+      .locator('.review-card')
+      .filter({ hasText: assignment })
+      .locator('[data-a=work]')
+      .click();
+    await expect(student.locator('dialog')).toContainText('Light and shadow');
+    await act(admin, 'nav', 'ledger');
+    for (const code of ['FROZEN', 'SETTLED', 'REGULAR_ALLOCATION'] as const) {
+      await expect(admin.locator('#filterEvent option[value="' + code + '"]')).toHaveText(
+        c.ledgerEvents[code],
+      );
+      await admin.locator('#filterEvent').selectOption(code);
+      await expect(admin.locator('#ledgerResults')).toContainText(c.ledgerEvents[code]);
+      await expect(admin.locator('#ledgerResults')).not.toContainText(code);
+    }
+    await admin.locator('#filterEvent').selectOption('REGULAR_ALLOCATION');
+    const dl = admin.waitForEvent('download');
+    await act(admin, 'export', 'filtered');
+    const csv = (await (await dl).createReadStream())!;
+    const chunks = [];
+    for await (const chunk of csv) chunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(chunks).toString('utf8')).toContain("'=BUDGET-73");
+    await act(admin, 'nav', 'wallet');
+    await admin.screenshot({ path: info.outputPath('semester-budget.png') });
+    await act(admin, 'archive');
+    await admin.locator('#why').fill('Complete');
+    await confirm(admin);
+    await expect(admin.locator('[data-a=archive]')).toBeDisabled();
+    await act(student, 'close');
+    await act(student, 'logout');
+    await signIn(student, 'STUDENT');
+    await act(student, 'nav', 'reviews');
+    const archived = student.locator('.review-card').filter({ hasText: assignment });
+    await expect(archived).toContainText('93');
+    await expect(archived).toContainText(c.recommend);
+    await archived.locator('[data-a=work]').click();
+    await expect(student.locator('dialog')).toContainText('Light and shadow');
+    await student.screenshot({ path: info.outputPath('archived-feedback-390.png') });
+    await student.locator('dialog [data-a=asset]').first().click();
+    const previewImage = student.locator('dialog img');
+    await expect(previewImage).toHaveAttribute('src', url + '?preview=1');
+    expect(
+      await previewImage.evaluate((el: HTMLImageElement) =>
+        el.decode().then(() => el.naturalWidth),
+      ),
+    ).toBeGreaterThan(0);
+    const preview = await student.request.get(url + '?preview=1');
+    expect(preview.status()).toBe(200);
+    expect(preview.headers()['content-disposition']).toBe('inline');
+    expect(await preview.body()).toEqual(bytes);
+    const originalLink = student.locator('dialog a[download]');
+    await expect(originalLink).toHaveAttribute('href', url!);
+    const download = student.waitForEvent('download');
+    await originalLink.click();
+    const stream = (await (await download).createReadStream())!;
+    const parts = [];
+    for await (const part of stream) parts.push(Buffer.from(part));
+    expect(Buffer.concat(parts)).toEqual(bytes);
+    const archivedFile = await student.request.get(url!);
+    expect(archivedFile.status()).toBe(200);
+    expect(archivedFile.headers()['content-disposition']).toBe('attachment');
+    await expect(student.locator('dialog [data-a=useAgain]')).toHaveCount(0);
+    await act(student, 'close');
+    await act(student, 'nav', 'spaces');
+    await act(student, 'space', space);
+    await expect(student.locator('[data-a=launch]:enabled')).toHaveCount(0);
+    await act(student, 'nav', 'tasks');
+    await act(student, 'task', receipt.runId);
+    await expect(student.locator('#main')).toContainText(c.runStatus.SUCCEEDED);
+    await expect(student.locator('[data-a=useAgain],[data-a=retryRun]')).toHaveCount(0);
+    await act(student, 'nav', 'ledger');
+    await student.locator('#filterSpace').selectOption(space);
+    await student.locator('#filterEvent').selectOption('SETTLED');
+    await expect(student.locator('#filterEvent option:checked')).toHaveText(c.ledgerEvents.SETTLED);
+    await expect(student.locator('#ledgerResults')).toContainText(c.ledgerEvents.SETTLED);
+    await expect(student.locator('#ledgerResults')).not.toContainText(/SETTLED|FROZEN/);
+    for (const [path, body] of [
+      ['/api/v1/workflows/runs', admission.request().postDataJSON()],
+      ['/api/v1/workflows/runs/' + receipt.runId + '/rerun', { spaceId: space }],
+    ] as const) {
+      const response = await student.request.post(path, {
+        data: body,
+        headers: { 'Idempotency-Key': randomUUID() },
+      });
+      expect([403, 409]).toContain(response.status());
+    }
+    expect(exceptions).toEqual([]);
+  } finally {
+    await Promise.all([teacher.close(), admin.close(), student.close()]);
+  }
+});
+test('semester budget displays distinct watermarks from the school ledger', async ({
+  page,
+}, info) => {
+  test.skip(
+    !!process.env.PLAYWRIGHT_BASE_URL && !process.env.CAIS_E2E_PROJECT,
+    'Requires the isolated semester fixtures',
+  );
+  await signIn(page, 'SCHOOL_ADMIN');
+  await act(page, 'nav', 'wallet');
+  const colors = new Set<string>();
+  const meter = page.locator('.meter-panel');
+  await expect(meter).toHaveClass(/\bok\b/);
+  await expect(meter).toContainText(c.waterStatus.ok);
+  colors.add(
+    await meter.locator('.waterline i').evaluate((el) => getComputedStyle(el).backgroundColor),
+  );
+  for (const [percent, level] of [
+    [70, 'yellow'],
+    [90, 'orange'],
+    [98, 'hard'],
+  ] as const) {
+    await page.locator('#termPick').selectOption({ label: '0-PQA-' + percent });
+    await expect(meter).toHaveClass(new RegExp('\\b' + level + '\\b'));
+    await expect(meter).toContainText(percent + '.00%');
+    await expect(meter).toContainText(c.waterStatus[level]);
+    colors.add(
+      await meter.locator('.waterline i').evaluate((el) => getComputedStyle(el).backgroundColor),
+    );
+    await meter.screenshot({ path: info.outputPath('water-' + percent + '.png') });
+  }
+  expect(colors.size).toBe(4);
+});
+test('TA registers a reserve request and the funded project exposes its shared balance and personal cap', async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const project = process.env.CAIS_E2E_PROJECT;
+  test.skip(!project, 'Requires the isolated project fixture');
+  const evidence = 'Project reserve ' + randomUUID().slice(0, 8);
+  const leave = async () => {
+    await act(page, 'logout');
+    await expect(page.getByRole('button', { name: copy.login.submit, exact: true })).toBeVisible();
+  };
+  await signIn(page, 'TA');
+  await act(page, 'nav', 'members');
+  await page.locator('#spacePick').selectOption(project!);
+  await expect(page.locator('[data-a=editCap],[data-a=import],[data-a=approve]')).toHaveCount(0);
+  await act(page, 'memo');
+  await page.locator('#points').fill('300');
+  await page.locator('#why').fill(evidence);
+  await confirm(page);
+  await expect(page.locator('#main')).toContainText(evidence);
+  await leave();
+  await signIn(page, 'SCHOOL_ADMIN');
+  await act(page, 'nav', 'wallet');
+  await page.locator('#spacePick').selectOption(project!);
+  await act(page, 'approve');
+  await expect(page.locator('#main')).toContainText(c.pendingStatus.APPROVED);
+  await leave();
+  await signIn(page, 'TEACHER');
+  await act(page, 'nav', 'members');
+  await page.locator('#spacePick').selectOption(project!);
+  await act(page, 'editCap');
+  await page.locator('#action').selectOption('SET_LIMIT');
+  await page.locator('#points').fill('150');
+  await page.locator('#why').fill('First project session');
+  await confirm(page);
+  await expect(page.locator('.member-avail')).toContainText('150');
+  await leave();
+  await signIn(page, 'STUDENT');
+  await act(page, 'space', project!);
+  await expect(page.locator('#main')).toContainText(c.projectBalance);
+  await expect(page.locator('.row').filter({ hasText: c.projectBalance })).toContainText('300');
+  await expect(page.locator('.row').filter({ hasText: c.cap })).toContainText('150');
+});
+
+test('independent ops route, school guard and leased manual patrol through the worker', async ({
+  page,
+}, info) => {
+  await signIn(page, 'STUDENT');
+  await page.goto('/ops');
+  await expect(page).toHaveURL(/\/ops\/login$/);
+  await expect(page.locator('#nav,.role-picker')).toHaveCount(0);
+  await page.getByLabel(copy.ops.account, { exact: true }).fill('BFA/OPS01');
+  await page.getByLabel(copy.ops.password, { exact: true }).fill('CampusDemo2026');
+  await page.getByRole('button', { name: copy.login.submit, exact: true }).click();
+  await expect(page).toHaveURL(/\/ops$/);
+  await expect(page.getByRole('heading', { name: copy.ops.alerts })).toBeVisible();
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/ops$/);
+  await page.getByRole('button', { name: copy.ops.trigger }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: copy.ops.patrolState.COMPLETED }),
+  ).toBeVisible({ timeout: 20000 });
+  const incident = process.env.CAIS_E2E_INCIDENT;
+  if (incident) {
+    const form = page.locator('form').filter({ hasText: incident });
+    await form.getByLabel(copy.ops.reason).fill('Verify the upstream receipt');
+    await form.getByRole('button', { name: copy.ops.open }).click();
+    const ticket = page.locator('.ops-ticket');
+    const activeTicket = page
+      .locator('.ops-row')
+      .filter({ hasText: incident })
+      .getByRole('button', { name: copy.ops.detail, exact: true });
+    await expect(ticket).toContainText(incident);
+    await expect(ticket).toContainText(c.runStatus.UNKNOWN_TIMEOUT);
+    await expect(ticket).toContainText(copy.ops.settlementStatus.FEE_RECONCILIATION_REQUIRED);
+    await expect(page.locator('main')).toContainText(copy.ops.deliveryEvents.WORKFLOW_QUEUED);
+    await expect(page.locator('main')).not.toContainText(
+      /UNKNOWN_TIMEOUT|FEE_RECONCILIATION_REQUIRED|WORKFLOW_QUEUED/,
+    );
+    await expect(activeTicket).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('PRIVATE_VISUAL_TEST');
+    await page.screenshot({ path: info.outputPath('ops-ticket.png') });
+    await ticket.getByRole('button', { name: copy.ops.close }).click();
+    await expect(ticket).toHaveCount(0);
+    await expect(activeTicket).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: copy.ops.closed })).toBeVisible();
+  }
+  await page.screenshot({ path: info.outputPath('ops-console.png') });
+});

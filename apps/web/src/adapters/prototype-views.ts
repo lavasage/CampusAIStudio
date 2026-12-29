@@ -1,0 +1,960 @@
+import {
+  MODEL_CATALOG,
+  SEMESTER_BUDGET_DEFAULTS,
+  copyLabel,
+  formatCopy,
+  type SessionUser,
+  type CampusRun,
+  type LedgerQuery,
+  type Deliverable,
+} from '@campus-ai/shared';
+import { createViews } from 'virtual:campus-prototype';
+import {
+  c,
+  modules,
+  createDraft,
+  assetUrl,
+  assignmentOpen,
+  escapeHtml as esc,
+  formatPoints,
+  quote,
+  categories,
+  type CampusData,
+  type Space,
+  type Draft,
+} from './campus-data.js';
+
+export const menus = {
+  SCHOOL_ADMIN: ['home', 'spaces', 'members', 'wallet', 'handover', 'ledger'],
+  TEACHER: ['home', 'spaces', 'members', 'reviews', 'studio', 'tasks', 'ledger'],
+  TA: ['home', 'spaces', 'members'],
+  STUDENT: ['home', 'spaces', 'studio', 'tasks', 'gallery', 'reviews', 'ledger'],
+} as const;
+export type CampusRole = keyof typeof menus;
+const ledgerReasons = new Map<string, Readonly<Record<string, string>>>(
+  Object.entries(c.ledgerReasons),
+);
+export const menuLabels = {
+  home: c.home,
+  spaces: c.spaces,
+  members: c.members,
+  wallet: c.wallet,
+  handover: c.handover,
+  ledger: c.ledger,
+  reviews: c.reviews,
+  studio: c.studio,
+  tasks: c.tasks,
+  gallery: c.gallery,
+  detail: c.detail,
+  task: c.task,
+};
+export type Page = keyof typeof menuLabels;
+export function initialUI() {
+  return {
+    page: 'home' as Page,
+    k: '',
+    asgn: '',
+    monitor: '',
+    task: '',
+    tab: 'jobs',
+    filter: 'all',
+    query: '',
+    filterSpace: 'all',
+    filterActor: 'all',
+    filterEvent: 'all',
+    ledgerSort: 'time_desc',
+    ...createDraft(),
+  };
+}
+export type UI = ReturnType<typeof initialUI>;
+export function ledgerFilters(ui: UI): LedgerQuery {
+  const sortMap: Record<string, LedgerQuery['sort']> = {
+    qty_asc: 'consumed_asc',
+    qty_desc: 'consumed_desc',
+    amount_asc: 'amount_asc',
+    amount_desc: 'amount_desc',
+    time_desc: 'time_desc',
+  };
+  return {
+    ...(ui.filterSpace !== 'all' && { spaceId: ui.filterSpace }),
+    ...(ui.filterActor !== 'all' && { actorId: ui.filterActor }),
+    ...(ui.filterEvent !== 'all' && { eventType: ui.filterEvent }),
+    ...(ui.query.trim() && { q: ui.query.trim() }),
+    sort: sortMap[ui.ledgerSort],
+  };
+}
+export const spacePath = (s: Space) => '/spaces/' + encodeURIComponent(s.id);
+export const mediaKind = (asset: Deliverable) =>
+  /^(image\/(png|jpeg|gif|avif|webp)|video\/(webm|mp4)|audio\/(mpeg|ogg|wav))$/.test(
+    asset.contentType,
+  )
+    ? asset.contentType.split('/')[0]
+    : '';
+export function media(asset: Deliverable, label: string) {
+  const kind = mediaKind(asset),
+    url = esc(assetUrl(asset.id, true));
+  if (kind === 'image')
+    return '<img class="delivery-preview" alt="' + esc(label) + '" src="' + url + '">';
+  if (kind === 'video' || kind === 'audio')
+    return (
+      '<' +
+      kind +
+      ' class="delivery-preview" controls preload="metadata" src="' +
+      url +
+      '"></' +
+      kind +
+      '>'
+    );
+  return '<p>' + esc(c.noPreview) + '</p>';
+}
+function member(
+  status: string,
+  name: string,
+  studentNumber: string,
+  available = '0',
+  settled = '0',
+  frozen = '0',
+  locked = '0',
+  limit?: string,
+) {
+  return {
+    name,
+    studentNumber,
+    statusCode: status,
+    status:
+      status === 'ARCHIVED'
+        ? c.archived
+        : status === 'ACTIVE'
+          ? c.onRoster
+          : status === 'EXITED'
+            ? c.exited
+            : c.pendingExit,
+    available,
+    settled,
+    frozen,
+    locked,
+    cap: limit ?? String(BigInt(available) + BigInt(settled) + BigInt(frozen) + BigInt(locked)),
+  };
+}
+function spaceProjection(s: Space, user: SessionUser) {
+  const v = s.view;
+  const members: Record<string, ReturnType<typeof member>> = Object.create(null);
+  for (const m of v.members ?? [])
+    members[m.userId] = member(
+      m.status,
+      m.displayName,
+      m.studentNumber ?? c.absent,
+      m.availablePoints,
+      m.settledPoints,
+      m.taskFrozenPoints,
+      m.adminFrozenPoints,
+      m.personalLimitPoints,
+    );
+  if (user.role === 'STUDENT')
+    members[user.userId] = member(
+      s.status,
+      user.displayName,
+      user.account,
+      v.myAvailablePoints,
+      v.mySettledPoints,
+      v.myTaskFrozenPoints,
+      v.myAdminFrozenPoints,
+      v.myLimitPoints,
+    );
+  return {
+    id: s.id,
+    title: s.name,
+    kind: s.type === 'PROJECT' ? 'project' : 'course',
+    closed: s.status === 'ARCHIVED',
+    owner: s.ownerName ?? c.absent,
+    milestone: s.assignments[0]?.title ?? c.noAssignment,
+    fund: v.budgetPoints ?? '0',
+    members,
+    assignments: s.assignments.map((a) => ({
+      id: a.id,
+      name: a.title,
+      classroom: a.isClassroomMode,
+      due: c.deadlineMissing,
+    })),
+    view: v,
+    canManage: s.canManage,
+  };
+}
+export function presentation(user: SessionUser, ui: UI, data: CampusData) {
+  const student = user.role === 'STUDENT',
+    teacher = user.role === 'TEACHER',
+    admin = user.role === 'SCHOOL_ADMIN',
+    ta = user.role === 'TA';
+  const s = data.items.find((s) => s.id === ui.k),
+    assignment = s?.assignments.find((a) => a.id === ui.asgn);
+  const spaces = data.items.map((s) => [s.id, spaceProjection(s, user)] as const);
+  const indexed = new Map(spaces),
+    spaceOf = (id: string) => indexed.get(id);
+  const records = data.items.flatMap((space) => space.runs.map((r) => ({ ...r, space: space.id })));
+  const tasks = records.map((r) => ({
+    ...r,
+    student: r.studentId,
+    assets: r.nodes.flatMap((n) => n.assets),
+    objects: r.nodes.flatMap((n) => n.assets.map((a) => ({ file: a.id }))),
+  }));
+  const works = data.items.flatMap((space) =>
+    space.submissions.map((w) => {
+      const r = tasks.find((r) => r.id === w.workflowRunId),
+        title = space.assignments.find((a) => a.id === w.assignmentId)?.title ?? c.assignment;
+      return {
+        id: w.id,
+        space: space.id,
+        student: w.studentId,
+        task: w.workflowRunId,
+        title,
+        stage: title,
+        assets: r?.assets.map((_, i) => i) ?? [],
+        statusCode: w.review ? 'REVIEWED' : 'PENDING',
+        status: w.review ? c.reviewed : c.pending,
+        score: w.review?.score,
+        excellent: w.review?.recommended,
+        points: r?.settledPoints,
+      };
+    }),
+  );
+  const images = Object.fromEntries(
+    tasks.flatMap((task) => {
+      const cover = task.assets.find((asset) => mediaKind(asset) === 'image');
+      return task.assets.flatMap((asset) => {
+        const thumbnail = mediaKind(asset) === 'image' ? asset : cover;
+        return thumbnail ? [[asset.id, assetUrl(thumbnail.id, true)]] : [];
+      });
+    }),
+  );
+  const project = (k: string) => spaceOf(k)?.kind === 'project';
+  const money = (
+    k: string,
+    id: string | undefined,
+    field: 'available' | 'frozen' | 'settled' | 'locked',
+  ) => spaceOf(k)?.members[id ?? '']?.[field] ?? '0';
+  const pool = (k: string) => {
+    const v = spaceOf(k)?.view;
+    return (
+      v?.poolAvailablePoints ??
+      String(
+        BigInt(v?.budgetPoints ?? 0) - BigInt(v?.settledPoints ?? 0) - BigInt(v?.frozenPoints ?? 0),
+      )
+    );
+  };
+  const spaceTitle = (k: string) => spaceOf(k)?.title ?? k;
+  const nameOf = (id: string) =>
+    id === 'SYSTEM'
+      ? c.systemActor
+      : id === user.userId
+        ? user.displayName
+        : (spaces.find(([, sp]) => sp.members[id])?.[1].members[id]?.name ?? id);
+  const pending = spaces
+    .filter(([, sp]) => !sp.closed)
+    .flatMap(([k, sp]) =>
+      sp.assignments
+        .filter(
+          (a) =>
+            data.items.find((s) => s.id === k)?.assignments.find((x) => x.id === a.id)?.isOpen &&
+            !works.some(
+              (w) => w.space === k && tasks.find((t) => t.id === w.task)?.assignmentId === a.id,
+            ),
+        )
+        .map((a) => ({ k, a })),
+    );
+  const optionsSpace = (all = false): [string, string][] => [
+    ...(all ? [['all', c.allSpaces] as [string, string]] : []),
+    ...spaces.map(([k, sp]): [string, string] => [k, sp.title]),
+  ];
+  const eventLabel = (code: string) => copyLabel(c.ledgerEvents, code, c.otherLedgerEvent);
+  const logs = data.ledger.map((l) => ({
+    ...l,
+    seq: l.id,
+    time: l.createdAt,
+    space: l.spaceId,
+    task: l.taskId,
+    actor: l.actorId,
+    event: eventLabel(l.eventType),
+    actorLabel:
+      l.actorId === 'SYSTEM' || student || nameOf(l.actorId) === l.actorId
+        ? nameOf(l.actorId)
+        : nameOf(l.actorId) + ' · ' + l.actorId,
+    note: copyLabel(ledgerReasons.get(l.eventType) ?? {}, l.reason, l.reason),
+  }));
+  const filtered = () => {
+    const q = ledgerFilters(ui);
+    const filtered = logs.filter(
+      (l) =>
+        (!q.spaceId || l.space === q.spaceId) &&
+        (!q.actorId || l.actor === q.actorId) &&
+        (!q.eventType || l.eventType === q.eventType) &&
+        (!q.q ||
+          [l.task, l.event, l.eventType, l.note, l.reason, l.studentNumber, l.spaceName, l.actor]
+            .join(' ')
+            .toLowerCase()
+            .includes(q.q.toLowerCase())),
+    );
+    if (q.sort && q.sort !== 'time_desc') {
+      const field = q.sort.startsWith('amount') ? 'signedPoints' : 'consumedPoints',
+        dir = q.sort.endsWith('asc') ? 1 : -1;
+      filtered.sort((a, b) => dir * (a[field] - b[field]));
+    }
+    return filtered;
+  };
+  const area = (id: string, value: string, rows = 3) =>
+    '<textarea id="' +
+    esc(id) +
+    '" rows="' +
+    rows +
+    '" maxlength="8000">' +
+    esc(value) +
+    '</textarea>';
+  const limits = data.budget;
+  const reached = (percent: number) =>
+    !!limits &&
+    BigInt(limits.exposurePoints) * 100n >= BigInt(limits.totalPoolPoints) * BigInt(percent);
+  const thresholds = SEMESTER_BUDGET_DEFAULTS;
+  const waterLevel = reached(thresholds.circuitBreakerPercent)
+    ? 'hard'
+    : reached(thresholds.orangeAlertPercent)
+      ? 'orange'
+      : reached(thresholds.yellowAlertPercent)
+        ? 'yellow'
+        : 'ok';
+  const stateBadge = (label: string) => v.badge(label, 'neutral');
+  const titlePage = (p: Page) =>
+    p === 'home'
+      ? student
+        ? c.studentHome
+        : admin
+          ? c.adminHome
+          : ta
+            ? c.taHome
+            : c.manager
+      : menuLabels[p];
+  const v = createViews({
+    ui: { ...ui, user: user.userId },
+    db: { free: limits?.regularAvailPoints ?? 0, reserve: limits?.reserveAvailPoints ?? 0, tasks },
+    esc,
+    fmt: formatPoints,
+    isStudent: () => student,
+    isAdmin: () => admin,
+    isOps: () => false,
+    mayCreate: () => teacher,
+    demoSpace: () => false,
+    canWrite: (k: string) => !!spaceOf(k)?.canManage,
+    spaces: () => spaces,
+    spaceOf,
+    project,
+    spaceTitle,
+    spaceCode: esc,
+    spaceMedia: (k: string) =>
+      tasks
+        .find((t) => t.space === k && t.assets.some((a) => images[a.id]))
+        ?.assets.map((a) => images[a.id])
+        .find(Boolean) ?? '',
+    used: (k: string, id?: string) =>
+      id ? money(k, id, 'settled') : (spaceOf(k)?.view.settledPoints ?? '0'),
+    frozen: (k: string, id?: string) =>
+      id ? money(k, id, 'frozen') : (spaceOf(k)?.view.frozenPoints ?? '0'),
+    locked: (k: string, id: string) => money(k, id, 'locked'),
+    available: (k: string, id: string) => money(k, id, 'available'),
+    pool,
+    stateBadge,
+    pendingWorks: () => works.filter((w) => w.statusCode === 'PENDING'),
+    pendingAssignments: () => (student ? pending : []),
+    mineTasks: () =>
+      admin ? data.items.map((s) => ({ frozenPoints: s.view.frozenPoints ?? '0' })) : tasks,
+    visibleWorks: () => works,
+    held: (r: CampusRun) => r.frozenPoints,
+    total: (values: (number | string)[]) => values.reduce<bigint>((a, b) => a + BigInt(b), 0n),
+    titlePage,
+    nameOf,
+    lookupT: (id: string) => tasks.find((t) => t.id === id),
+    ART: images,
+    optionsSpace,
+    area,
+    STUDIO_MODS: modules,
+    CAMERAS: Object.values(c.cameraOptions),
+    RATIOS: ['16:9', '9:16', '1:1'],
+    titles: [c.concept, c.material, c.film],
+    sampleShots: [0, 1, 2, 3].map(() => ['', '', '']),
+    studioPreview: () => {
+      const n = s?.runs
+          .filter((r) => r.assignmentId === ui.asgn)
+          .flatMap((r) => r.nodes)
+          .find((n) => n.stepIndex === ui.previewStep && n.assets.length),
+        a = n?.assets[0];
+      return {
+        src: a && mediaKind(a) === 'image' ? assetUrl(a.id, true) : '',
+        caption: a ? c.ready : c.queued,
+      };
+    },
+    gatewayBadge: () =>
+      v.badge(
+        limits?.isPausedByAdmin ? c.manualState : c.waterStatus[waterLevel],
+        waterLevel === 'hard' || limits?.isPausedByAdmin
+          ? 'err'
+          : waterLevel === 'ok'
+            ? 'good'
+            : 'warn',
+      ),
+    validLedger: () => logs,
+    filteredLedger: filtered,
+    ledgerEventOptions: () => [
+      ['all', c.allEvents],
+      ...Array.from(new Set(logs.map((l) => l.eventType)), (code) => [code, eventLabel(code)]),
+    ],
+    dtime: (d: string) => new Date(d).toLocaleString('zh-CN'),
+    ledgerAmount: (l: (typeof logs)[number]) => l.signedPoints,
+    consumed: (l: (typeof logs)[number]) => l.consumedPoints,
+  });
+  const { heading, card, btn, field, sel, inp, badge, metrics, empty, row, actions } = v;
+  const spaceSelect = () => field(c.selectSpace, sel('spacePick', optionsSpace(), ui.k));
+  const termSelect = () =>
+    field(
+      c.semester,
+      sel(
+        'termPick',
+        data.terms.map((t) => [t.id, t.termCode]),
+        data.semesterId,
+      ),
+    );
+  const filters = (html: string) => '<div class="filters">' + html + '</div>';
+  const blank = () => empty(c.noSpace);
+  function budget() {
+    if (!limits) return heading(c.wallet) + empty(c.empty);
+    const pct =
+      BigInt(limits.totalPoolPoints) > 0n
+        ? Number((BigInt(limits.exposurePoints) * 10000n) / BigInt(limits.totalPoolPoints)) / 100
+        : 0;
+    const meter =
+      '<div class="meter-panel ' +
+      waterLevel +
+      '"><strong class="big-number">' +
+      pct.toFixed(2) +
+      '%</strong><div class="waterline" role="meter" aria-label="' +
+      esc(c.water) +
+      '" aria-valuenow="' +
+      pct +
+      '" aria-valuemin="0" aria-valuemax="100" aria-valuetext="' +
+      esc(pct.toFixed(2) + '% · ' + c.waterStatus[waterLevel]) +
+      '"><i style="width:' +
+      Math.min(100, pct) +
+      '%"></i></div><div class="water-key"><span>' +
+      esc(c.waterStatus[waterLevel]) +
+      '</span></div></div>';
+    const catalog =
+      '<div class="price-matrix">' +
+      categories
+        .map(
+          (cat, i) =>
+            '<div class="price-col"><h3>' +
+            esc([c.image, c.video, c.audio][i]) +
+            '</h3>' +
+            MODEL_CATALOG.filter((m) => m.category === cat)
+              .map(
+                (m) =>
+                  '<div class="price-item"><div class="price-item-top"><strong>' +
+                  esc(m.name) +
+                  '</strong><span class="amount">' +
+                  formatPoints(m.points) +
+                  ' ' +
+                  esc(c.pay) +
+                  '</span></div><small>' +
+                  esc(m.unit) +
+                  ' · ' +
+                  esc(m.tier) +
+                  '</small></div>',
+              )
+              .join('') +
+            '</div>',
+        )
+        .join('') +
+      '</div>';
+    const payments = s
+      ? card(
+          c.fundTitle,
+          spaceSelect() +
+            field(
+              c.source,
+              sel(
+                'fundtype',
+                [
+                  ['REGULAR', c.regular],
+                  ['RESERVE', c.reserve],
+                ],
+                'REGULAR',
+              ),
+            ) +
+            field(c.amount, inp('fundamt', '', 'number', 'min="1" required')) +
+            field(c.approval, inp('proof')) +
+            actions(btn(c.fund, 'fund', s.id, 'btn', s.status === 'ARCHIVED')),
+        ) +
+        card(
+          c.archive,
+          row(s.name, s.status === 'ARCHIVED' ? c.archived : c.active) +
+            metrics([
+              [c.available, pool(s.id)],
+              [c.frozen, s.view.frozenPoints ?? '0'],
+            ]) +
+            btn(c.archive, 'archive', s.id, 'ghost', s.status === 'ARCHIVED'),
+        )
+      : blank();
+    return (
+      heading(c.wallet, btn(c.export, 'export', '', 'ghost')) +
+      filters(termSelect()) +
+      v.stats(
+        v.stat('school', c.budgetTotal, limits.totalPoolPoints, limits.termCode),
+        v.stat('wallet', c.budgetFree, limits.regularAvailPoints, c.regular),
+        v.stat('layers', c.budgetReserve, limits.reserveAvailPoints, c.reserve),
+        v.stat('activity', c.exposure, limits.exposurePoints, c.water),
+      ) +
+      '<div class="pane-scroll budget-panes">' +
+      card(
+        c.water,
+        meter +
+          row(c.hard, c.fundHelp) +
+          btn(limits.isPausedByAdmin ? c.resume : c.pause, 'gateway', '', 'ghost'),
+      ) +
+      '<div class="grid equal">' +
+      payments +
+      '</div>' +
+      (s ? supplements(s) : '') +
+      card(c.catalog, catalog, badge(c.pointRate), 'listcard') +
+      '</div>'
+    );
+  }
+  function supplements(space: Space) {
+    return card(
+      c.supplements,
+      space.supplements
+        .map((m) =>
+          row(
+            m.evidence,
+            formatPoints(m.requestedPoints) + ' · ' + c.pendingStatus[m.status],
+            admin && m.status === 'PENDING' ? btn(c.approve, 'approve', m.id, 'ghost small') : '',
+          ),
+        )
+        .join('') || empty(c.empty),
+      !admin && (ta || space.canManage) && space.status === 'ACTIVE'
+        ? btn(c.register, 'memo', space.id, 'ghost small')
+        : '',
+    );
+  }
+  function members() {
+    if (!s) return heading(c.members) + blank();
+    const roster = ta
+      ? card(
+          c.member,
+          s.roster
+            .map((m) => row(m.displayName, m.status === 'ACTIVE' ? c.onRoster : c.exited))
+            .join('') || empty(c.emptyRoster),
+        )
+      : v.memberList(s.id);
+    return (
+      heading(c.members, spaceSelect()) +
+      (!ta
+        ? metrics([
+            [c.fullBudget, s.view.budgetPoints ?? '0'],
+            [c.available, s.view.poolAvailablePoints ?? s.view.unallocatedPoints ?? '0'],
+            [c.frozen, s.view.frozenPoints ?? '0'],
+          ])
+        : '') +
+      roster +
+      supplements(s)
+    );
+  }
+  function classProgress(space: Space) {
+    const selected = space.assignments.find((a) => a.id === ui.monitor) ?? space.assignments[0];
+    if (!selected) return '';
+    const roster = (space.view.members ?? []).filter(
+      (m) => m.status === space.status || m.status === 'PENDING_EXIT',
+    );
+    const submissions = space.submissions.filter((w) => w.assignmentId === selected.id);
+    const runs = space.runs.filter((r) => r.assignmentId === selected.id);
+    const rows = roster.map((m) => {
+      // Both lists are newest first. Keep a submitted version and its review
+      // together even if the same student has since started another run.
+      const work = submissions.find((w) => w.studentId === m.userId);
+      const run = work
+        ? runs.find((r) => r.id === work.workflowRunId)
+        : runs.find((r) => r.studentId === m.userId);
+      const delivery = run?.nodes.flatMap((n) => n.assets).at(-1);
+      const status = work?.review
+        ? formatCopy(c.graded, { score: work.review.score })
+        : work
+          ? c.submitted
+          : run
+            ? c.runStatus[run.status]
+            : c.notStarted;
+      const number = m.studentNumber ?? c.absent;
+      return row(
+        m.displayName,
+        m.status === 'PENDING_EXIT' ? number + ' · ' + c.pendingExit : number,
+        actions(
+          badge(status, work?.review ? 'good' : 'neutral'),
+          run ? btn(c.task, 'task', run.id, 'ghost small') : '',
+          delivery ? btn(c.viewResult, 'asset', delivery.id, 'ghost small') : '',
+          work ? btn(c.reviewNote, 'work', work.id, 'ghost small') : '',
+        ),
+      );
+    });
+    return card(
+      c.classProgress,
+      field(
+        c.selectAssignment,
+        sel(
+          'monitor',
+          space.assignments.map((a) => [a.id, a.title]),
+          selected.id,
+        ),
+      ) + (rows.join('') || empty(c.emptyRoster)),
+      '',
+      'class-progress',
+    );
+  }
+  function detail() {
+    if (!s) return blank();
+    return (
+      heading(s.name, btn(c.spaces, 'nav', 'spaces', 'ghost')) +
+      '<div class="grid equal">' +
+      card(
+        c.detail,
+        row(c.owner, s.ownerName ?? c.absent) +
+          row(c.kind, s.type === 'COURSE' ? c.course : c.project),
+        badge(s.status === 'ACTIVE' ? c.active : c.archived),
+      ) +
+      card(
+        student ? c.myWallet : c.members,
+        student
+          ? metrics([
+              [c.available, s.view.myAvailablePoints ?? '0'],
+              [c.frozen, s.view.myTaskFrozenPoints ?? '0'],
+              [c.settled, s.view.mySettledPoints ?? '0'],
+              [c.adminHold, s.view.myAdminFrozenPoints ?? '0'],
+            ]) +
+              (s.type === 'PROJECT'
+                ? row(c.cap, formatPoints(s.view.myLimitPoints)) +
+                  row(c.projectBalance, formatPoints(s.view.poolAvailablePoints))
+                : '')
+          : btn(c.members, 'nav', 'members', 'ghost'),
+      ) +
+      '</div>' +
+      (teacher ? classProgress(s) : '') +
+      card(
+        c.assignment,
+        '<div class="asgn-list">' +
+          (s.assignments
+            .map(
+              (a) =>
+                '<div class="asgn-card"><div class="asgn-main"><h3>' +
+                esc(a.title) +
+                '</h3><div class="asgn-meta">' +
+                badge(c.mode[a.billingUnit]) +
+                badge(a.isOpen ? c.open : c.closed) +
+                '</div></div>' +
+                (!ta && !admin
+                  ? btn(
+                      student ? c.launch : c.viewStudio,
+                      'launch',
+                      a.id,
+                      'btn small',
+                      !assignmentOpen(s, a.id),
+                    )
+                  : '') +
+                '</div>',
+            )
+            .join('') || empty(c.noAssignment)) +
+          '</div>',
+        s.canManage ? btn(c.publish, 'publish') : '',
+      )
+    );
+  }
+  const assets = (r: CampusRun) =>
+    r.nodes.flatMap((n) => n.assets.map((a) => ({ asset: a, model: n.modelId })));
+  function taskView(r: CampusRun) {
+    const delivered = assets(r);
+    const canCreate = student && assignmentOpen(s, r.assignmentId);
+    return (
+      heading(c.task, btn(c.tasks, 'nav', 'tasks', 'ghost')) +
+      '<div class="grid equal">' +
+      card(
+        r.id,
+        row(c.status, c.runStatus[r.status]) +
+          metrics([
+            [c.frozen, r.frozenPoints],
+            [c.settled, r.settledPoints],
+          ]) +
+          row(c.prompt, r.prompt) +
+          actions(
+            student && r.status === 'QUEUED' ? btn(c.cancelRun, 'cancelRun', r.id, 'ghost') : '',
+            canCreate && r.status === 'PARTIAL_SUCCEEDED' ? btn(c.retry, 'retryRun', r.id) : '',
+            canCreate ? btn(c.useAgain, 'useAgain', r.id, 'ghost') : '',
+          ),
+      ) +
+      card(
+        c.artifacts,
+        delivered
+          .map(({ asset, model }) =>
+            row(
+              model,
+              formatPoints(asset.byteLength) + ' B',
+              btn(c.preview, 'asset', asset.id, 'ghost small'),
+            ),
+          )
+          .join('') || empty(c.queued),
+      ) +
+      '</div>'
+    );
+  }
+  function studio() {
+    if (!s) return heading(c.studio) + blank();
+    if (s.status === 'ARCHIVED')
+      return (
+        heading(c.studio) +
+        card(
+          c.archived,
+          row(c.readonly, c.archivedReadOnly, btn(c.reviews, 'nav', 'reviews', 'ghost')),
+        )
+      );
+    const a = assignment,
+      d = ui as Draft,
+      price = a ? quote(d, a) : { points: 0, steps: [] };
+    const group = ui.modelGroup,
+      buttons = MODEL_CATALOG.filter((m) => m.category === group)
+        .map((m) =>
+          btn(
+            m.name + ' · ' + formatPoints(m.points) + ' ' + c.pay,
+            'model',
+            m.id,
+            'model-card ' + (ui[`${group}Model`] === m.id ? 'on' : ''),
+            !a?.allowedModelIds.includes(m.id) || (a.isClassroomMode && !m.classroomAllowed),
+          ),
+        )
+        .join('');
+    const picker =
+      '<section class="model-section"><div class="model-section-title"><strong>' +
+      esc(c.models) +
+      '</strong><div class="model-tabs">' +
+      categories
+        .map((cat, i) =>
+          btn([c.image, c.video, c.audio][i]!, 'modelGroup', cat, cat === group ? 'on' : ''),
+        )
+        .join('') +
+      '</div></div><div class="model-grid">' +
+      buttons +
+      '</div></section>';
+    const inspector =
+      '<aside class="inspector"><section class="inspector-panel"><div class="inspector-body"><div class="cardhead"><h2>' +
+      v.ic('tool') +
+      esc(c.inspector) +
+      '</h2></div>' +
+      field(
+        c.assignment,
+        sel(
+          'assignPick',
+          s.assignments.filter((a) => a.isOpen).map((a) => [a.id, a.title]),
+          ui.asgn,
+        ),
+      ) +
+      (a ? field(c.prompt, area('prompt', ui.draft, 3)) + picker : empty(c.noAssignment)) +
+      '</div>' +
+      (a
+        ? '<div class="quote"><div class="quote-line"><div><small>' +
+          esc(c.quote + ' · ' + c.mode[a.billingUnit]) +
+          '</small><strong>' +
+          formatPoints(price.points) +
+          ' <small>' +
+          esc(c.pay) +
+          '</small></strong></div></div>' +
+          (student
+            ? btn(c.submit, 'generate', '', 'btn submit-btn', !a.isOpen || !price.points)
+            : badge(c.viewStudio)) +
+          '</div>'
+        : '') +
+      '</section></aside>';
+    const tools = v.workspaceTools(s.id, a),
+      img = price.steps.find((x) => x.modelId === d.imgModel),
+      im = img ? (MODEL_CATALOG.find((m) => m.id === img.modelId)?.points ?? 0) : 0;
+    const previewNode = s.runs
+      .filter((r) => r.assignmentId === ui.asgn)
+      .flatMap((r) => r.nodes)
+      .find((n) => n.stepIndex === ui.previewStep && n.assets.length);
+    let monitor = v.monitorView(s.id);
+    const preview = previewNode?.assets[0];
+    if (preview && mediaKind(preview) !== 'image')
+      monitor = monitor.replace(/<div class="blank-message">[\s\S]*?<\/div>/, () =>
+        media(preview, c.preview),
+      );
+    return (
+      heading(c.studio, btn(c.detail, 'space', s.id, 'ghost small')) +
+      v.studioToolbar(s.id) +
+      '<div class="studio-grid"><div class="studio-work">' +
+      (tools ? '<div class="mode-tools">' + tools + '</div>' : '') +
+      monitor +
+      v.pipeline(s.id, [im, im * 2, price.points - im * 3]) +
+      '</div>' +
+      inspector +
+      '</div><div class="grid equal studio-bottom">' +
+      card(
+        c.workHistory,
+        s.runs
+          .slice(0, 4)
+          .map((r) => row(r.id, c.runStatus[r.status], btn(c.details, 'task', r.id, 'ghost small')))
+          .join('') || empty(c.emptyTasks),
+      ) +
+      card(
+        student ? c.myWallet : c.fullBudget,
+        metrics([
+          [c.available, student ? (s.view.myAvailablePoints ?? '0') : pool(s.id)],
+          [c.frozen, student ? (s.view.myTaskFrozenPoints ?? '0') : (s.view.frozenPoints ?? '0')],
+        ]),
+      ) +
+      '</div>'
+    );
+  }
+  function page() {
+    switch (ui.page) {
+      case 'home':
+        if (ta)
+          return (
+            heading(c.taHome) +
+            card(
+              c.spaces,
+              data.items
+                .map((x) => row(x.name, c.readonly, btn(c.enter, 'space', x.id, 'ghost small')))
+                .join('') || blank(),
+            )
+          );
+        return v.dashboard();
+      case 'spaces':
+        return ta
+          ? heading(c.spaces) +
+              data.items.map((x) => card(x.name, btn(c.enter, 'space', x.id))).join('')
+          : v.spaceList();
+      case 'detail':
+        return detail();
+      case 'wallet':
+        return budget();
+      case 'members':
+        return members();
+      case 'ledger':
+        return v.ledgerPage();
+      case 'reviews': {
+        const list = works.filter((w) => ui.filter === 'all' || w.statusCode === ui.filter),
+          w = list[0],
+          r = w && records.find((r) => r.id === w.task);
+        const wall = v.workTable(list.slice().reverse());
+        const details =
+          list.length === 1 && r
+            ? card(
+                c.artifacts,
+                '<div class="review-files">' +
+                  assets(r)
+                    .map(({ asset, model }) =>
+                      row(
+                        model,
+                        formatPoints(asset.byteLength) + ' B',
+                        btn(c.preview, 'asset', asset.id, 'ghost small'),
+                      ),
+                    )
+                    .join('') +
+                  '</div>' +
+                  row(c.prompt, r.prompt) +
+                  row(c.task, r.id),
+                badge(c.ready, 'good'),
+                'review-details',
+              )
+            : '';
+        return (
+          heading(student ? c.stageReview : c.titleReview, badge(String(list.length), 'neutral')) +
+          filters(
+            field(
+              c.status,
+              sel(
+                'filter',
+                [
+                  ['all', c.all],
+                  ['PENDING', c.pending],
+                  ['REVIEWED', c.reviewed],
+                ],
+                ui.filter,
+              ),
+            ),
+          ) +
+          (details ? '<div class="review-focus">' + wall + details + '</div>' : wall)
+        );
+      }
+      case 'studio':
+        return studio();
+      case 'task': {
+        const r = records.find((r) => r.id === ui.task);
+        return r ? taskView(r) : empty(c.emptyTasks);
+      }
+      case 'tasks':
+        return (
+          heading(c.tasks) +
+          '<div class="task-feed">' +
+          (records
+            .map(
+              (r) =>
+                '<article class="task-item"><div class="task-info">' +
+                v.textCell(r.id, spaceTitle(r.space)) +
+                badge(c.runStatus[r.status]) +
+                '</div><div class="task-side">' +
+                metrics([
+                  [c.frozen, r.frozenPoints],
+                  [c.settled, r.settledPoints],
+                ]) +
+                btn(c.details, 'task', r.id, 'ghost small') +
+                '</div></article>',
+            )
+            .join('') || empty(c.emptyTasks)) +
+          '</div>'
+        );
+      case 'gallery':
+        return (
+          heading(c.gallery) +
+          card(
+            c.artifacts,
+            '<div class="works">' +
+              (records
+                .flatMap((r) =>
+                  assets(r).map(
+                    ({ asset, model }) =>
+                      '<article class="worktile">' +
+                      (mediaKind(asset) === 'image' ? media(asset, model) : '') +
+                      '<div>' +
+                      v.textCell(model, spaceTitle(r.space)) +
+                      btn(c.preview, 'asset', asset.id, 'ghost small') +
+                      '</div></article>',
+                  ),
+                )
+                .join('') || empty(c.noRuns)) +
+              '</div>',
+          )
+        );
+      case 'handover':
+        return (
+          heading(c.handover) +
+          (!s
+            ? blank()
+            : card(
+                c.owner,
+                spaceSelect() +
+                  row(c.owner, s.ownerName ?? c.absent) +
+                  field(
+                    c.handoverTo,
+                    sel(
+                      'toTeacher',
+                      data.teachers.map((t) => [t.id, t.displayName + ' · ' + t.account]),
+                      '',
+                    ),
+                  ) +
+                  btn(c.handoverSave, 'swap', s.id, 'btn', s.status === 'ARCHIVED'),
+              ))
+        );
+    }
+  }
+  return { v, page, s, assignment, records, works, area, spaceSelect };
+}

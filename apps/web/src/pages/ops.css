@@ -1,0 +1,153 @@
+.ops-portal {
+  min-height: 100dvh;
+  background: #101720;
+  color: #edf2f8;
+  --op-surface: #19232e;
+  --op-border: #34434f;
+  --op-ink: #9fafbb;
+  --op-focus: #78d9c6;
+  color-scheme: dark;
+}
+html[data-theme='light'] .ops-portal {
+  background: #edf2f3;
+  color: #142532;
+  --op-surface: #fff;
+  --op-border: #becccf;
+  --op-ink: #435c66;
+  --op-focus: #136655;
+  color-scheme: light;
+}
+.ops-portal button,
+.ops-portal input,
+.ops-portal select {
+  border: 1px solid var(--op-border);
+  border-radius: 5px;
+  background: var(--op-surface);
+  color: inherit;
+  padding: 0.55rem 0.85rem;
+}
+.ops-portal button:hover {
+  border-color: var(--op-focus);
+}
+.ops-portal .ops-primary {
+  background: #69d0b9;
+  color: #102e28;
+  font-weight: 700;
+}
+.ops-bar,
+.ops-heading,
+.ops-summary,
+.ops-row,
+.ops-term dl {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.ops-bar {
+  border-bottom: 1px solid var(--op-border);
+  padding: 1rem clamp(1rem, 5vw, 5rem);
+  color: inherit;
+}
+.ops-bar strong {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin-right: auto;
+  letter-spacing: 0.1em;
+}
+.ops-bar svg {
+  width: 1.15rem;
+}
+.ops-login {
+  display: grid;
+  place-items: center;
+  min-height: 75dvh;
+  padding: 1.25rem;
+}
+.ops-login form,
+.ops-console section {
+  background: var(--op-surface);
+  border: 1px solid var(--op-border);
+  border-radius: 9px;
+  padding: clamp(1rem, 2.6vw, 2rem);
+}
+.ops-login form {
+  width: min(100%, 360px);
+  display: grid;
+  gap: 1.3rem;
+  border-top: 3px solid var(--op-focus);
+}
+.ops-login label {
+  display: grid;
+  gap: 0.4rem;
+}
+.ops-login h1,
+.ops-console h1 {
+  font-size: 1.9rem;
+  font-weight: 650;
+}
+.ops-console {
+  margin: auto;
+  max-width: 1200px;
+  display: grid;
+  gap: 1.3rem;
+  padding: 2rem clamp(1rem, 4vw, 3rem);
+}
+.ops-heading {
+  justify-content: space-between;
+}
+.ops-console h2 {
+  font-size: 1.25rem;
+  font-weight: 650;
+  margin-bottom: 1rem;
+}
+.ops-console h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 1rem 0 0.4rem;
+}
+.ops-console p,
+.ops-term dt,
+.ops-term small {
+  color: var(--op-ink);
+}
+.ops-console section > * + * {
+  margin-top: 0.7rem;
+}
+.ops-row,
+.ops-ticket,
+.ops-term {
+  border-top: 1px solid var(--op-border);
+  padding-top: 0.8rem;
+}
+.ops-term dl {
+  align-items: start;
+}
+.ops-term dl div {
+  flex: 1;
+  min-width: 8rem;
+}
+.ops-term dd {
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+}
+.ops-console code {
+  overflow-wrap: anywhere;
+}
+.ops-row input {
+  min-width: 0;
+}
+.ops-portal [role='alert'],
+.portal-error {
+  padding: 0.7rem;
+  color: #b13632;
+  background: #ffe9e7;
+}
+.portal-error {
+  position: fixed;
+  z-index: 1000;
+  bottom: 0;
+  left: 0;
+  right: 0;
+}

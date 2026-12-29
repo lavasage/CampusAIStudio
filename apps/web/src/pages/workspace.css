@@ -1,0 +1,115 @@
+.campus-workspace .delivery-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 55vh;
+  object-fit: contain;
+  margin: auto;
+}
+.campus-workspace .check-option {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 0.4rem 0;
+}
+.campus-workspace .check-option input {
+  width: auto;
+}
+.campus-workspace #form-status:not(:empty) {
+  padding: 0.6rem;
+  color: var(--red-ink);
+}
+.campus-workspace #identity {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+.campus-workspace #toast:not(:empty) {
+  pointer-events: none;
+}
+.campus-workspace [data-a='logout'] {
+  white-space: nowrap;
+}
+.campus-workspace .spacecode {
+  overflow-wrap: anywhere;
+}
+.campus-workspace .meter-panel.ok {
+  --water-color: #238356;
+}
+.campus-workspace .meter-panel.yellow {
+  --water-color: #916a00;
+}
+.campus-workspace .meter-panel.orange {
+  --water-color: #b24a0c;
+}
+.campus-workspace .meter-panel.hard {
+  --water-color: #bf283a;
+}
+html[data-theme='dark'] .campus-workspace .meter-panel.ok {
+  --water-color: #71d6a1;
+}
+html[data-theme='dark'] .campus-workspace .meter-panel.yellow {
+  --water-color: #f5d252;
+}
+html[data-theme='dark'] .campus-workspace .meter-panel.orange {
+  --water-color: #ff9d52;
+}
+html[data-theme='dark'] .campus-workspace .meter-panel.hard {
+  --water-color: #ff7e86;
+}
+.campus-workspace .meter-panel .waterline i {
+  background: var(--water-color);
+}
+.campus-workspace .meter-panel .water-key span {
+  color: var(--water-color);
+  font-weight: 650;
+}
+.campus-workspace .class-progress .row,
+.campus-workspace .class-progress .actions {
+  flex-wrap: wrap;
+}
+.campus-workspace .studio-grid > * {
+  min-width: 0;
+}
+.campus-workspace #workspace-form .btn {
+  margin-top: 0.65rem;
+}
+.campus-workspace #workspace-form textarea {
+  width: 100%;
+}
+.campus-workspace .worktile .delivery-preview {
+  height: auto;
+}
+.campus-workspace .monitor-frame video {
+  max-width: 100%;
+  max-height: 100%;
+}
+.campus-workspace [aria-busy='true'] {
+  cursor: progress;
+}
+@media (max-width: 600px) {
+  .campus-workspace .bar-top {
+    flex-wrap: wrap;
+    height: auto;
+    gap: 4px;
+  }
+  .campus-workspace .toptools {
+    max-width: 100%;
+    gap: 5px;
+  }
+  .campus-workspace #identity {
+    max-width: 40vw;
+    font-size: 11px;
+  }
+  .campus-workspace .bar-nav {
+    min-width: 0;
+  }
+  .campus-workspace .term:empty {
+    display: none;
+  }
+  .campus-workspace #main {
+    min-width: 0;
+  }
+  .campus-workspace .model-grid {
+    min-width: 0;
+  }
+}

@@ -1,0 +1,177 @@
+import { createHash } from 'node:crypto';
+import type { PrismaClient } from '@prisma/client';
+import type { AiPollResult, StorageAdapter, StorageObjectVerification } from '@campus-ai/shared';
+import { assertSafeIntegerPoints } from '@campus-ai/shared';
+import {
+  beginTransfer,
+  claimRepair,
+  deferWork,
+  finalizeNode,
+  matchesSource,
+  pinSource,
+  renewTransfer,
+  withWork,
+  WORKER_LEASE_MS,
+  type TransferUnit,
+  type Work,
+} from '@campus-ai/api/worker';
+
+export async function planDelivery(db: PrismaClient, work: Work, result: AiPollResult) {
+  const outputs =
+    result.deliveredUnits ?? result.artifactUrls?.map((artifactUrl) => ({ artifactUrl }));
+  if (outputs?.length !== work.quantity || result.failedUnits?.length) return null;
+  const keyPrefix = [work.node.tenantId, work.run.id, work.node.id, 'r' + work.node.logicalAttempt]
+    .map(encodeURIComponent)
+    .join('/');
+  const units: TransferUnit[] = outputs.map((output, i) => ({
+    key: (i === 0 ? work.node.plannedObjectKey : null) ?? keyPrefix + '/output-' + (i + 1),
+    source: output.artifactUrl
+      ? { artifactUrl: output.artifactUrl }
+      : 'text' in output && output.text !== undefined
+        ? { text: output.text }
+        : 'embedding' in output && output.embedding
+          ? { embedding: output.embedding }
+          : {},
+  }));
+  if (units.some((u) => !Object.keys(u.source).length)) return null;
+  const points = assertSafeIntegerPoints(
+    result.actualPoints ?? work.request.unitPricePoints! * work.quantity,
+  );
+  const expiry = result.sourceExpiresAt ? Date.parse(result.sourceExpiresAt) : NaN;
+  return beginTransfer(
+    db,
+    work,
+    units,
+    points,
+    Number.isFinite(expiry) ? new Date(expiry) : undefined,
+  );
+}
+class SourceGone extends Error {}
+async function sourceBytes(unit: TransferUnit) {
+  const source = unit.source;
+  if (source.artifactUrl) {
+    const url = new URL(source.artifactUrl);
+    if (!['https:', 'data:'].includes(url.protocol)) throw new Error('Unsupported artifact source');
+    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
+    if (response.status === 404 || response.status === 410) throw new SourceGone();
+    if (!response.ok) throw new Error('Artifact source unavailable');
+    return {
+      bytes: new Uint8Array(await response.arrayBuffer()),
+      contentType: response.headers.get('content-type') ?? 'application/octet-stream',
+    };
+  }
+  if (source.text !== undefined)
+    return { bytes: Buffer.from(source.text), contentType: 'text/plain' };
+  if (!source.embedding) throw new Error('Missing artifact source');
+  return { bytes: Buffer.from(JSON.stringify(source.embedding)), contentType: 'application/json' };
+}
+export async function transfer(
+  db: PrismaClient,
+  storage: StorageAdapter,
+  work: Work,
+  retryMs: number,
+): Promise<void> {
+  const controller = new AbortController();
+  // Stop an in-flight PUT before another process can acquire our expired transfer lease.
+  const deadline = setTimeout(() => controller.abort(), WORKER_LEASE_MS - 5_000);
+  let renewal: Promise<void> | undefined;
+  const heartbeat = setInterval(() => {
+    if (!renewal)
+      renewal = renewTransfer(db, work)
+        .then((live) => {
+          if (live) deadline.refresh();
+          else controller.abort();
+        })
+        .catch(() => controller.abort())
+        .finally(() => {
+          renewal = undefined;
+        });
+  }, WORKER_LEASE_MS / 3);
+  let repair: Work | null | void;
+  try {
+    repair = await verifyDelivery(db, storage, work, retryMs, controller.signal);
+  } finally {
+    clearInterval(heartbeat);
+    await renewal;
+    clearTimeout(deadline);
+  }
+  if (repair) await transfer(db, storage, repair, retryMs);
+}
+async function verifyDelivery(
+  db: PrismaClient,
+  storage: StorageAdapter,
+  work: Work,
+  retryMs: number,
+  signal: AbortSignal,
+) {
+  const plan = work.node.transferPlan as unknown as TransferUnit[] | null;
+  if (!plan || plan.length !== work.quantity) {
+    await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'MISSING_TRANSFER_MANIFEST');
+    return;
+  }
+  const objects: StorageObjectVerification[] = [];
+  // A storage exception is inconclusive, including during the final expiry probe.
+  try {
+    for (const [i, unit] of plan.entries()) {
+      let object = await storage.verifyObject(unit.key);
+      if (object.exists && !object.readable) {
+        await deferWork(db, work, 'TRANSFERRING', retryMs);
+        return;
+      }
+      if (!matchesSource(object, unit) && !work.fence.expiryProbe) {
+        const { bytes, contentType } = await sourceBytes(unit);
+        const sha256 = createHash('sha256').update(bytes).digest('hex');
+        if (
+          !bytes.byteLength ||
+          !(await pinSource(db, work, i, sha256, bytes.byteLength, contentType))
+        ) {
+          await deferWork(db, work, 'TRANSFERRING', retryMs);
+          return;
+        }
+        Object.assign(unit, { sha256, byteLength: bytes.byteLength, contentType });
+        await storage.upload({
+          key: unit.key,
+          body: bytes,
+          contentType,
+          signal,
+          metadata: {
+            'x-source-sha256': sha256,
+            'x-source-bytes': String(bytes.byteLength),
+            'x-trace-id': work.run.traceId,
+          },
+        });
+        object = await storage.verifyObject(unit.key);
+      }
+      objects.push(object);
+    }
+  } catch (error) {
+    if (error instanceof SourceGone)
+      await withWork(db, work, (tx, node, now) =>
+        tx.nodeRun.update({ where: { id: node.id }, data: { sourceExpiresAt: now } }),
+      );
+    await deferWork(db, work, 'TRANSFERRING', retryMs);
+    return;
+  }
+  const verified = objects.every((object, i) => matchesSource(object, plan[i]!));
+  if (!verified && work.fence.expiryProbe) {
+    // Both missing and corrupt copies can be repaired while the source is available.
+    const repair = await claimRepair(db, work);
+    if (repair) return repair;
+  }
+  if (!verified && !work.fence.expiryProbe) {
+    await deferWork(db, work, 'TRANSFERRING', retryMs);
+    return;
+  }
+  await db.$transaction((tx) =>
+    finalizeNode(tx, {
+      tenantId: work.node.tenantId,
+      nodeId: work.node.id,
+      runId: work.run.id,
+      traceId: work.run.traceId,
+      evidence: verified ? 'VERIFIED_DELIVERY' : 'CONFIRMED_FAILURE',
+      authoritative: true,
+      fence: work.fence,
+      ...(verified ? { verified: objects } : { expiredObjects: objects }),
+    }),
+  );
+}

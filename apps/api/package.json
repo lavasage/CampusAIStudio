@@ -1,0 +1,41 @@
+{
+  "name": "@campus-ai/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./worker": {
+      "types": "./src/worker.ts",
+      "development": "./src/worker.ts",
+      "default": "./dist/worker.js"
+    }
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run",
+    "prisma:generate": "prisma generate --schema prisma/schema.prisma",
+    "prisma:validate": "prisma validate --schema prisma/schema.prisma",
+    "prisma:push": "prisma db push --skip-generate && pnpm prisma:guards",
+    "prisma:guards": "prisma db execute --schema prisma/schema.prisma --file prisma/migrations/202612040002_domain_guards/migration.sql",
+    "prisma:seed": "prisma db seed",
+    "seed:pilot": "pnpm prisma:guards && tsx --conditions=development prisma/seed.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1183.0",
+    "@aws-sdk/s3-request-presigner": "^3.1183.0",
+    "@campus-ai/shared": "workspace:*",
+    "@fastify/swagger": "^9.4.2",
+    "@prisma/client": "^6.6.0",
+    "bullmq": "^5.47.0",
+    "fastify": "^5.3.2",
+    "fastify-type-provider-zod": "^4.0.2",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@casl/ability": "7.1.4",
+    "prisma": "^6.6.0",
+    "tsx": "^4.19.3"
+  }
+}

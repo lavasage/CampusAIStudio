@@ -1,0 +1,70 @@
+import { createHash } from 'node:crypto';
+import { Queue } from 'bullmq';
+import type { PatrolStatus, SessionUser } from '@campus-ai/shared';
+import { denied } from '../auth-edu/session.js';
+
+export const patrolQueueName = 'campus-ai-timeout-patrol';
+export function redisOptions(url: string) {
+  const u = new URL(url);
+  if (!['redis:', 'rediss:'].includes(u.protocol)) throw new Error('Invalid Redis URL');
+  return {
+    host: u.hostname,
+    port: Number(u.port || 6379),
+    db: Number(u.pathname.slice(1) || 0),
+    username: decodeURIComponent(u.username) || undefined,
+    password: decodeURIComponent(u.password) || undefined,
+    ...(u.protocol === 'rediss:' && { tls: {} }),
+  };
+}
+export function manualPatrolQueue(env = process.env) {
+  let queue: Queue<{ tenantId: string }, { acquired: boolean; checked: number }> | undefined;
+  function getQueue() {
+    return (queue ??= new Queue(patrolQueueName, {
+      prefix: env.WORKER_QUEUE_PREFIX || 'campus-ai',
+      connection: {
+        ...redisOptions(env.REDIS_URL ?? 'redis://127.0.0.1:48171'),
+        maxRetriesPerRequest: 1,
+        commandTimeout: 5000,
+      },
+    }));
+  }
+  return {
+    async submit(actor: SessionUser, key: string) {
+      const id = createHash('sha256')
+        .update(JSON.stringify([actor.tenantId, actor.userId, key]))
+        .digest('hex');
+      await getQueue().add(
+        'manual',
+        { tenantId: actor.tenantId },
+        {
+          jobId: id,
+          removeOnComplete: { age: 86400, count: 1000 },
+          removeOnFail: { age: 86400, count: 1000 },
+        },
+      );
+      return { id };
+    },
+    async status(actor: SessionUser, id: string): Promise<PatrolStatus> {
+      const job = await getQueue().getJob(id);
+      if (!job || job.data.tenantId !== actor.tenantId) denied();
+      const state = await job.getState();
+      return {
+        id,
+        status:
+          state === 'completed'
+            ? job.returnvalue?.acquired
+              ? 'COMPLETED'
+              : 'BUSY'
+            : state === 'failed'
+              ? 'FAILED'
+              : state === 'active'
+                ? 'RUNNING'
+                : 'QUEUED',
+        checked: job.returnvalue?.checked ?? 0,
+      };
+    },
+    async close() {
+      await queue?.close();
+    },
+  };
+}

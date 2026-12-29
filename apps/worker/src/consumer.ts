@@ -1,0 +1,112 @@
+import type { PrismaClient } from '@prisma/client';
+import type { AiProviderAdapter, StorageAdapter } from '@campus-ai/shared';
+import {
+  claimNode,
+  deferWork,
+  finalizeNode,
+  GatewayError,
+  saveUpstream,
+  type Work,
+} from '@campus-ai/api/worker';
+import { eventNode } from './relay.js';
+import { planDelivery, transfer } from './transfer.js';
+
+export class Consumer {
+  constructor(
+    readonly db: PrismaClient,
+    readonly provider: AiProviderAdapter,
+    readonly storage: StorageAdapter,
+    readonly owner: string,
+    readonly account = provider.provider as string,
+    readonly retryMs = 2_000,
+  ) {}
+  async consume(outboxId: string) {
+    const event = await this.db.transactionalOutbox.findUniqueOrThrow({ where: { id: outboxId } });
+    const nodeId = eventNode(event);
+    if (!nodeId) throw new Error('Outbox event has no executable node');
+    return this.execute(event.tenantId, nodeId);
+  }
+  async execute(tenantId: string, nodeId: string) {
+    const work = await claimNode(this.db, tenantId, nodeId, this.owner, this.account);
+    if (!work) return false;
+    if (work.action === 'cancel') await this.fail(work, true);
+    else if (work.action === 'transfer') await transfer(this.db, this.storage, work, this.retryMs);
+    else await this.contactProvider(work);
+    return true;
+  }
+  private async contactProvider(work: Work) {
+    const { db, provider } = this;
+    let id = work.node.upstreamTaskId;
+    let result;
+    try {
+      if (!id) {
+        let receipt = work.action === 'recover' ? await provider.findByKey?.(work.request) : null;
+        if (!receipt) {
+          if (
+            work.action === 'recover' &&
+            (!provider.idempotentSubmit || work.node.cancelRequested)
+          ) {
+            await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'UNCONFIRMED_PROVIDER_ACCEPTANCE');
+            return;
+          }
+          receipt = await provider.submit(work.request);
+        }
+        id = receipt.upstreamTaskId;
+        if (!(await saveUpstream(db, work, id))) return;
+      }
+      if (work.node.cancelRequested) await provider.cancelTask(id);
+      result = await provider.pollTask(id, {
+        unitPricePoints: work.request.unitPricePoints!,
+        traceId: work.run.traceId,
+        category: work.request.category,
+        requireFresh:
+          work.node.conflictDetected ||
+          work.node.evidenceVersion > 0 ||
+          work.node.status === 'UNKNOWN_TIMEOUT' ||
+          work.node.cancelRequested,
+      });
+    } catch (error) {
+      if (
+        error instanceof GatewayError &&
+        error.code === 'UPSTREAM_REJECTED' &&
+        !id &&
+        work.action === 'submit'
+      ) {
+        await this.fail(work, false);
+      } else {
+        const knownUnsubmitted =
+          !id &&
+          work.action === 'submit' &&
+          error instanceof GatewayError &&
+          ['RATE_LIMITED', 'CIRCUIT_OPEN'].includes(error.code);
+        await deferWork(db, work, 'RETRY_WAIT', this.retryMs, undefined, knownUnsubmitted);
+      }
+      return;
+    }
+    if (result.upstreamTaskId !== id || result.status === 'UNKNOWN') {
+      await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'PROVIDER_OUTCOME_UNKNOWN');
+    } else if (result.status === 'FAILED' || result.status === 'TIMEOUT') {
+      await this.fail(work, result.errorCode === 'CANCELLED');
+    } else if (result.status === 'SUCCEEDED') {
+      const delivery = await planDelivery(db, work, result);
+      if (delivery) await transfer(db, this.storage, delivery, this.retryMs);
+      else await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'INCOMPLETE_PROVIDER_DELIVERY');
+    } else {
+      await deferWork(db, work, 'RUNNING', this.retryMs);
+    }
+  }
+  private fail(work: Work, cancelled: boolean) {
+    return this.db.$transaction((tx) =>
+      finalizeNode(tx, {
+        tenantId: work.node.tenantId,
+        runId: work.run.id,
+        nodeId: work.node.id,
+        traceId: work.run.traceId,
+        fence: work.fence,
+        onlyUnsubmitted: work.action === 'cancel',
+        authoritative: true,
+        evidence: cancelled ? 'CONFIRMED_CANCEL' : 'CONFIRMED_FAILURE',
+      }),
+    );
+  }
+}
