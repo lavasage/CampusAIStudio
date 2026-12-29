@@ -4,6 +4,13 @@ import { reconcileLegacyDeadLetter } from '@campus-ai/api/worker';
 import { TIMEOUT_PATROL_THRESHOLD_MS } from './queues.js';
 import type { Consumer } from './consumer.js';
 
+export class PatrolInterruptedError extends Error {
+  constructor(readonly checked: number) {
+    super('Patrol lease lost');
+    this.name = 'PatrolInterruptedError';
+  }
+}
+
 export async function patrol(
   db: PrismaClient,
   tenantId: string,
@@ -17,15 +24,20 @@ export async function patrol(
     ON CONFLICT ("tenantId",name) DO UPDATE SET "leaseOwner"=excluded."leaseOwner","leaseToken"=excluded."leaseToken",
     "leaseExpiresAt"=excluded."leaseExpiresAt" WHERE "PatrolLease"."leaseExpiresAt"<=timezone('UTC',NOW())`;
   if (!acquired) return { acquired: false, checked: 0 };
-  const run = await db.reconciliationRun.create({ data: { tenantId, traceId: token } });
   let checked = 0;
-  const renew =
-    () => db.$executeRaw`UPDATE "PatrolLease" SET "leaseExpiresAt"=timezone('UTC',NOW())+interval '60 seconds'
-    WHERE "tenantId"=${tenantId} AND name='provider-timeout' AND "leaseToken"=${token}::uuid AND "leaseExpiresAt">timezone('UTC',NOW())`;
+  let completed = false;
+  const renew = async () => {
+    const owned = await db.$executeRaw`UPDATE "PatrolLease"
+      SET "leaseExpiresAt"=timezone('UTC',clock_timestamp())+interval '60 seconds'
+      WHERE "tenantId"=${tenantId} AND name='provider-timeout'
+        AND "leaseToken"=${token}::uuid AND "leaseExpiresAt">timezone('UTC',clock_timestamp())`;
+    if (!owned) throw new PatrolInterruptedError(checked);
+  };
   const heartbeat = setInterval(() => {
     void renew().catch(() => console.error('Patrol lease renewal failed'));
   }, 20_000);
   try {
+    const run = await db.reconciliationRun.create({ data: { tenantId, traceId: token } });
     const rows = await db.$queryRaw<
       { id: string }[]
     >`SELECT n.id FROM "NodeRun" n JOIN "WorkflowRun" r ON r.id=n."workflowRunId"
@@ -44,7 +56,7 @@ export async function patrol(
       ))
       ORDER BY r."enqueuedAt",n.id`;
     for (const { id } of rows) {
-      if (!(await renew())) break;
+      await renew();
       if (await consumer.execute(tenantId, id)) checked++;
     }
     const legacy = await db.$queryRaw<TransactionalOutbox[]>`SELECT o.* FROM "TransactionalOutbox" o
@@ -54,13 +66,25 @@ export async function patrol(
       AND t."enqueuedAt" <= timezone('UTC',NOW())-${TIMEOUT_PATROL_THRESHOLD_MS}::int * interval '1 millisecond'
       ORDER BY t."enqueuedAt",o.id`;
     for (const event of legacy) {
-      if (!(await renew())) break;
+      await renew();
       if (await db.$transaction((tx) => reconcileLegacyDeadLetter(tx, event))) checked++;
     }
-    await db.reconciliationRun.update({ where: { id: run.id }, data: { completedAt: new Date() } });
+    // The final node can outlive the lease. Release and mark complete in one statement
+    // so a stale owner cannot acknowledge a successor's work, even on an empty scan.
+    const marked = await db.$executeRaw`WITH released AS (
+      DELETE FROM "PatrolLease" WHERE "tenantId"=${tenantId} AND name='provider-timeout'
+        AND "leaseToken"=${token}::uuid AND "leaseExpiresAt">timezone('UTC',clock_timestamp())
+      RETURNING "tenantId"
+    )
+    UPDATE "ReconciliationRun" r SET "completedAt"=timezone('UTC',clock_timestamp())
+    FROM released WHERE r."tenantId"=released."tenantId" AND r.id=${run.id}`;
+    if (!marked) throw new PatrolInterruptedError(checked);
+    completed = true;
     return { acquired: true, checked };
   } finally {
     clearInterval(heartbeat);
-    await db.$executeRaw`DELETE FROM "PatrolLease" WHERE "tenantId"=${tenantId} AND name='provider-timeout' AND "leaseToken"=${token}::uuid`;
+    if (!completed) {
+      await db.$executeRaw`DELETE FROM "PatrolLease" WHERE "tenantId"=${tenantId} AND name='provider-timeout' AND "leaseToken"=${token}::uuid`;
+    }
   }
 }

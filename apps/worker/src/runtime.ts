@@ -6,7 +6,7 @@ import { createAiProviderAdapter, createStorageAdapter, redisOptions } from '@ca
 import { RedisMockProvider } from './mock-upstream.js';
 import { transferLimits } from './transfer.js';
 import { Consumer } from './consumer.js';
-import { patrol } from './patrol.js';
+import { patrol, PatrolInterruptedError } from './patrol.js';
 import { publisher, relayOnce } from './relay.js';
 import { QUEUE_NAMES, TIMEOUT_PATROL_THRESHOLD_MS } from './queues.js';
 
@@ -54,7 +54,16 @@ export async function startWorker(env = process.env) {
   const report = () => console.error('[campus-ai-worker] processing failed');
   const manualPatrol = new Worker<{ tenantId: string }>(
     QUEUE_NAMES.TIMEOUT_PATROL,
-    (job) => patrol(db, job.data.tenantId, owner, consumer),
+    async (job) => {
+      try {
+        return await patrol(db, job.data.tenantId, owner, consumer);
+      } catch (error) {
+        if (error instanceof PatrolInterruptedError) {
+          await job.updateProgress({ checked: error.checked }).catch(report);
+        }
+        throw error;
+      }
+    },
     { prefix, connection: { ...connection, maxRetriesPerRequest: null } },
   );
   manualPatrol.on('error', report);
@@ -83,7 +92,7 @@ export async function startWorker(env = process.env) {
   const stopRelay = loop(500, () => relayOnce(db, owner, send));
   const stopPatrol = loop(TIMEOUT_PATROL_THRESHOLD_MS, async () => {
     for (const { id } of await db.tenant.findMany({ select: { id: true } }))
-      await patrol(db, id, owner, consumer);
+      await patrol(db, id, owner, consumer).catch(report);
   });
   return async () => {
     await Promise.all([stopRelay(), stopPatrol()]);
