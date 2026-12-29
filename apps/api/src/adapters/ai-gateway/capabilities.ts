@@ -1,5 +1,6 @@
 import { MODEL_CATALOG, type AiSubmitRequest } from '@campus-ai/shared';
 import { z } from 'zod';
+import { validInlineImage } from './reference-image.js';
 import { GatewayError } from './controls.js';
 import { modality } from './tasks.js';
 
@@ -56,8 +57,8 @@ const options = z
     capability: z.enum(capabilities).optional(),
     image: z
       .string()
-      .url()
       .refine((value) => {
+        if (value.startsWith('data:')) return validInlineImage(value);
         const url = URL.parse(value);
         return url?.protocol === 'https:' && !url.username && !url.password;
       })
@@ -71,7 +72,11 @@ const options = z
 type Request = Pick<AiSubmitRequest, 'category' | 'modelId' | 'params' | 'quantity' | 'faultMode'>;
 
 // Direct adapter fixtures can target a synthetic endpoint. Configured services use only explicit bindings.
-export function resolveArkRequest(request: Request, models?: ReturnType<typeof configuredModels>) {
+export function resolveArkRequest(
+  request: Request,
+  models?: ReturnType<typeof configuredModels>,
+  referenceSelected = false,
+) {
   const kind = modality(request.category);
   const parsed = options.safeParse(request.params ?? {});
   const entry = MODEL_CATALOG.find((m) => m.id === request.modelId);
@@ -87,10 +92,10 @@ export function resolveArkRequest(request: Request, models?: ReturnType<typeof c
   )
     throw reject();
   const { capability, image, size, resolution, duration } = parsed.data;
-  const ability = (image ? 'image' : 'text') + '-to-' + kind;
+  const ability = (image || referenceSelected ? 'image' : 'text') + '-to-' + kind;
   if (
     (capability && capability !== ability) ||
-    ((image || capability) && kind !== 'image' && kind !== 'video') ||
+    ((image || capability || referenceSelected) && kind !== 'image' && kind !== 'video') ||
     (kind !== 'image' && size !== undefined) ||
     (kind !== 'video' && (resolution !== undefined || duration !== undefined))
   )
@@ -119,6 +124,7 @@ export interface GatewayStep {
   resolution?: string;
   durationSeconds?: number;
   image?: string;
+  referenceAssetId?: string;
   capability?: Capability;
 }
 

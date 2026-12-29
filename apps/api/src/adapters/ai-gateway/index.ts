@@ -43,8 +43,14 @@ function providerKind(env: NodeJS.ProcessEnv): AiGatewayProviderKind {
 }
 
 export function supportsGatewayStep(env: NodeJS.ProcessEnv, step: GatewayStep): boolean {
-  if (resolveAiGatewayProvider(env) === 'mock') return true;
   const entry = MODEL_CATALOG.find((m) => m.id === step.modelId);
+  const reference = step.referenceAssetId !== undefined;
+  if (
+    reference &&
+    (step.image !== undefined || (entry?.category !== 'img' && entry?.category !== 'vid'))
+  )
+    return false;
+  if (resolveAiGatewayProvider(env) === 'mock') return true;
   if (entry?.provider !== 'volcengine-ark') return false;
   const models = configuredModels(env);
   try {
@@ -56,6 +62,7 @@ export function supportsGatewayStep(env: NodeJS.ProcessEnv, step: GatewayStep): 
         params: gatewayParams(entry.category, step),
       },
       models,
+      reference,
     );
     return true;
   } catch {
