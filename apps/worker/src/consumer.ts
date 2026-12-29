@@ -93,7 +93,17 @@ export class Consumer {
     if (result.upstreamTaskId !== id || result.status === 'UNKNOWN') {
       await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'PROVIDER_OUTCOME_UNKNOWN');
     } else if (result.status === 'FAILED' || result.status === 'TIMEOUT') {
-      await this.fail(work, result.errorCode === 'CANCELLED');
+      // A failed batch can still contain paid units. Do not infer a refund split.
+      if (
+        result.deliveredUnits?.length ||
+        result.artifactUrls?.length ||
+        result.errorCode === 'PARTIAL_FAILURE' ||
+        (result.actualPoints !== undefined && result.actualPoints !== 0)
+      ) {
+        await deferWork(db, work, 'UNKNOWN_TIMEOUT', null, 'DISPUTED_PROVIDER_CHARGE');
+      } else {
+        await this.fail(work, result.errorCode === 'CANCELLED');
+      }
     } else if (result.status === 'SUCCEEDED') {
       const delivery = await planDelivery(db, work, result);
       if (delivery) await transfer(db, this.storage, delivery, this.retryMs, this.limits);

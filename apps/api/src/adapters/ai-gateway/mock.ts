@@ -81,8 +81,13 @@ export class MockAiProviderAdapter implements AiProviderAdapter {
       if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100)
         throw new RangeError('Invalid delivery quantity');
       const outputs = Array.from({ length: quantity }, (_, i) => mockOutput(request, id, i + 1));
-      if (mode === 'partial_failure')
-        outputs.push(mockOutput(request, id, 2), { errorCode: 'STEP_FAILED' });
+      if (mode === 'partial_failure') {
+        // With an explicit order size, fail exactly the last requested unit. Without
+        // one, the standalone fault fixture models a three-unit batch.
+        if (request.quantity === undefined) outputs.push(mockOutput(request, id, 2));
+        else outputs.pop();
+        outputs.push({ errorCode: 'STEP_FAILED' });
+      }
       let outcome: AiPollResult;
       if (mode === 'timeout') {
         outcome = {
