@@ -19,7 +19,20 @@ import {
 export async function planDelivery(db: PrismaClient, work: Work, result: AiPollResult) {
   const outputs =
     result.deliveredUnits ?? result.artifactUrls?.map((artifactUrl) => ({ artifactUrl }));
-  if (outputs?.length !== work.quantity || result.failedUnits?.length) return null;
+  if (
+    outputs?.length !== work.quantity ||
+    result.failedUnits?.length ||
+    (result.deliveredUnits &&
+      (new Set(result.deliveredUnits.map((u) => u.unitId)).size !== work.quantity ||
+        result.deliveredUnits.some(
+          (u) => !u.unitId || !Number.isSafeInteger(u.actualPoints) || u.actualPoints < 0,
+        ))) ||
+    (result.actualPoints !== undefined &&
+      (!Number.isSafeInteger(result.actualPoints) ||
+        result.actualPoints < 0 ||
+        result.actualPoints > 2_147_483_647))
+  )
+    return null;
   const keyPrefix = [work.node.tenantId, work.run.id, work.node.id, 'r' + work.node.logicalAttempt]
     .map(encodeURIComponent)
     .join('/');
