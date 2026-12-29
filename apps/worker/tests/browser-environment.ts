@@ -3,7 +3,7 @@ import { takeTestCode } from '../../api/src/modules/auth-edu/verification.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { Redis } from 'ioredis';
 import { createTestDatabase } from '../../api/tests/database.js';
 import { buildApp } from '../../api/src/app.js';
@@ -222,6 +222,16 @@ export default async function setup() {
     });
     await server.listen({ host: '127.0.0.1', port });
     stop = await startWorker(env);
+    console.log(
+      'BROWSER FIXTURE',
+      JSON.stringify({
+        schema: process.env.CAIS_E2E_SCHEMA,
+        queue: prefix,
+        objects: basename(dir),
+        tenantId,
+        reserved: incident.id,
+      }),
+    );
     await new Promise<void>((resolve, reject) => {
       inbox.once('error', reject);
       inbox.listen(address, resolve);

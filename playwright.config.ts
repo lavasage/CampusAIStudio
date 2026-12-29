@@ -10,7 +10,12 @@ const vite = 'node node_modules/vite/bin/vite.js';
 const fixtureDir = 'node_modules/.cache/cas-e2e';
 export default defineConfig({
   testDir: './tests/e2e',
-  fullyParallel: true,
+  // Local cases share one seeded student, budget, generation queue and
+  // object store. The outstanding operations fixture already occupies one
+  // student slot. Keep the suite sequential, including on CI. Individual
+  // concurrency scenarios still open multiple sessions and race real writes.
+  fullyParallel: Boolean(external),
+  workers: external ? undefined : 1,
   forbidOnly: !!process.env.CI,
   retries: 0,
   reporter: 'list',
