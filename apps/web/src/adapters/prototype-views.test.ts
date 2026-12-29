@@ -41,7 +41,11 @@ const run: CampusRun = {
     },
   ],
 };
+import { DEFAULT_SPACE_POLICY } from './contracts.js';
 const space: Space = {
+  policy: DEFAULT_SPACE_POLICY,
+  groups: [],
+  groupsUnavailable: false,
   id: 'course',
   name: 'Course',
   semesterId: 'term',
@@ -89,6 +93,7 @@ const budget = {
   isPausedByAdmin: false,
 };
 const data: CampusData = {
+  health: undefined,
   items: [space],
   ledger: [],
   teachers: [],

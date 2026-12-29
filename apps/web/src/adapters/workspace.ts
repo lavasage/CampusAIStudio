@@ -38,15 +38,20 @@ import {
 } from './campus-data.js';
 import {
   CreateAccountSchema,
+  CreateSemesterSchema,
   ExtendedPublishAssignmentSchema,
+  MutationAckSchema,
   RenameSpaceSchema,
+  SetSpaceGroupSchema,
   UpdateAccountStatusSchema,
   UpdateAssignmentSchema,
+  buildLimitsObject,
   formatDueAt,
   fromDatetimeLocalValue,
   isPastDue,
   toDatetimeLocalValue,
 } from './contracts.js';
+import { formatAssignmentLimitBadges } from './policy.js';
 import { validateRosterCsv } from './roster.js';
 import {
   BRAND_CHANGE_EVENT,
@@ -126,8 +131,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       callbacks.expired();
       return;
     }
-    if (error instanceof Error && error.message === 'INVALID_DUE_AT') {
-      message(COPY.errors.api.INVALID_DUE_AT, true);
+    if (error instanceof Error && Object.hasOwn(COPY.errors.api, error.message)) {
+      message(COPY.errors.api[error.message as keyof typeof COPY.errors.api], true);
       return;
     }
     message(errorText(error), true);
@@ -164,11 +169,15 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   syncBrandChrome();
   window.addEventListener(BRAND_CHANGE_EVENT, syncBrandChrome, { signal });
   root.querySelector('[data-a="logout"]')!.textContent = COPY.login.session.logout;
+  const gatewayBadge = document.createElement('span');
+  gatewayBadge.id = 'gateway-mode';
+  gatewayBadge.className = 'gateway-pill';
+  gatewayBadge.hidden = true;
   const refreshButton = document.createElement('button');
   refreshButton.className = 'helpbtn';
   refreshButton.dataset.a = 'refresh';
   refreshButton.textContent = c.refresh;
-  $('identity').before(refreshButton);
+  $('identity').before(gatewayBadge, refreshButton);
   function themeLabel() {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     $('themeBtn').querySelector('span')!.textContent = COPY.theme[next].label;
@@ -192,7 +201,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     if (state.k) drafts.set(contextKey(), prior);
     state.k = k;
     state.asgn = a?.id ?? '';
-    Object.assign(state, drafts.get(contextKey()) ?? createDraft(a));
+    Object.assign(state, drafts.get(contextKey()) ?? createDraft(a, space?.policy));
   }
   function render(fit = false) {
     if (signal.aborted || !data) return;
@@ -231,6 +240,19 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       .join('');
     root.querySelector('.term')!.textContent =
       data.budget?.termCode ?? data.terms.find((t) => t.id === data.semesterId)?.termCode ?? '';
+    if (data.health?.aiGatewayProvider) {
+      const mock = data.health.aiGatewayProvider === 'mock';
+      gatewayBadge.hidden = false;
+      gatewayBadge.className = 'gateway-pill ' + (mock ? 'mock' : 'live');
+      gatewayBadge.textContent = mock ? c.gatewayModeMock : c.gatewayModeLive;
+      const hint = mock
+        ? c.gatewayModeMockHint
+        : formatCopy(c.gatewayModeLiveHint, { provider: data.health.aiGatewayProvider });
+      gatewayBadge.title = hint;
+      gatewayBadge.setAttribute('aria-label', hint);
+    } else {
+      gatewayBadge.hidden = true;
+    }
     main.dataset.page = state.page;
     main.innerHTML = view.page();
     for (const entry of main.querySelectorAll<HTMLButtonElement>('[data-a="openStudio"]')) {
@@ -240,6 +262,52 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     // Membership exit is a student self-service operation; the prototype's
     // per-member teacher shortcut has no corresponding authority.
     main.querySelectorAll('[data-a="exit"]').forEach((el) => el.remove());
+    if (state.page === 'members' && view.s) {
+      const currentSpace = view.s;
+      const groupByUser = new Map(currentSpace.groups.map((item) => [item.userId, item.groupName]));
+      const membersList = currentSpace.view.members ?? [];
+      for (const rowEl of main.querySelectorAll<HTMLElement>('.member-row')) {
+        const capBtn = rowEl.querySelector<HTMLElement>('[data-a="editCap"]');
+        const codeText = rowEl.querySelector<HTMLElement>('.member-id .spacecode')?.textContent;
+        const memberRecord =
+          (capBtn?.dataset.v
+            ? membersList.find((m) => m.userId === capBtn.dataset.v)
+            : undefined) ?? membersList.find((m) => (m.studentNumber ?? c.absent) === codeText);
+        if (!memberRecord) continue;
+        const groupName = groupByUser.get(memberRecord.userId);
+        if (groupName) {
+          const smallEl = rowEl.querySelector<HTMLElement>('.member-id small');
+          if (smallEl) {
+            smallEl.insertAdjacentHTML(
+              'beforeend',
+              ' <span class="pill neutral member-group-tag">' +
+                esc(c.groupTag + ' · ' + groupName) +
+                '</span>',
+            );
+          }
+        }
+        if (role === 'TEACHER' && currentSpace.canManage && memberRecord.status === 'ACTIVE') {
+          const actionBox = rowEl.querySelector<HTMLElement>('.actions');
+          if (actionBox) {
+            if (!currentSpace.groupsUnavailable) {
+              actionBox.insertAdjacentHTML(
+                'beforeend',
+                view.v.btn(c.setGroup, 'assignGroup', memberRecord.userId, 'ghost small'),
+              );
+            }
+            actionBox.insertAdjacentHTML(
+              'beforeend',
+              view.v.btn(
+                c.removeMember,
+                'removeMember',
+                memberRecord.userId,
+                'textbtn small danger-text',
+              ),
+            );
+          }
+        }
+      }
+    }
     if (user.role === 'STUDENT' && state.page === 'detail' && view.s?.status === 'ACTIVE')
       main.insertAdjacentHTML('beforeend', view.v.btn(c.exit, 'leave', '', 'ghost small'));
     if (state.page === 'studio') {
@@ -358,6 +426,192 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       },
     );
   }
+  function openCreateSemester() {
+    modal(
+      c.newSemester,
+      input(
+        'termCode',
+        c.termCode,
+        'text',
+        '',
+        'maxlength="64" placeholder="' + esc(c.termCodePlaceholder) + '"',
+      ) +
+        input('regularPoints', c.regularPointsInput, 'number', '0', 'min="0" step="1"') +
+        input('reservePoints', c.reservePointsInput, 'number', '0', 'min="0" step="1"'),
+      async () => {
+        const regularPoints = numberValue('regularPoints');
+        const reservePoints = numberValue('reservePoints');
+        if (
+          !Number.isInteger(regularPoints) ||
+          !Number.isInteger(reservePoints) ||
+          regularPoints < 0 ||
+          reservePoints < 0 ||
+          regularPoints + reservePoints <= 0
+        ) {
+          message(c.semesterTotalPositive, true);
+          return;
+        }
+        const body = CreateSemesterSchema.parse({
+          termCode: val('termCode'),
+          regularPoints,
+          reservePoints,
+        });
+        const { id } = await write('/semesters', body);
+        term = id;
+        dialog.close();
+        message(c.semesterCreated);
+        await refresh();
+      },
+    );
+  }
+  function openRemoveMember(s: Space, userId: string) {
+    const target = s.view.members?.find((m) => m.userId === userId);
+    if (!target) return;
+    modal(
+      c.removeMember,
+      view.v.row(target.displayName, target.studentNumber ?? c.absent) +
+        '<p class="field-hint">' +
+        esc(c.removeMemberHint) +
+        '</p>' +
+        textField('removeReason', c.reason),
+      async () => {
+        const path = spacePath(s) + '/members/' + segment(userId) + '/remove';
+        const body = ReasonSchema.parse({ reason: val('removeReason') });
+        const result = await api(path, ExitResultSchema, {
+          body,
+          post: true,
+          key: keys.key(path, body),
+          signal,
+        });
+        keys.confirmed(path, body);
+        dialog.close();
+        message(result.status === 'PENDING_EXIT' ? c.memberPendingExit : c.memberRemoved);
+        await refresh();
+      },
+    );
+  }
+  function openAssignGroup(s: Space, userId: string) {
+    const target = s.view.members?.find((m) => m.userId === userId);
+    if (!target) return;
+    const currentGroup = s.groups.find((g) => g.userId === userId)?.groupName ?? '';
+    modal(
+      c.setGroup,
+      view.v.row(target.displayName, target.studentNumber ?? c.absent) +
+        '<div class="due-row">' +
+        view.v.field(
+          c.groupName,
+          view.v.inp(
+            'groupName',
+            currentGroup,
+            'text',
+            'maxlength="64" placeholder="' + esc(c.groupPlaceholder) + '"',
+          ),
+        ) +
+        view.v.btn(c.clearGroup, 'clearGroup', '', 'ghost small') +
+        '</div>' +
+        '<p class="field-hint">' +
+        esc(c.groupNoSeparateWallet) +
+        '</p>',
+      async () => {
+        const path = spacePath(s) + '/groups';
+        const rawGroup = val('groupName').trim();
+        const body = SetSpaceGroupSchema.parse({
+          userId,
+          groupName: rawGroup || null,
+        });
+        await api(path, MutationAckSchema, {
+          body,
+          post: true,
+          key: keys.key(path, body),
+          signal,
+        });
+        keys.confirmed(path, body);
+        dialog.close();
+        message(c.groupSaved);
+        await refresh();
+      },
+    );
+  }
+  function stageDatalist(s: Space) {
+    if (!s.policy.stages.length) return '';
+    return (
+      '<datalist id="policyStagesList">' +
+      s.policy.stages.map((st) => '<option value="' + esc(st.name) + '"></option>').join('') +
+      '</datalist>'
+    );
+  }
+  function limitFieldsHtml(
+    prefix: 'limit' | 'editLimit',
+    initial?: Space['assignments'][number]['limits'],
+  ) {
+    const { v } = view;
+    const openAttr =
+      initial &&
+      (initial.perRun != null ||
+        initial.perDay != null ||
+        initial.concurrent != null ||
+        initial.maxSeconds != null ||
+        (initial.resolutions && initial.resolutions.length > 0))
+        ? ' open'
+        : '';
+    return (
+      '<details class="limit-fieldset"' +
+      openAttr +
+      '><summary>' +
+      esc(c.assignmentLimits) +
+      '</summary><div class="form2">' +
+      v.field(
+        c.limitPerRun,
+        v.inp(
+          prefix + 'PerRun',
+          initial?.perRun != null ? String(initial.perRun) : '',
+          'number',
+          'min="1" max="100" step="1"',
+        ),
+      ) +
+      v.field(
+        c.limitPerDay,
+        v.inp(
+          prefix + 'PerDay',
+          initial?.perDay != null ? String(initial.perDay) : '',
+          'number',
+          'min="1" max="10000" step="1"',
+        ),
+      ) +
+      v.field(
+        c.limitConcurrent,
+        v.sel(
+          prefix + 'Concurrent',
+          [
+            ['', c.limitConcurrentAny],
+            ['1', '1'],
+            ['2', '2'],
+          ],
+          initial?.concurrent != null ? String(initial.concurrent) : '',
+        ),
+      ) +
+      v.field(
+        c.limitMaxSeconds,
+        v.inp(
+          prefix + 'MaxSeconds',
+          initial?.maxSeconds != null ? String(initial.maxSeconds) : '',
+          'number',
+          'min="1" max="600" step="1"',
+        ),
+      ) +
+      '</div>' +
+      v.field(
+        c.limitResolutions,
+        v.inp(
+          prefix + 'Resolutions',
+          initial?.resolutions?.join(', ') ?? '',
+          'text',
+          'maxlength="200" placeholder="720p, 1080p"',
+        ),
+      ) +
+      '</details>'
+    );
+  }
   function openRenameSpace(s: Space) {
     modal(
       c.renameSpace,
@@ -384,6 +638,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       c.publish,
       input('title', c.title, 'text', '', 'maxlength="200"') +
         v.field(
+          c.stageName,
+          v.inp(
+            'stage',
+            '',
+            'text',
+            'maxlength="80" list="policyStagesList" placeholder="' + esc(c.stagePlaceholder) + '"',
+          ),
+        ) +
+        stageDatalist(s) +
+        v.field(
           c.requirements,
           '<textarea id="requirements" rows="4" maxlength="4000" placeholder="' +
             esc(c.requirementsPlaceholder) +
@@ -400,13 +664,22 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         esc(c.models) +
         '</legend>' +
         models +
-        '</fieldset>',
+        '</fieldset>' +
+        limitFieldsHtml('limit'),
       async () => {
         const allowedModelIds = Array.from(
           root.querySelectorAll<HTMLInputElement>('input[name=models]:checked'),
         ).map((el) => el.value);
         const requirements = val('requirements').trim();
         const dueAt = fromDatetimeLocalValue(val('dueAt'));
+        const stage = val('stage').trim();
+        const limits = buildLimitsObject({
+          perRun: val('limitPerRun'),
+          perDay: val('limitPerDay'),
+          concurrent: val('limitConcurrent'),
+          maxSeconds: val('limitMaxSeconds'),
+          resolutions: val('limitResolutions'),
+        });
         const payload = ExtendedPublishAssignmentSchema.parse({
           title: val('title'),
           billingUnit: val('billing'),
@@ -414,6 +687,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           allowedModelIds,
           ...(requirements ? { requirements } : {}),
           ...(dueAt ? { dueAt } : {}),
+          ...(stage ? { stage } : {}),
+          ...(limits ? { limits } : {}),
         });
         await saved(spacePath(s) + '/assignments', payload);
       },
@@ -426,6 +701,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     modal(
       c.editAssignment,
       input('editTitle', c.title, 'text', a.title, 'maxlength="200"') +
+        v.field(
+          c.stageName,
+          v.inp(
+            'editStage',
+            a.stage ?? '',
+            'text',
+            'maxlength="80" list="policyStagesList" placeholder="' + esc(c.stagePlaceholder) + '"',
+          ),
+        ) +
+        stageDatalist(s) +
         v.field(
           c.requirements,
           '<textarea id="editRequirements" rows="5" maxlength="4000" placeholder="' +
@@ -441,17 +726,28 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         '<p class="field-hint">' +
         esc(c.dueAtHint) +
         '</p>' +
+        limitFieldsHtml('editLimit', a.limits) +
         '<label class="check-option"><input type="checkbox" id="editOpen" ' +
         (a.isOpen ? 'checked' : '') +
         '>' +
         esc(c.assignmentOpenToggle) +
         '</label>',
       async () => {
+        const stageRaw = val('editStage').trim();
+        const limits = buildLimitsObject({
+          perRun: val('editLimitPerRun'),
+          perDay: val('editLimitPerDay'),
+          concurrent: val('editLimitConcurrent'),
+          maxSeconds: val('editLimitMaxSeconds'),
+          resolutions: val('editLimitResolutions'),
+        });
         const body = UpdateAssignmentSchema.parse({
           title: val('editTitle'),
           requirements: val('editRequirements'),
           dueAt: fromDatetimeLocalValue(val('editDueAt')),
           isOpen: checked('editOpen'),
+          stage: stageRaw || null,
+          limits: limits ?? null,
         });
         await saved(
           spacePath(s) + '/assignments/' + segment(a.id) + '/update',
@@ -469,12 +765,15 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       .map((id) => MODEL_CATALOG.find((m) => m.id === id)?.name ?? id)
       .join(' · ');
     const overdue = a.isOpen && isPastDue(a.dueAt);
+    const limitBadges = formatAssignmentLimitBadges(a);
     modal(
       a.title,
       v.row(c.status, a.isOpen ? c.open : c.closed) +
+        (a.stage?.trim() ? v.row(c.stageTag, a.stage.trim()) : '') +
         v.row(c.billing, c.mode[a.billingUnit]) +
         v.row(c.dueAt, formatDueAt(a.dueAt) + (overdue ? ' · ' + c.overdueNotice : '')) +
         v.row(c.assignedModels, modelNames || c.unspecified) +
+        (limitBadges.length ? v.row(c.limitsSummary, limitBadges.join(' · ')) : '') +
         '<div class="asgn-detail-req"><strong>' +
         esc(c.requirements) +
         '</strong><p class="asgn-req">' +
@@ -788,7 +1087,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       return;
     }
     const path = '/workflows/runs' + (rerun ? '/' + segment(state.task) + '/rerun' : '');
-    const body = rerun ? { spaceId: s.id } : generationIntent(s.id, a!, state);
+    const body = rerun ? { spaceId: s.id } : generationIntent(s.id, a!, state, s.policy);
     const receipt = await api(path, RunAcceptedSchema, {
       body,
       key: keys.key(path, body),
@@ -854,6 +1153,21 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'create':
         openCreate();
         return;
+      case 'createSemester':
+        if (role === 'SCHOOL_ADMIN') openCreateSemester();
+        return;
+      case 'removeMember':
+        if (s && role === 'TEACHER' && s.canManage) openRemoveMember(s, value);
+        return;
+      case 'assignGroup':
+        if (s && role === 'TEACHER' && s.canManage && !s.groupsUnavailable)
+          openAssignGroup(s, value);
+        return;
+      case 'clearGroup': {
+        const inputEl = $<HTMLInputElement>('groupName');
+        if (inputEl) inputEl.value = '';
+        return;
+      }
       case 'renameSpace':
         if (s && s.canManage) openRenameSpace(s);
         return;
@@ -878,11 +1192,24 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (s && s.canManage) {
           const target = s.assignments.find((item) => item.id === value);
           if (target) {
+            const preservedLimits = target.limits
+              ? buildLimitsObject({
+                  perRun: target.limits.perRun != null ? String(target.limits.perRun) : '',
+                  perDay: target.limits.perDay != null ? String(target.limits.perDay) : '',
+                  concurrent:
+                    target.limits.concurrent != null ? String(target.limits.concurrent) : '',
+                  maxSeconds:
+                    target.limits.maxSeconds != null ? String(target.limits.maxSeconds) : '',
+                  resolutions: target.limits.resolutions?.join(', ') ?? '',
+                })
+              : undefined;
             const body = UpdateAssignmentSchema.parse({
               title: target.title,
               requirements: target.requirements ?? '',
               dueAt: target.dueAt ?? null,
               isOpen: !target.isOpen,
+              ...(target.stage?.trim() ? { stage: target.stage.trim() } : {}),
+              ...(preservedLimits ? { limits: preservedLimits } : {}),
             });
             await saved(
               spacePath(s) + '/assignments/' + segment(target.id) + '/update',
@@ -1049,9 +1376,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'modelGroup':
         if (value === 'img' || value === 'vid' || value === 'aud') state.modelGroup = value;
         break;
-      case 'model':
-        state[(state.modelGroup + 'Model') as 'imgModel' | 'vidModel' | 'audModel'] = value;
+      case 'model': {
+        const slot = (state.modelGroup + 'Model') as 'imgModel' | 'vidModel' | 'audModel';
+        state[slot] = state[slot] === value ? '' : value;
+        if (state.modelGroup === 'img') state.imgResolution = '';
+        if (state.modelGroup === 'vid') {
+          state.vidResolution = '';
+          state.vidDuration = '';
+        }
         break;
+      }
       case 'previewStep':
         state.previewStep = Number(value);
         break;
@@ -1230,6 +1564,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       if (el.id === 'csv' && dialog.open && rosterImportSpace) {
         renderRosterPreview(rosterImportSpace);
       }
+      if (el.id === 'vidDuration' && state.page === 'studio') {
+        state.vidDuration = el.value;
+      }
     },
     { signal },
   );
@@ -1258,6 +1595,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           case 'filterEvent':
           case 'ledgerSort':
           case 'soundtrack':
+          case 'imgResolution':
+          case 'vidResolution':
+          case 'vidDuration':
             state[el.id] = el.value;
             break;
           case 'rosterFile': {

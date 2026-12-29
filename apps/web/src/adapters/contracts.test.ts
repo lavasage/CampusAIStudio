@@ -3,11 +3,18 @@ import { COPY } from '@campus-ai/shared';
 import {
   AccountListSchema,
   CreateAccountSchema,
+  CreateSemesterSchema,
   ExtendedAssignmentViewSchema,
   ExtendedPublishAssignmentSchema,
+  ExtendedSubmitRunSchema,
+  HealthStatusSchema,
   RenameSpaceSchema,
+  SetSpaceGroupSchema,
+  SpaceGroupListSchema,
+  SpacePolicySchema,
   UpdateAccountStatusSchema,
   UpdateAssignmentSchema,
+  buildLimitsObject,
   formatDueAt,
   fromDatetimeLocalValue,
   isPastDue,
@@ -22,19 +29,41 @@ describe('incremental frontend zod contracts', () => {
     billingUnit: 'PER_STEP' as const,
   };
 
-  it('extends PublishAssignmentSchema with optional requirements and UTC dueAt', () => {
+  it('extends PublishAssignmentSchema with optional requirements, dueAt, stage and limits', () => {
     expect(ExtendedPublishAssignmentSchema.parse(basePublish)).toEqual(basePublish);
     expect(
       ExtendedPublishAssignmentSchema.parse({
         ...basePublish,
         requirements: '  Deliver 4 shots in 16:9  ',
         dueAt: '2027-01-12T15:30:00.000Z',
+        stage: '  Draft  ',
+        limits: {
+          perRun: 2,
+          perDay: 10,
+          concurrent: 1,
+          maxSeconds: 5,
+          resolutions: ['720p', '1080p'],
+        },
       }),
     ).toEqual({
       ...basePublish,
       requirements: 'Deliver 4 shots in 16:9',
       dueAt: '2027-01-12T15:30:00.000Z',
+      stage: 'Draft',
+      limits: {
+        perRun: 2,
+        perDay: 10,
+        concurrent: 1,
+        maxSeconds: 5,
+        resolutions: ['720p', '1080p'],
+      },
     });
+    expect(
+      ExtendedPublishAssignmentSchema.safeParse({
+        ...basePublish,
+        limits: { concurrent: 3 },
+      }).success,
+    ).toBe(false);
     expect(
       ExtendedPublishAssignmentSchema.safeParse({
         ...basePublish,
@@ -57,28 +86,59 @@ describe('incremental frontend zod contracts', () => {
       ...legacy,
       requirements: 'Submit still frames',
       dueAt: '2027-01-12T15:30:00.000Z',
+      stage: 'Final',
+      limits: { perRun: 3, resolutions: ['720p'] },
       extraServerField: 'ignored-safely',
     };
     expect(ExtendedAssignmentViewSchema.parse(extended)).toMatchObject({
       id: 'asgn-1',
       requirements: 'Submit still frames',
       dueAt: '2027-01-12T15:30:00.000Z',
+      stage: 'Final',
+      limits: { perRun: 3, resolutions: ['720p'] },
     });
   });
 
-  it('validates assignment update and space rename payloads', () => {
+  it('validates assignment update clearing stage/limits with null and space rename payloads', () => {
     expect(
       UpdateAssignmentSchema.parse({
         title: '  Updated Title  ',
         requirements: '',
         dueAt: null,
         isOpen: false,
+        stage: null,
+        limits: null,
       }),
     ).toEqual({
       title: 'Updated Title',
       requirements: '',
       dueAt: null,
       isOpen: false,
+      stage: null,
+      limits: null,
+    });
+    expect(
+      buildLimitsObject({
+        perRun: '',
+        perDay: '',
+        concurrent: '',
+        maxSeconds: '',
+        resolutions: '   ',
+      }),
+    ).toBeUndefined();
+    expect(
+      buildLimitsObject({
+        perRun: '2',
+        perDay: '',
+        concurrent: '1',
+        maxSeconds: '10',
+        resolutions: '720p, 1080p, 720p',
+      }),
+    ).toEqual({
+      perRun: 2,
+      concurrent: 1,
+      maxSeconds: 10,
+      resolutions: ['720p', '1080p'],
     });
     expect(
       UpdateAssignmentSchema.safeParse({
@@ -94,6 +154,99 @@ describe('incremental frontend zod contracts', () => {
     });
     expect(RenameSpaceSchema.safeParse({ name: '' }).success).toBe(false);
     expect(RenameSpaceSchema.safeParse({ name: 'Ok', extra: true }).success).toBe(false);
+  });
+
+  it('validates semester creation with non-negative integers and positive total', () => {
+    expect(
+      CreateSemesterSchema.parse({
+        termCode: '  2027-SPRING  ',
+        regularPoints: 100000,
+        reservePoints: 0,
+      }),
+    ).toEqual({
+      termCode: '2027-SPRING',
+      regularPoints: 100000,
+      reservePoints: 0,
+    });
+    expect(
+      CreateSemesterSchema.safeParse({
+        termCode: '2027-SPRING',
+        regularPoints: 0,
+        reservePoints: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateSemesterSchema.safeParse({
+        termCode: '2027-SPRING',
+        regularPoints: -1,
+        reservePoints: 100,
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateSemesterSchema.safeParse({
+        termCode: '2027-SPRING',
+        regularPoints: 10.5,
+        reservePoints: 10,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('validates student group, space policy, extended workflow steps and health status', () => {
+    expect(SetSpaceGroupSchema.parse({ userId: 'u-1', groupName: '  Team A  ' })).toEqual({
+      userId: 'u-1',
+      groupName: 'Team A',
+    });
+    expect(SetSpaceGroupSchema.parse({ userId: 'u-1', groupName: null })).toEqual({
+      userId: 'u-1',
+      groupName: null,
+    });
+    expect(SpaceGroupListSchema.parse([{ userId: 'u-1', groupName: 'Team A' }])).toHaveLength(1);
+
+    expect(
+      SpacePolicySchema.parse({
+        version: 2,
+        warningPercent: 70,
+        criticalPercent: 90,
+        stopPercent: 98,
+        models: [
+          {
+            modelId: 'seedance-2.0-mini',
+            enabled: true,
+            unitPoints: 300,
+            resolutions: ['720p', '1080p'],
+            maxSeconds: 10,
+          },
+        ],
+        stages: [{ name: 'Draft', allowedModelIds: ['seedream-5.5'] }],
+      }),
+    ).toMatchObject({ version: 2 });
+
+    expect(
+      ExtendedSubmitRunSchema.parse({
+        spaceId: 'sp-1',
+        assignmentId: 'asgn-1',
+        prompt: 'Courtyard',
+        steps: [
+          { modelId: 'seedance-2.0-mini', quantity: 1, resolution: '720p', durationSeconds: 5 },
+        ],
+      }).steps[0],
+    ).toEqual({
+      modelId: 'seedance-2.0-mini',
+      quantity: 1,
+      resolution: '720p',
+      durationSeconds: 5,
+    });
+
+    expect(
+      HealthStatusSchema.parse({
+        status: 'ok',
+        service: 'campus-ai-api',
+        timestamp: '2026-12-29T08:00:00.000Z',
+        pointsPerRmb: 100,
+        storageProvider: 'local',
+        aiGatewayProvider: 'mock',
+      }).aiGatewayProvider,
+    ).toBe('mock');
   });
 
   it('validates account list, creation password length, roles and status change', () => {

@@ -11,20 +11,27 @@ import {
 } from '@campus-ai/shared';
 import { createViews } from 'virtual:campus-prototype';
 import {
-  c,
-  modules,
-  createDraft,
   assetUrl,
   assignmentOpen,
+  c,
+  createDraft,
   escapeHtml as esc,
   formatPoints,
-  quote,
+  modules,
+  safeQuote,
   categories,
   type CampusData,
   type Space,
   type Draft,
 } from './campus-data.js';
 import { formatDueAt, isPastDue } from './contracts.js';
+import {
+  effectiveModelSpecs,
+  effectiveModelUnitPoints,
+  formatAssignmentLimitBadges,
+  isModelAllowedForAssignment,
+  isModelEnabledByPolicy,
+} from './policy.js';
 import { isBrandCustomized, loadBrandConfig } from '../brand.js';
 
 export const menus = {
@@ -431,7 +438,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
   const filters = (html: string) => '<div class="filters">' + html + '</div>';
   const blank = () => empty(c.noSpace);
   function budget() {
-    if (!limits) return heading(c.wallet) + empty(c.empty);
+    if (!limits) return heading(c.wallet, btn(c.newSemester, 'createSemester')) + empty(c.empty);
     const pct =
       BigInt(limits.totalPoolPoints) > 0n
         ? Number((BigInt(limits.exposurePoints) * 10000n) / BigInt(limits.totalPoolPoints)) / 100
@@ -510,7 +517,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         )
       : blank();
     return (
-      heading(c.wallet, btn(c.export, 'export', '', 'ghost')) +
+      heading(
+        c.wallet,
+        btn(c.newSemester, 'createSemester') + btn(c.export, 'export', '', 'ghost'),
+      ) +
       filters(termSelect()) +
       v.stats(
         v.stat('school', c.budgetTotal, limits.totalPoolPoints, limits.termCode),
@@ -568,6 +578,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             [c.available, s.view.poolAvailablePoints ?? s.view.unallocatedPoints ?? '0'],
             [c.frozen, s.view.frozenPoints ?? '0'],
           ])
+        : '') +
+      (teacher && s.canManage && !s.groupsUnavailable
+        ? '<p class="scope-note">' + esc(c.groupNoSeparateWallet) + '</p>'
         : '') +
       roster +
       supplements(s)
@@ -666,6 +679,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
   }
   function detail() {
     if (!s) return blank();
+    const myGroup = student
+      ? (s.groups.find((g) => g.userId === user.userId)?.groupName ?? null)
+      : null;
     return (
       heading(
         s.name,
@@ -676,7 +692,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       card(
         c.detail,
         row(c.owner, s.ownerName ?? c.absent) +
-          row(c.kind, s.type === 'COURSE' ? c.course : c.project),
+          row(c.kind, s.type === 'COURSE' ? c.course : c.project) +
+          (student && !s.groupsUnavailable ? row(c.myGroup, myGroup || c.ungrouped) : ''),
         badge(s.status === 'ACTIVE' ? c.active : c.archived),
       ) +
       card(
@@ -703,6 +720,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             .map((a) => {
               const overdue = a.isOpen && isPastDue(a.dueAt);
               const reqText = a.requirements?.trim() ?? '';
+              const stageText = a.stage?.trim() ?? '';
+              const limitBadges = formatAssignmentLimitBadges(a);
               return (
                 '<div class="asgn-card"><div class="asgn-main"><h3>' +
                 esc(a.title) +
@@ -711,11 +730,13 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                 '<div class="asgn-meta">' +
                 badge(c.mode[a.billingUnit]) +
                 badge(a.isOpen ? c.open : c.closed, a.isOpen ? 'good' : 'neutral') +
+                (stageText ? badge(c.stageTag + ' · ' + stageText, 'live') : '') +
                 badge(c.dueAt + ' · ' + formatDueAt(a.dueAt), overdue ? 'warn' : 'neutral') +
                 badge(
                   formatCopy(c.allowedModelsSummary, { count: a.allowedModelIds.length }),
                   'neutral',
                 ) +
+                limitBadges.map((label) => badge(label, 'neutral')).join('') +
                 '</div></div><div class="actions asgn-actions">' +
                 btn(c.viewAssignment, 'viewAssignment', a.id, 'ghost small') +
                 (s.canManage
@@ -1035,18 +1056,23 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       );
     const a = assignment,
       d = ui as Draft,
-      price = a ? quote(d, a) : { points: 0, steps: [] };
+      policy = s.policy,
+      price = safeQuote(d, a, policy);
     const group = ui.modelGroup,
       buttons = MODEL_CATALOG.filter((m) => m.category === group)
-        .map((m) =>
-          btn(
-            m.name + ' · ' + formatPoints(m.points) + ' ' + c.pay,
+        .map((m) => {
+          const enabledByPolicy = isModelEnabledByPolicy(m.id, policy);
+          const allowed = isModelAllowedForAssignment(m, a, policy);
+          const unitPoints = effectiveModelUnitPoints(m.id, policy);
+          const suffix = enabledByPolicy ? '' : ' · ' + c.modelDisabledTag;
+          return btn(
+            m.name + ' · ' + formatPoints(unitPoints) + ' ' + c.pay + suffix,
             'model',
             m.id,
             'model-card ' + (ui[`${group}Model`] === m.id ? 'on' : ''),
-            !a?.allowedModelIds.includes(m.id) || (a.isClassroomMode && !m.classroomAllowed),
-          ),
-        )
+            !allowed,
+          );
+        })
         .join('');
     const picker =
       '<section class="model-section"><div class="model-section-title"><strong>' +
@@ -1060,6 +1086,82 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       '</div></div><div class="model-grid">' +
       buttons +
       '</div></section>';
+    const imgSpecs = a && ui.imgModel ? effectiveModelSpecs(ui.imgModel, a, policy) : undefined;
+    const vidSpecs = a && ui.vidModel ? effectiveModelSpecs(ui.vidModel, a, policy) : undefined;
+    const specControls: string[] = [];
+    if (imgSpecs?.policyConfiguredResolutions) {
+      if (imgSpecs.resolutionConflict) {
+        specControls.push('<p class="field-error-note">' + esc(c.specConflict) + '</p>');
+      } else {
+        specControls.push(
+          field(
+            c.image + ' · ' + c.resolution,
+            sel(
+              'imgResolution',
+              [
+                ['', c.specDefault],
+                ...imgSpecs.allowedResolutions.map((r): [string, string] => [r, r]),
+              ],
+              ui.imgResolution,
+            ),
+          ),
+        );
+      }
+    }
+    if (vidSpecs?.policyConfiguredResolutions) {
+      if (vidSpecs.resolutionConflict) {
+        specControls.push('<p class="field-error-note">' + esc(c.specConflict) + '</p>');
+      } else {
+        specControls.push(
+          field(
+            c.video + ' · ' + c.resolution,
+            sel(
+              'vidResolution',
+              [
+                ['', c.specDefault],
+                ...vidSpecs.allowedResolutions.map((r): [string, string] => [r, r]),
+              ],
+              ui.vidResolution,
+            ),
+          ),
+        );
+      }
+    }
+    if (vidSpecs?.policyConfiguredMaxSeconds && vidSpecs.maxSeconds !== null) {
+      specControls.push(
+        field(
+          c.durationSeconds + ' (' + formatCopy(c.specMaxHint, { max: vidSpecs.maxSeconds }) + ')',
+          inp(
+            'vidDuration',
+            ui.vidDuration,
+            'number',
+            'min="1" max="' +
+              vidSpecs.maxSeconds +
+              '" step="1" placeholder="' +
+              esc(c.specDefault) +
+              '"',
+          ),
+        ),
+      );
+    }
+    const specSection = specControls.length
+      ? '<section class="spec-section"><strong>' +
+        esc(c.specParams) +
+        '</strong>' +
+        specControls.join('') +
+        '</section>'
+      : '';
+    const stageBadge = a?.stage?.trim() ? badge(c.stageTag + ' · ' + a.stage.trim(), 'live') : '';
+    const limitBadges = a
+      ? formatAssignmentLimitBadges(a)
+          .map((b) => badge(b, 'neutral'))
+          .join('')
+      : '';
+    const quoteError = price.error
+      ? '<p class="quote-error" role="alert">' +
+        esc(copyLabel(COPY.errors.api, price.error, COPY.errors.api.REQUEST_FAILED)) +
+        '</p>'
+      : '';
     const inspector =
       '<aside class="inspector"><section class="inspector-panel"><div class="inspector-body"><div class="cardhead"><h2>' +
       v.ic('tool') +
@@ -1075,8 +1177,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       ) +
       (a
         ? '<div class="assignment-brief"><div class="asgn-meta">' +
+          stageBadge +
           badge(c.dueAt + ' · ' + formatDueAt(a.dueAt), isPastDue(a.dueAt) ? 'warn' : 'neutral') +
           (isPastDue(a.dueAt) ? badge(c.overdueNotice, 'warn') : '') +
+          limitBadges +
           '</div>' +
           (a.requirements?.trim()
             ? a.requirements.trim().length > 140
@@ -1089,7 +1193,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             : '') +
           '</div>' +
           field(c.prompt, area('prompt', ui.draft, 3)) +
-          picker
+          picker +
+          specSection
         : empty(c.noAssignment)) +
       '</div>' +
       (a
@@ -1100,15 +1205,22 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           ' <small>' +
           esc(c.pay) +
           '</small></strong></div></div>' +
+          quoteError +
           (student
-            ? btn(c.submit, 'generate', '', 'btn submit-btn', !a.isOpen || !price.points)
+            ? btn(
+                c.submit,
+                'generate',
+                '',
+                'btn submit-btn',
+                !a.isOpen || !price.points || Boolean(price.error),
+              )
             : badge(c.viewStudio)) +
           '</div>'
         : '') +
       '</section></aside>';
     const tools = v.workspaceTools(s.id, a),
       img = price.steps.find((x) => x.modelId === d.imgModel),
-      im = img ? (MODEL_CATALOG.find((m) => m.id === img.modelId)?.points ?? 0) : 0;
+      im = img ? effectiveModelUnitPoints(img.modelId, policy) : 0;
     const previewNode = s.runs
       .filter((r) => r.assignmentId === ui.asgn)
       .flatMap((r) => r.nodes)
@@ -1119,13 +1231,25 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       monitor = monitor.replace(/<div class="blank-message">[\s\S]*?<\/div>/, () =>
         media(preview, c.preview),
       );
+    const gatewayBanner =
+      data.health?.aiGatewayProvider === 'mock'
+        ? '<div class="gateway-mode-banner mock" role="status">' +
+          esc(c.gatewayModeMockBanner) +
+          '</div>'
+        : '';
     return (
-      heading(c.studio, btn(c.detail, 'space', s.id, 'ghost small')) +
+      heading(
+        c.studio,
+        (policy.version > 0
+          ? badge(formatCopy(c.policyVersionTag, { version: policy.version }), 'neutral')
+          : '') + btn(c.detail, 'space', s.id, 'ghost small'),
+      ) +
+      gatewayBanner +
       v.studioToolbar(s.id) +
       '<div class="studio-grid"><div class="studio-work">' +
       (tools ? '<div class="mode-tools">' + tools + '</div>' : '') +
       monitor +
-      v.pipeline(s.id, [im, im * 2, price.points - im * 3]) +
+      v.pipeline(s.id, [im, im * 2, Math.max(0, price.points - im * 3)]) +
       '</div>' +
       inspector +
       '</div><div class="grid equal studio-bottom">' +

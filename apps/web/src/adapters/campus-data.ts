@@ -11,12 +11,31 @@ import {
   CampusRunSchema,
   TeachingRosterSchema,
   TeacherOptionsSchema,
-  SubmitRunSchema,
-  sumPoints,
   type SessionUser,
 } from '@campus-ai/shared';
 import { api, RequestError, segment } from './http.js';
-import { AccountListSchema, ExtendedAssignmentViewSchema, type AccountItem } from './contracts.js';
+import {
+  AccountListSchema,
+  DEFAULT_SPACE_POLICY,
+  ExtendedAssignmentViewSchema,
+  ExtendedSubmitRunSchema,
+  HealthStatusSchema,
+  SpaceGroupListSchema,
+  SpacePolicySchema,
+  type AccountItem,
+  type ExtendedWorkflowStep,
+  type HealthStatus,
+  type SpaceGroupItem,
+  type SpacePolicy,
+} from './contracts.js';
+import { buildStepSpecs, computeStepQuote, isModelAllowedForAssignment } from './policy.js';
+
+function isOptionalEndpointError(error: unknown) {
+  return (
+    error instanceof RequestError &&
+    (error.status === 404 || error.status === 405 || error.status === 501)
+  );
+}
 
 async function loadAccounts(
   signal: AbortSignal,
@@ -25,11 +44,51 @@ async function loadAccounts(
     const accounts = await api('/accounts', AccountListSchema, { signal });
     return { accounts, accountsUnavailable: false };
   } catch (error) {
-    if (
-      error instanceof RequestError &&
-      (error.status === 404 || error.status === 405 || error.status === 501)
-    ) {
+    if (isOptionalEndpointError(error)) {
       return { accounts: [], accountsUnavailable: true };
+    }
+    throw error;
+  }
+}
+
+async function loadHealth(signal: AbortSignal): Promise<HealthStatus | undefined> {
+  try {
+    const response = await fetch('/health', {
+      method: 'GET',
+      credentials: 'include',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    });
+    if (!response.ok) return undefined;
+    const parsed = HealthStatusSchema.safeParse(await response.json().catch(() => null));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function loadSpacePolicy(spacePath: string, signal: AbortSignal): Promise<SpacePolicy> {
+  try {
+    return await api(spacePath + '/policy', SpacePolicySchema, { signal });
+  } catch (error) {
+    if (isOptionalEndpointError(error) || (error instanceof RequestError && error.status === 403)) {
+      return { ...DEFAULT_SPACE_POLICY };
+    }
+    throw error;
+  }
+}
+
+async function loadSpaceGroups(
+  spacePath: string,
+  signal: AbortSignal,
+): Promise<{ groups: SpaceGroupItem[]; groupsUnavailable: boolean }> {
+  try {
+    const groups = await api(spacePath + '/groups', SpaceGroupListSchema, { signal });
+    return { groups, groupsUnavailable: false };
+  } catch (error) {
+    if (isOptionalEndpointError(error) || (error instanceof RequestError && error.status === 403)) {
+      return { groups: [], groupsUnavailable: true };
     }
     throw error;
   }
@@ -41,7 +100,7 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
     ta = user.role === 'TA';
   const get = <T>(path: string, schema: { parse: (v: unknown) => T }) =>
     api(path, schema, { signal });
-  const [spaces, terms, ledger, teachers, accountState] = await Promise.all([
+  const [spaces, terms, ledger, teachers, accountState, health] = await Promise.all([
     get('/spaces', SpaceListSchema),
     admin || teacher ? get('/semesters', SemesterListSchema) : [],
     ta ? [] : get('/ledger', LedgerRowsSchema),
@@ -49,6 +108,7 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
     admin
       ? loadAccounts(signal)
       : Promise.resolve({ accounts: [] as AccountItem[], accountsUnavailable: false }),
+    loadHealth(signal),
   ]);
   const semesterId = terms.find((t) => t.id === termId)?.id ?? terms[0]?.id ?? '';
   const [budget, items] = await Promise.all([
@@ -58,17 +118,37 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
         .filter((s) => !admin || s.semesterId === semesterId)
         .map(async (s) => {
           const path = '/spaces/' + segment(s.id);
-          const [view, assignments, runs, submissions, supplements, roster] = await Promise.all([
-            get(path, SpaceViewSchema),
-            get(path + '/assignments', ExtendedAssignmentViewSchema.array()),
-            teacher || user.role === 'STUDENT' ? get(path + '/runs', CampusRunSchema.array()) : [],
-            teacher || user.role === 'STUDENT'
-              ? get(path + '/submissions', SubmissionViewSchema.array())
-              : [],
-            user.role !== 'STUDENT' ? get(path + '/supplements', SupplementViewSchema.array()) : [],
-            ta ? get(path + '/roster', TeachingRosterSchema) : [],
-          ]);
-          return { ...s, view, assignments, runs, submissions, supplements, roster };
+          const [view, assignments, runs, submissions, supplements, roster, policy, groupState] =
+            await Promise.all([
+              get(path, SpaceViewSchema),
+              get(path + '/assignments', ExtendedAssignmentViewSchema.array()),
+              teacher || user.role === 'STUDENT'
+                ? get(path + '/runs', CampusRunSchema.array())
+                : [],
+              teacher || user.role === 'STUDENT'
+                ? get(path + '/submissions', SubmissionViewSchema.array())
+                : [],
+              user.role !== 'STUDENT'
+                ? get(path + '/supplements', SupplementViewSchema.array())
+                : [],
+              ta ? get(path + '/roster', TeachingRosterSchema) : [],
+              loadSpacePolicy(path, signal),
+              teacher || user.role === 'STUDENT'
+                ? loadSpaceGroups(path, signal)
+                : Promise.resolve({ groups: [] as SpaceGroupItem[], groupsUnavailable: true }),
+            ]);
+          return {
+            ...s,
+            view,
+            assignments,
+            runs,
+            submissions,
+            supplements,
+            roster,
+            policy,
+            groups: groupState.groups,
+            groupsUnavailable: groupState.groupsUnavailable,
+          };
         }),
     ),
   ]);
@@ -81,6 +161,7 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
     teachers,
     accounts: accountState.accounts,
     accountsUnavailable: accountState.accountsUnavailable,
+    health,
   };
 }
 export type CampusData = Awaited<ReturnType<typeof loadCampus>>;
@@ -100,12 +181,8 @@ export const modules = [
   ['audio', c.tabs.audio, 'aud', 'sound'],
 ] as const;
 
-export function createDraft(assignment?: Assignment) {
-  const allowed = MODEL_CATALOG.filter(
-    (m) =>
-      assignment?.allowedModelIds.includes(m.id) &&
-      (!assignment.isClassroomMode || m.classroomAllowed),
-  );
+export function createDraft(assignment?: Assignment, policy: SpacePolicy = DEFAULT_SPACE_POLICY) {
+  const allowed = MODEL_CATALOG.filter((m) => isModelAllowedForAssignment(m, assignment, policy));
   const model = (cat: Category) => allowed.find((m) => m.category === cat)?.id ?? '';
   return {
     draft: '',
@@ -124,29 +201,81 @@ export function createDraft(assignment?: Assignment) {
     imgModel: model('img'),
     vidModel: model('vid'),
     audModel: model('aud'),
+    imgResolution: '',
+    vidResolution: '',
+    vidDuration: '',
   };
 }
 export type Draft = ReturnType<typeof createDraft>;
-export function quote(draft: Draft, assignment: Assignment) {
-  const steps = [
-    { modelId: draft.imgModel, quantity: 1 },
-    { modelId: draft.imgModel, quantity: 2 },
-    { modelId: draft.vidModel, quantity: 1 },
-    { modelId: draft.audModel, quantity: 1 },
-  ].filter((s) => s.modelId && s.modelId !== 'none');
-  const parts = steps.map((s) => {
-    const model = MODEL_CATALOG.find((m) => m.id === s.modelId);
-    if (
-      !model ||
-      !assignment.allowedModelIds.includes(model.id) ||
-      (assignment.isClassroomMode && !model.classroomAllowed)
-    )
-      throw Error('MODEL_NOT_ALLOWED');
-    return model.points * s.quantity;
-  });
-  return { steps, points: sumPoints(parts) };
+
+function draftSteps(
+  draft: Draft,
+  assignment: Assignment,
+  policy: SpacePolicy = DEFAULT_SPACE_POLICY,
+): ExtendedWorkflowStep[] {
+  const steps: ExtendedWorkflowStep[] = [];
+  const compactImage =
+    typeof assignment.limits?.perRun === 'number' && assignment.limits.perRun < 3;
+  if (draft.imgModel && draft.imgModel !== 'none') {
+    const imgSpecs = buildStepSpecs(
+      draft.imgModel,
+      { resolution: draft.imgResolution },
+      assignment,
+      policy,
+    );
+    steps.push({ modelId: draft.imgModel, quantity: 1, ...imgSpecs });
+    if (!compactImage) {
+      steps.push({ modelId: draft.imgModel, quantity: 2, ...imgSpecs });
+    }
+  }
+  if (draft.vidModel && draft.vidModel !== 'none') {
+    const vidSpecs = buildStepSpecs(
+      draft.vidModel,
+      { resolution: draft.vidResolution, durationSeconds: draft.vidDuration },
+      assignment,
+      policy,
+    );
+    steps.push({ modelId: draft.vidModel, quantity: 1, ...vidSpecs });
+  }
+  if (draft.audModel && draft.audModel !== 'none') {
+    const audSpecs = buildStepSpecs(draft.audModel, {}, assignment, policy);
+    steps.push({ modelId: draft.audModel, quantity: 1, ...audSpecs });
+  }
+  return steps;
 }
-export function generationIntent(spaceId: string, assignment: Assignment, d: Draft) {
+
+export function quote(
+  draft: Draft,
+  assignment: Assignment,
+  policy: SpacePolicy = DEFAULT_SPACE_POLICY,
+) {
+  const steps = draftSteps(draft, assignment, policy);
+  return computeStepQuote(steps, assignment, policy);
+}
+
+export function safeQuote(
+  draft: Draft,
+  assignment: Assignment | undefined,
+  policy: SpacePolicy = DEFAULT_SPACE_POLICY,
+): { steps: ExtendedWorkflowStep[]; points: number; error?: string } {
+  if (!assignment) return { steps: [], points: 0 };
+  try {
+    return quote(draft, assignment, policy);
+  } catch (err) {
+    return {
+      steps: [],
+      points: 0,
+      error: err instanceof Error ? err.message : 'MODEL_NOT_ALLOWED',
+    };
+  }
+}
+
+export function generationIntent(
+  spaceId: string,
+  assignment: Assignment,
+  d: Draft,
+  policy: SpacePolicy = DEFAULT_SPACE_POLICY,
+) {
   if (!d.draft.trim()) throw Error('EMPTY_PROMPT');
   const notes = [
     [c.shots, d.shots.filter(Boolean).join(' / ')],
@@ -158,13 +287,13 @@ export function generationIntent(spaceId: string, assignment: Assignment, d: Dra
     [c.soundtrack, d.soundtrack],
     [c.studioReference, d.source],
   ];
-  return SubmitRunSchema.parse({
+  return ExtendedSubmitRunSchema.parse({
     spaceId,
     assignmentId: assignment.id,
     prompt: [d.draft.trim(), ...notes.filter(([, v]) => v).map(([k, v]) => k + ' · ' + v)].join(
       '\n',
     ),
-    steps: quote(d, assignment).steps,
+    steps: quote(d, assignment, policy).steps,
   });
 }
 export const assetUrl = (id: string, preview = false) =>
