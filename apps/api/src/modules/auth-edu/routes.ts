@@ -35,6 +35,8 @@ import {
   handover,
   registerSupplement,
 } from './education.js';
+import { configuredTenant } from './auth-security.js';
+import { registerAccountRoutes } from './account-routes.js';
 import { ApiError, login, logout, requireSession, sessionCookie } from './session.js';
 
 const errors = {
@@ -76,22 +78,31 @@ export async function registerRoutes(
       error.statusCode < 500
     )
       return reply.code(error.statusCode).send({ code: 'INVALID_REQUEST' });
-    request.log.error({ err: error }, 'request failed');
+    if (/^\/api\/v1\/(ops\/)?auth\//.test(request.url))
+      request.log.error('Authentication operation failed');
+    else request.log.error({ err: error }, 'request failed');
     return reply.code(500).send({ code: 'INTERNAL_ERROR' });
   });
   await registerCallback(instance, db, callback);
+  await registerAccountRoutes(instance, db);
+  const fixture = !configuredTenant();
+  const tenantCode = z.string().trim().min(1).max(128);
   for (const channel of ['campus', 'ops'] as const)
     app.post(
       channel === 'campus' ? '/api/v1/auth/login' : '/api/v1/ops/auth/login',
       {
         schema: {
           ...auth,
-          body: channel === 'campus' ? LoginRequestSchema : OpsLoginRequestSchema,
-          response: { 200: LoginResponseSchema, ...errors },
+          body: fixture
+            ? channel === 'campus'
+              ? LoginRequestSchema.extend({ tenantCode })
+              : OpsLoginRequestSchema.extend({ tenantCode: tenantCode.optional() })
+            : LoginRequestSchema,
+          response: { 200: LoginResponseSchema, ...errors, 429: ApiErrorSchema },
         },
       },
       async (req, reply) => {
-        const session = await login(db, req.body, req.id, channel);
+        const session = await login(db, req.body, req.id, channel, req.ip);
         reply.header('set-cookie', sessionCookie(session.token));
         return { user: session.user };
       },
@@ -99,7 +110,30 @@ export async function registerRoutes(
   app.get(
     '/api/v1/auth/me',
     { schema: { ...auth, ...secured, response: { 200: LoginResponseSchema, ...errors } } },
-    async (req) => ({ user: await requireSession(db, req.headers.cookie) }),
+    async (req, reply) => ({
+      user: await requireSession(db, req.headers.cookie, (cookie) =>
+        reply.header('set-cookie', cookie),
+      ),
+    }),
+  );
+  app.post(
+    '/api/v1/auth/renew',
+    {
+      schema: {
+        ...auth,
+        ...secured,
+        body: z.object({}).strict(),
+        response: { 200: LoginResponseSchema, ...errors },
+      },
+    },
+    async (req, reply) => ({
+      user: await requireSession(
+        db,
+        req.headers.cookie,
+        (cookie) => reply.header('set-cookie', cookie),
+        true,
+      ),
+    }),
   );
   app.post(
     '/api/v1/auth/logout',
