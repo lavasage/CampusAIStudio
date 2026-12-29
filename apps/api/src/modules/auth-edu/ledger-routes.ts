@@ -481,10 +481,28 @@ export function registerLedgerRoutes(
             assignmentId: true,
             workflowRunId: true,
             submittedAt: true,
-            review: { select: { reviewerId: true, score: true, comment: true, recommended: true } },
+            review: {
+              select: {
+                version: true,
+                reviewerId: true,
+                score: true,
+                comment: true,
+                recommended: true,
+              },
+            },
           },
         });
-        return rows.map((s) => ({ ...s, submittedAt: s.submittedAt.toISOString() }));
+        return rows.map(({ review, ...s }) => ({
+          ...s,
+          submittedAt: s.submittedAt.toISOString(),
+          reviewVersion: review?.version ?? 0,
+          review: review && {
+            reviewerId: review.reviewerId,
+            score: review.score,
+            comment: review.comment,
+            recommended: review.recommended,
+          },
+        }));
       }),
   );
   app.get(

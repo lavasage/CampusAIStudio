@@ -22,6 +22,19 @@
 .campus-workspace dialog {
   margin: auto;
 }
+.campus-workspace #review-change {
+  padding: 12px;
+  margin: 12px 0;
+  border: 1px solid var(--red);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.campus-workspace #review-change .actions {
+  flex-wrap: wrap;
+}
+.campus-workspace #workspace-form [hidden] {
+  display: none;
+}
 .campus-workspace .review-choices {
   flex-wrap: wrap;
 }

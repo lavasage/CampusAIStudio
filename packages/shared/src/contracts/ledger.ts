@@ -127,6 +127,7 @@ export const SubmissionViewSchema = z.object({
   studentId: IdentifierSchema,
   workflowRunId: IdentifierSchema.nullable(),
   submittedAt: z.string().datetime(),
+  reviewVersion: z.number().int().nonnegative().optional(),
   review: ReviewSchema.extend({ reviewerId: IdentifierSchema }).nullable(),
 });
 export const SemesterListSchema = z.array(z.object({ id: IdentifierSchema, termCode: z.string() }));

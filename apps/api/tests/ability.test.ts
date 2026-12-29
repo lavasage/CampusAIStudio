@@ -652,6 +652,66 @@ describe.each([
     await bytes(path, cookies.student, a.course.own.bytes);
   });
 
+  it('B2 fences simultaneous grades and replays only the acknowledged adjacent revision', async () => {
+    const { id: spaceId, submission: submissionId } = a.project;
+    const list = space(spaceId) + '/submissions';
+    const grade = list + '/' + submissionId + '/review';
+    const db = database.db;
+    const where = { tenantId: a.tenantId, spaceId, submissionId };
+    const audit = () =>
+      db.auditLog.count({
+        where: { tenantId: a.tenantId, resourceId: submissionId, action: 'SUBMISSION_GRADED' },
+      });
+    const read = async () =>
+      (await json(http(list, cookies.teacher))).find((s: { id: string }) => s.id === submissionId);
+    const left = { score: 0, comment: 'Left', recommended: true };
+    const right = { score: 89, comment: 'Right', recommended: false };
+    const race = async (version?: number) => {
+      const pair = [left, right].map((body) =>
+        version === undefined ? body : { ...body, expectedVersion: version },
+      );
+      const replies = await Promise.all(pair.map((v) => http(grade, cookies.teacher, v)));
+      expect(replies.map((r) => r.status).sort()).toEqual([200, 409]);
+      const winner = replies.findIndex((r) => r.ok);
+      expect(await replies[1 - winner]!.json()).toEqual({ code: 'REVIEW_CHANGED' });
+      return winner === 0 ? left : right;
+    };
+    const first = await race();
+    const saved = await read();
+    expect(saved).toMatchObject({ id: submissionId, reviewVersion: 1, review: first });
+    expect(await audit()).toBe(1);
+    await json(http(grade, cookies.teacher, right), 409);
+    for (const cookie of [cookies.ta, cookies.other, foreignCookie, cookies.next])
+      await forbidden(http(grade, cookie, { ...left, expectedVersion: 1 }));
+    await forbidden(
+      http(space(a.course.id) + '/submissions/' + submissionId + '/review', cookies.teacher, {
+        ...left,
+        expectedVersion: 1,
+      }),
+    );
+    const second = await race(1);
+    const replay = { ...second, expectedVersion: 1 };
+    const row = await db.submissionReview.findFirstOrThrow({ where });
+    expect(await json(http(grade, cookies.teacher, replay))).toEqual({ id: row.id });
+    expect(await db.submissionReview.findFirstOrThrow({ where })).toEqual(row);
+    expect(await audit()).toBe(2);
+    await json(http(grade, cookies.teacher, { ...first, expectedVersion: 2 }));
+    await json(http(grade, cookies.teacher, { ...second, expectedVersion: 3 }));
+    await json(http(grade, cookies.teacher, replay), 409);
+    const current = await db.submissionReview.findFirstOrThrow({ where });
+    const owner = (await json(http(list, cookies.other)))[0];
+    const latest = await read();
+    const writes = await audit();
+    console.log(
+      'B2 GRADE',
+      JSON.stringify({ engine, submissionId, current, owner, latest, writes, first, second }),
+    );
+    expect(current).toMatchObject({ ...second, version: 4, reviewerId: a.people.teacher });
+    expect(latest).toMatchObject({ id: submissionId, reviewVersion: 4, review: second });
+    expect(owner).toMatchObject({ id: submissionId, review: second });
+    expect(writes).toBe(4);
+  });
+
   it('persists TA registration, rejects TA funding/approval/grades, and commits authorized changes exactly as observed', async () => {
     const db = database.db;
     const tenantId = a.tenantId;
