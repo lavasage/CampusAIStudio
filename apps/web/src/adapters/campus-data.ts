@@ -6,7 +6,6 @@ import {
   SubmissionViewSchema,
   SemesterListSchema,
   SemesterViewSchema,
-  SupplementViewSchema,
   LedgerRowsSchema,
   CampusRunSchema,
   TeachingRosterSchema,
@@ -19,12 +18,16 @@ import {
   DEFAULT_SPACE_POLICY,
   ExtendedAssignmentViewSchema,
   ExtendedSubmitRunSchema,
+  ExtendedSupplementViewSchema,
   HealthStatusSchema,
+  SpaceAssistantListSchema,
   SpaceGroupListSchema,
   SpacePolicySchema,
+  SemesterPolicyResponseSchema,
   type AccountItem,
   type ExtendedWorkflowStep,
   type HealthStatus,
+  type SpaceAssistantItem,
   type SpaceGroupItem,
   type SpacePolicy,
 } from './contracts.js';
@@ -94,6 +97,40 @@ async function loadSpaceGroups(
   }
 }
 
+async function loadSpaceAssistants(
+  spacePath: string,
+  signal: AbortSignal,
+): Promise<{ assistants: SpaceAssistantItem[]; assistantsUnavailable: boolean }> {
+  try {
+    const assistants = await api(spacePath + '/assistants', SpaceAssistantListSchema, { signal });
+    return { assistants, assistantsUnavailable: false };
+  } catch (error) {
+    if (isOptionalEndpointError(error) || (error instanceof RequestError && error.status === 403)) {
+      return { assistants: [], assistantsUnavailable: true };
+    }
+    throw error;
+  }
+}
+
+async function loadSemesterPolicy(
+  semesterId: string,
+  signal: AbortSignal,
+): Promise<{ semesterPolicy: SpacePolicy | undefined; semesterPolicyUnavailable: boolean }> {
+  try {
+    const { policy: semesterPolicy } = await api(
+      '/semesters/' + segment(semesterId) + '/policy',
+      SemesterPolicyResponseSchema,
+      { signal },
+    );
+    return { semesterPolicy, semesterPolicyUnavailable: false };
+  } catch (error) {
+    if (isOptionalEndpointError(error) || (error instanceof RequestError && error.status === 403)) {
+      return { semesterPolicy: undefined, semesterPolicyUnavailable: true };
+    }
+    throw error;
+  }
+}
+
 export async function loadCampus(user: SessionUser, signal: AbortSignal, termId = '') {
   const admin = user.role === 'SCHOOL_ADMIN',
     teacher = user.role === 'TEACHER',
@@ -111,32 +148,51 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
     loadHealth(signal),
   ]);
   const semesterId = terms.find((t) => t.id === termId)?.id ?? terms[0]?.id ?? '';
-  const [budget, items] = await Promise.all([
+  const [budget, policyState, items] = await Promise.all([
     admin && semesterId ? get('/semesters/' + segment(semesterId), SemesterViewSchema) : undefined,
+    admin && semesterId
+      ? loadSemesterPolicy(semesterId, signal)
+      : Promise.resolve({
+          semesterPolicy: undefined as SpacePolicy | undefined,
+          semesterPolicyUnavailable: true,
+        }),
     Promise.all(
       spaces
         .filter((s) => !admin || s.semesterId === semesterId)
         .map(async (s) => {
           const path = '/spaces/' + segment(s.id);
-          const [view, assignments, runs, submissions, supplements, roster, policy, groupState] =
-            await Promise.all([
-              get(path, SpaceViewSchema),
-              get(path + '/assignments', ExtendedAssignmentViewSchema.array()),
-              teacher || user.role === 'STUDENT'
-                ? get(path + '/runs', CampusRunSchema.array())
-                : [],
-              teacher || user.role === 'STUDENT'
-                ? get(path + '/submissions', SubmissionViewSchema.array())
-                : [],
-              user.role !== 'STUDENT'
-                ? get(path + '/supplements', SupplementViewSchema.array())
-                : [],
-              ta ? get(path + '/roster', TeachingRosterSchema) : [],
-              loadSpacePolicy(path, signal),
-              teacher || user.role === 'STUDENT'
-                ? loadSpaceGroups(path, signal)
-                : Promise.resolve({ groups: [] as SpaceGroupItem[], groupsUnavailable: true }),
-            ]);
+          const [
+            view,
+            assignments,
+            runs,
+            submissions,
+            supplements,
+            roster,
+            policy,
+            groupState,
+            assistantState,
+          ] = await Promise.all([
+            get(path, SpaceViewSchema),
+            get(path + '/assignments', ExtendedAssignmentViewSchema.array()),
+            teacher || user.role === 'STUDENT' ? get(path + '/runs', CampusRunSchema.array()) : [],
+            teacher || user.role === 'STUDENT'
+              ? get(path + '/submissions', SubmissionViewSchema.array())
+              : [],
+            user.role !== 'STUDENT'
+              ? get(path + '/supplements', ExtendedSupplementViewSchema.array())
+              : [],
+            ta ? get(path + '/roster', TeachingRosterSchema) : [],
+            loadSpacePolicy(path, signal),
+            teacher || user.role === 'STUDENT'
+              ? loadSpaceGroups(path, signal)
+              : Promise.resolve({ groups: [] as SpaceGroupItem[], groupsUnavailable: true }),
+            teacher && s.canManage
+              ? loadSpaceAssistants(path, signal)
+              : Promise.resolve({
+                  assistants: [] as SpaceAssistantItem[],
+                  assistantsUnavailable: true,
+                }),
+          ]);
           return {
             ...s,
             view,
@@ -148,6 +204,8 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
             policy,
             groups: groupState.groups,
             groupsUnavailable: groupState.groupsUnavailable,
+            assistants: assistantState.assistants,
+            assistantsUnavailable: assistantState.assistantsUnavailable,
           };
         }),
     ),
@@ -161,6 +219,8 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
     teachers,
     accounts: accountState.accounts,
     accountsUnavailable: accountState.accountsUnavailable,
+    semesterPolicy: policyState.semesterPolicy,
+    semesterPolicyUnavailable: policyState.semesterPolicyUnavailable,
     health,
   };
 }

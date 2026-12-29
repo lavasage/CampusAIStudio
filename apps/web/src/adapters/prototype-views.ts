@@ -26,6 +26,7 @@ import {
 } from './campus-data.js';
 import { formatDueAt, isPastDue } from './contracts.js';
 import {
+  canManuallySubmitRun,
   effectiveModelSpecs,
   effectiveModelUnitPoints,
   formatAssignmentLimitBadges,
@@ -328,7 +329,14 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
   const reached = (percent: number) =>
     !!limits &&
     BigInt(limits.exposurePoints) * 100n >= BigInt(limits.totalPoolPoints) * BigInt(percent);
-  const thresholds = SEMESTER_BUDGET_DEFAULTS;
+  const thresholds = {
+    yellowAlertPercent:
+      data.semesterPolicy?.warningPercent ?? SEMESTER_BUDGET_DEFAULTS.yellowAlertPercent,
+    orangeAlertPercent:
+      data.semesterPolicy?.criticalPercent ?? SEMESTER_BUDGET_DEFAULTS.orangeAlertPercent,
+    circuitBreakerPercent:
+      data.semesterPolicy?.stopPercent ?? SEMESTER_BUDGET_DEFAULTS.circuitBreakerPercent,
+  };
   const waterLevel = reached(thresholds.circuitBreakerPercent)
     ? 'hard'
     : reached(thresholds.orangeAlertPercent)
@@ -516,10 +524,13 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             btn(c.archive, 'archive', s.id, 'ghost', s.status === 'ARCHIVED'),
         )
       : blank();
+    const policyEditable = Boolean(data.semesterPolicy && !data.semesterPolicyUnavailable);
     return (
       heading(
         c.wallet,
-        btn(c.newSemester, 'createSemester') + btn(c.export, 'export', '', 'ghost'),
+        btn(c.newSemester, 'createSemester') +
+          (policyEditable ? btn(c.editSemesterPolicy, 'editPolicy', '', 'ghost') : '') +
+          btn(c.export, 'export', '', 'ghost'),
       ) +
       filters(termSelect()) +
       v.stats(
@@ -533,7 +544,16 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         c.water,
         meter +
           row(c.hard, c.fundHelp) +
-          btn(limits.isPausedByAdmin ? c.resume : c.pause, 'gateway', '', 'ghost'),
+          actions(
+            btn(limits.isPausedByAdmin ? c.resume : c.pause, 'gateway', '', 'ghost'),
+            policyEditable ? btn(c.editSemesterPolicy, 'editPolicy', '', 'ghost') : '',
+          ),
+        policyEditable && data.semesterPolicy
+          ? badge(
+              formatCopy(c.policyVersionTag, { version: data.semesterPolicy.version }),
+              'neutral',
+            )
+          : '',
       ) +
       '<div class="grid equal">' +
       payments +
@@ -547,17 +567,45 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     return card(
       c.supplements,
       space.supplements
-        .map((m) =>
-          row(
-            m.evidence,
-            formatPoints(m.requestedPoints) + ' · ' + c.pendingStatus[m.status],
-            admin && m.status === 'PENDING' ? btn(c.approve, 'approve', m.id, 'ghost small') : '',
-          ),
-        )
+        .map((m) => {
+          const reasonNote = m.rejectionReason?.trim() || m.decisionReason?.trim() || '';
+          const statusTone =
+            m.status === 'APPROVED' ? 'good' : m.status === 'REJECTED' ? 'err' : 'warn';
+          const subtitle =
+            formatPoints(m.requestedPoints) +
+            ' · ' +
+            c.pendingStatus[m.status] +
+            (reasonNote ? ' · ' + reasonNote : '');
+          const end =
+            admin && m.status === 'PENDING'
+              ? actions(
+                  badge(c.pendingStatus.PENDING, 'warn'),
+                  btn(c.approve, 'approve', m.id, 'ghost small'),
+                  btn(c.rejectSupplement, 'rejectSupplement', m.id, 'textbtn small danger-text'),
+                )
+              : badge(c.pendingStatus[m.status], statusTone);
+          return row(m.evidence, subtitle, end);
+        })
         .join('') || empty(c.empty),
       !admin && (ta || space.canManage) && space.status === 'ACTIVE'
         ? btn(c.register, 'memo', space.id, 'ghost small')
         : '',
+    );
+  }
+  function assistantsCard(space: Space) {
+    if (!teacher || !space.canManage || space.assistantsUnavailable) return '';
+    return card(
+      c.assistantsTitle,
+      space.assistants
+        .map((a) =>
+          row(
+            a.displayName,
+            a.account,
+            btn(c.removeAssistant, 'removeAssistant', a.id, 'textbtn small danger-text'),
+          ),
+        )
+        .join('') || empty(c.emptyAssistants),
+      btn(c.addAssistant, 'addAssistant', space.id, 'ghost small'),
     );
   }
   function members() {
@@ -583,6 +631,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         ? '<p class="scope-note">' + esc(c.groupNoSeparateWallet) + '</p>'
         : '') +
       roster +
+      assistantsCard(s) +
       supplements(s)
     );
   }
@@ -685,7 +734,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     return (
       heading(
         s.name,
-        (s.canManage ? btn(c.renameSpace, 'renameSpace', s.id, 'ghost small') : '') +
+        (teacher && s.canManage
+          ? btn(c.exportProgressCsv, 'exportProgress', s.id, 'ghost small')
+          : '') +
+          (s.canManage ? btn(c.renameSpace, 'renameSpace', s.id, 'ghost small') : '') +
           btn(c.spaces, 'nav', 'spaces', 'ghost'),
       ) +
       '<div class="grid equal">' +
@@ -730,6 +782,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                 '<div class="asgn-meta">' +
                 badge(c.mode[a.billingUnit]) +
                 badge(a.isOpen ? c.open : c.closed, a.isOpen ? 'good' : 'neutral') +
+                (a.manualSubmission ? badge(c.manualSubmissionBadge, 'live') : '') +
                 (stageText ? badge(c.stageTag + ' · ' + stageText, 'live') : '') +
                 badge(c.dueAt + ' · ' + formatDueAt(a.dueAt), overdue ? 'warn' : 'neutral') +
                 badge(
@@ -769,12 +822,28 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
   const assets = (r: CampusRun) =>
     r.nodes.flatMap((n) => n.assets.map((a) => ({ asset: a, model: n.modelId })));
   const modelName = (id: string) => MODEL_CATALOG.find((m) => m.id === id)?.name ?? id;
+  function runSubmitted(space: Space | undefined, runId: string) {
+    return Boolean(space?.submissions.some((sub) => sub.workflowRunId === runId));
+  }
+  function canSubmitManual(space: Space | undefined, r: CampusRun) {
+    if (!space) return false;
+    return canManuallySubmitRun({
+      role: user.role,
+      userId: user.userId,
+      spaceStatus: space.status,
+      assignment: space.assignments.find((a) => a.id === r.assignmentId),
+      run: r,
+      submissions: space.submissions,
+    });
+  }
   function taskView(r: (typeof records)[number]) {
     const delivered = assets(r);
     const spaceOfRun = data.items.find((sp) => sp.id === r.space) ?? s;
     const asgnTitle =
       spaceOfRun?.assignments.find((a) => a.id === r.assignmentId)?.title ?? c.assignment;
     const canCreate = student && assignmentOpen(spaceOfRun, r.assignmentId);
+    const canManual = canSubmitManual(spaceOfRun, r);
+    const isSubmitted = runSubmitted(spaceOfRun, r.id);
     const nodeRows = r.nodes
       .map((n) =>
         row(
@@ -799,10 +868,14 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           ]) +
           row(c.prompt, r.prompt) +
           actions(
+            canManual && spaceOfRun
+              ? btn(c.submitWork, 'submitWork', spaceOfRun.id + '|' + r.id)
+              : '',
             student && r.status === 'QUEUED' ? btn(c.cancelRun, 'cancelRun', r.id, 'ghost') : '',
             canCreate && r.status === 'PARTIAL_SUCCEEDED' ? btn(c.retry, 'retryRun', r.id) : '',
             canCreate ? btn(c.useAgain, 'useAgain', r.id, 'ghost') : '',
           ),
+        isSubmitted ? badge(c.submittedWorkBadge, 'good') : '',
       ) +
       '<div class="pane-scroll">' +
       card(
@@ -1177,11 +1250,15 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       ) +
       (a
         ? '<div class="assignment-brief"><div class="asgn-meta">' +
+          (a.manualSubmission ? badge(c.manualSubmissionBadge, 'live') : '') +
           stageBadge +
           badge(c.dueAt + ' · ' + formatDueAt(a.dueAt), isPastDue(a.dueAt) ? 'warn' : 'neutral') +
           (isPastDue(a.dueAt) ? badge(c.overdueNotice, 'warn') : '') +
           limitBadges +
           '</div>' +
+          '<p class="field-hint">' +
+          esc(a.manualSubmission ? c.manualSubmissionStudentHint : c.autoSubmissionStudentHint) +
+          '</p>' +
           (a.requirements?.trim()
             ? a.requirements.trim().length > 140
               ? '<details class="asgn-brief-details"><summary>' +
@@ -1208,7 +1285,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           quoteError +
           (student
             ? btn(
-                c.submit,
+                a.manualSubmission ? c.submitGenerateManual : c.submitGenerateAuto,
                 'generate',
                 '',
                 'btn submit-btn',
@@ -1240,7 +1317,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     return (
       heading(
         c.studio,
-        (policy.version > 0
+        (policy.version !== 0 && policy.version !== 'baseline'
           ? badge(formatCopy(c.policyVersionTag, { version: policy.version }), 'neutral')
           : '') + btn(c.detail, 'space', s.id, 'ghost small'),
       ) +
@@ -1257,7 +1334,19 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         c.workHistory,
         s.runs
           .slice(0, 4)
-          .map((r) => row(r.id, c.runStatus[r.status], btn(c.details, 'task', r.id, 'ghost small')))
+          .map((r) =>
+            row(
+              r.id,
+              c.runStatus[r.status],
+              actions(
+                runSubmitted(s, r.id) ? badge(c.submittedWorkBadge, 'good') : '',
+                canSubmitManual(s, r)
+                  ? btn(c.submitWork, 'submitWork', s.id + '|' + r.id, 'btn small')
+                  : '',
+                btn(c.details, 'task', r.id, 'ghost small'),
+              ),
+            ),
+          )
           .join('') || empty(c.emptyTasks),
       ) +
       card(
@@ -1367,19 +1456,29 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
               ]
                 .filter(Boolean)
                 .join(' · ');
+              const isSubmitted = runSubmitted(sp, r.id);
+              const canManual = canSubmitManual(sp, r);
               return (
                 '<article class="task-item"><div class="task-info">' +
                 v.textCell(r.id, subText) +
                 (r.prompt
                   ? '<p class="task-prompt-excerpt">' + esc(r.prompt.slice(0, 120)) + '</p>'
                   : '') +
+                '<div class="asgn-meta">' +
                 badge(c.runStatus[r.status]) +
+                (isSubmitted ? badge(c.submittedWorkBadge, 'good') : '') +
+                '</div>' +
                 '</div><div class="task-side">' +
                 metrics([
                   [c.frozen, r.frozenPoints],
                   [c.settled, r.settledPoints],
                 ]) +
-                btn(c.details, 'task', r.id, 'ghost small') +
+                actions(
+                  canManual
+                    ? btn(c.submitWork, 'submitWork', r.space + '|' + r.id, 'btn small')
+                    : '',
+                  btn(c.details, 'task', r.id, 'ghost small'),
+                ) +
                 '</div></article>'
               );
             })
@@ -1393,14 +1492,21 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             c.artifacts,
             '<div class="works">' +
               (records
-                .flatMap((r) =>
-                  assets(r).map(
+                .flatMap((r) => {
+                  const sp = data.items.find((item) => item.id === r.space);
+                  const isSubmitted = runSubmitted(sp, r.id);
+                  const canManual = canSubmitManual(sp, r);
+                  return assets(r).map(
                     ({ asset, model }) =>
                       '<article class="worktile">' +
                       (mediaKind(asset) === 'image' ? media(asset, modelName(model)) : '') +
                       '<div>' +
                       v.textCell(modelName(model), spaceTitle(r.space)) +
                       actions(
+                        isSubmitted ? badge(c.submittedWorkBadge, 'good') : '',
+                        canManual
+                          ? btn(c.submitWork, 'submitWork', r.space + '|' + r.id, 'btn small')
+                          : '',
                         btn(c.preview, 'asset', asset.id, 'ghost small'),
                         '<a class="ghost small" href="' +
                           esc(assetUrl(asset.id)) +
@@ -1409,8 +1515,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                           '</a>',
                       ) +
                       '</div></article>',
-                  ),
-                )
+                  );
+                })
                 .join('') || empty(c.noRuns)) +
               '</div>',
           )

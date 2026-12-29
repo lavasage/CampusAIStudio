@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { createDraft, generationIntent, quote, safeQuote } from './campus-data.js';
 import { DEFAULT_SPACE_POLICY, type ExtendedAssignment, type SpacePolicy } from './contracts.js';
 import {
+  buildNextSemesterPolicy,
+  canManuallySubmitRun,
   effectiveModelSpecs,
   effectiveModelUnitPoints,
+  formatPolicyStagesText,
   isModelAllowedForAssignment,
+  parsePolicyStagesText,
 } from './policy.js';
 
 const baseAssignment: ExtendedAssignment = {
@@ -156,5 +160,115 @@ describe('space policy pricing, whitelist and spec matching', () => {
     expect(quote(imgOnly, tightAssignment, DEFAULT_SPACE_POLICY).steps).toEqual([
       { modelId: 'seedream-5.5', quantity: 1 },
     ]);
+  });
+
+  it('enforces manual submission eligibility strictly across status, openness, archive and existing submissions', () => {
+    const manualAsgn: ExtendedAssignment = { ...baseAssignment, manualSubmission: true };
+    const baseInput = {
+      role: 'STUDENT',
+      userId: 'stu-1',
+      spaceStatus: 'ACTIVE' as const,
+      assignment: manualAsgn,
+      run: { id: 'run-1', assignmentId: manualAsgn.id, studentId: 'stu-1', status: 'SUCCEEDED' },
+      submissions: [] as {
+        assignmentId: string;
+        studentId: string;
+        workflowRunId: string | null;
+      }[],
+    };
+    expect(canManuallySubmitRun(baseInput)).toBe(true);
+    expect(
+      canManuallySubmitRun({
+        ...baseInput,
+        run: { ...baseInput.run, status: 'PARTIAL_SUCCEEDED' },
+      }),
+    ).toBe(true);
+    expect(
+      canManuallySubmitRun({ ...baseInput, run: { ...baseInput.run, status: 'FAILED' } }),
+    ).toBe(false);
+    expect(canManuallySubmitRun({ ...baseInput, spaceStatus: 'ARCHIVED' })).toBe(false);
+    expect(
+      canManuallySubmitRun({ ...baseInput, assignment: { ...manualAsgn, isOpen: false } }),
+    ).toBe(false);
+    expect(
+      canManuallySubmitRun({
+        ...baseInput,
+        assignment: { ...manualAsgn, manualSubmission: false },
+      }),
+    ).toBe(false);
+    expect(canManuallySubmitRun({ ...baseInput, role: 'TEACHER' })).toBe(false);
+    expect(
+      canManuallySubmitRun({
+        ...baseInput,
+        submissions: [{ assignmentId: manualAsgn.id, studentId: 'stu-1', workflowRunId: 'run-0' }],
+      }),
+    ).toBe(false);
+  });
+
+  it('builds next semester policy version without dropping unknown server models or optional stage rules', () => {
+    const current: SpacePolicy = {
+      version: 3,
+      warningPercent: 70,
+      criticalPercent: 90,
+      stopPercent: 98,
+      models: [
+        { modelId: 'seedream-5.5', enabled: true, unitPoints: 15, resolutions: ['720p'] },
+        { modelId: 'future-server-model', enabled: false, unitPoints: 99, maxSeconds: 8 },
+      ],
+      stages: [{ name: 'Draft', allowedModelIds: ['seedream-5.5'] }],
+    };
+
+    const stagesText = formatPolicyStagesText(current.stages);
+    expect(stagesText).toBe('Draft: seedream-5.5');
+    expect(parsePolicyStagesText(stagesText + '\nFinal: seedream-5.5, seedance-2.0-mini')).toEqual([
+      { name: 'Draft', allowedModelIds: ['seedream-5.5'] },
+      { name: 'Final', allowedModelIds: ['seedream-5.5', 'seedance-2.0-mini'] },
+    ]);
+    expect(() => parsePolicyStagesText('invalid-line-without-colon')).toThrow(
+      'INVALID_POLICY_STAGES',
+    );
+
+    const next = buildNextSemesterPolicy(current, {
+      warningPercent: 65,
+      criticalPercent: 85,
+      stopPercent: 95,
+      models: [
+        {
+          modelId: 'seedream-5.5',
+          enabled: false,
+          unitPoints: '18',
+          resolutions: '720p, 1080p',
+          maxSeconds: '',
+        },
+        {
+          modelId: 'seedance-2.0-mini',
+          enabled: true,
+          unitPoints: '',
+          resolutions: '',
+          maxSeconds: '',
+        },
+      ],
+      stagesText,
+    });
+
+    expect(next.version).toBe(4);
+    expect(next.warningPercent).toBe(65);
+    expect(next.criticalPercent).toBe(85);
+    expect(next.stopPercent).toBe(95);
+    expect(next.models).toEqual([
+      {
+        modelId: 'seedream-5.5',
+        enabled: false,
+        unitPoints: 18,
+        resolutions: ['720p', '1080p'],
+      },
+      {
+        modelId: 'future-server-model',
+        enabled: false,
+        unitPoints: 99,
+        maxSeconds: 8,
+      },
+    ]);
+    expect(next.stages).toEqual([{ name: 'Draft', allowedModelIds: ['seedream-5.5'] }]);
   });
 });

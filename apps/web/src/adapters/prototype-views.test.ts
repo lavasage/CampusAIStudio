@@ -46,6 +46,8 @@ const space: Space = {
   policy: DEFAULT_SPACE_POLICY,
   groups: [],
   groupsUnavailable: false,
+  assistants: [],
+  assistantsUnavailable: false,
   id: 'course',
   name: 'Course',
   semesterId: 'term',
@@ -94,6 +96,8 @@ const budget = {
 };
 const data: CampusData = {
   health: undefined,
+  semesterPolicy: undefined,
+  semesterPolicyUnavailable: true,
   items: [space],
   ledger: [],
   teachers: [],
@@ -226,4 +230,153 @@ it('keeps event codes for filtering and export while displaying and searching bu
   ui.filterEvent = 'REGULAR_ALLOCATION';
   ui.query = '';
   expect(html().split('id="ledgerResults"')[1]).toContain('Workflow accepted');
+});
+
+it('shows manual submission controls only for eligible unsubmitted runs on active open manual assignments', () => {
+  const manualAsgn = {
+    ...assignment,
+    id: 'manual-1',
+    title: 'Manual Work',
+    manualSubmission: true,
+  };
+  const autoAsgn = { ...assignment, id: 'auto-1', title: 'Auto Work', manualSubmission: false };
+  const manualRun: CampusRun = {
+    ...run,
+    id: 'run-m1',
+    assignmentId: manualAsgn.id,
+    status: 'SUCCEEDED',
+  };
+  const partialRun: CampusRun = {
+    ...run,
+    id: 'run-m2',
+    assignmentId: manualAsgn.id,
+    status: 'PARTIAL_SUCCEEDED',
+  };
+  const failedRun: CampusRun = {
+    ...run,
+    id: 'run-m3',
+    assignmentId: manualAsgn.id,
+    status: 'FAILED',
+  };
+  const autoRun: CampusRun = {
+    ...run,
+    id: 'run-a1',
+    assignmentId: autoAsgn.id,
+    status: 'SUCCEEDED',
+  };
+  const manualSpace: Space = {
+    ...space,
+    assignments: [manualAsgn, autoAsgn],
+    runs: [manualRun, partialRun, failedRun, autoRun],
+    submissions: [],
+  };
+  const manualData: CampusData = { ...data, items: [manualSpace] };
+
+  const tasksHtml = presentation(student, state('tasks'), manualData).page();
+  expect(tasksHtml).toContain(`data-a="submitWork" data-v="${space.id}|run-m1"`);
+  expect(tasksHtml).toContain(`data-a="submitWork" data-v="${space.id}|run-m2"`);
+  expect(tasksHtml).not.toContain(`data-a="submitWork" data-v="${space.id}|run-m3"`);
+  expect(tasksHtml).not.toContain(`data-a="submitWork" data-v="${space.id}|run-a1"`);
+
+  const studioManual = presentation(
+    student,
+    { ...state('studio'), asgn: manualAsgn.id },
+    manualData,
+  ).page();
+  expect(studioManual).toContain(c.submitGenerateManual);
+  expect(studioManual).toContain(c.manualSubmissionStudentHint);
+
+  const studioAuto = presentation(
+    student,
+    { ...state('studio'), asgn: autoAsgn.id },
+    manualData,
+  ).page();
+  expect(studioAuto).toContain(c.submitGenerateAuto);
+
+  // Once submitted, closed, or archived, no submitWork control is rendered.
+  const submittedData: CampusData = {
+    ...manualData,
+    items: [
+      {
+        ...manualSpace,
+        submissions: [
+          {
+            id: 'sub-m1',
+            studentId: student.userId,
+            assignmentId: manualAsgn.id,
+            workflowRunId: manualRun.id,
+            submittedAt: run.enqueuedAt,
+            review: null,
+          },
+        ],
+      },
+    ],
+  };
+  expect(presentation(student, state('tasks'), submittedData).page()).not.toContain(
+    'data-a="submitWork"',
+  );
+
+  const closedManualData: CampusData = {
+    ...manualData,
+    items: [{ ...manualSpace, assignments: [{ ...manualAsgn, isOpen: false }] }],
+  };
+  expect(presentation(student, state('tasks'), closedManualData).page()).not.toContain(
+    'data-a="submitWork"',
+  );
+});
+
+it('exposes TA management and progress export only to the responsible teacher, and supplement rejection / policy editor to admin', () => {
+  const taUser: SessionUser = { ...student, userId: 'ta-1', account: 'TA01', role: 'TA' };
+  const richSpace: Space = {
+    ...space,
+    assistants: [{ id: 'ta-1', displayName: 'Assistant One', account: 'TA01' }],
+    supplements: [
+      {
+        id: 'sup-pending',
+        registeredBy: teacher.userId,
+        responsibleTeacherId: teacher.userId,
+        requestedPoints: 500,
+        evidence: 'Pending request',
+        status: 'PENDING',
+        approvedBy: null,
+      },
+      {
+        id: 'sup-rejected',
+        registeredBy: teacher.userId,
+        responsibleTeacherId: teacher.userId,
+        requestedPoints: 300,
+        evidence: 'Rejected request',
+        status: 'REJECTED',
+        approvedBy: null,
+        rejectionReason: 'Insufficient evidence',
+      },
+    ],
+  };
+  const richData: CampusData = {
+    ...data,
+    semesterPolicy: { ...DEFAULT_SPACE_POLICY, version: 2 },
+    semesterPolicyUnavailable: false,
+    items: [richSpace],
+  };
+
+  const teacherDetail = presentation(teacher, state('detail'), richData).page();
+  expect(teacherDetail).toContain(`data-a="exportProgress" data-v="${space.id}"`);
+  expect(presentation(student, state('detail'), richData).page()).not.toContain('exportProgress');
+  expect(presentation(taUser, state('detail'), richData).page()).not.toContain('exportProgress');
+
+  const teacherMembers = presentation(teacher, state('members'), richData).page();
+  expect(teacherMembers).toContain('Assistant One');
+  expect(teacherMembers).toContain(`data-a="addAssistant" data-v="${space.id}"`);
+  expect(teacherMembers).toContain('data-a="removeAssistant" data-v="ta-1"');
+  expect(teacherMembers).toContain(c.pendingStatus.REJECTED);
+  expect(teacherMembers).toContain('Insufficient evidence');
+
+  const taMembers = presentation(taUser, state('members'), richData).page();
+  expect(taMembers).not.toContain('addAssistant');
+  expect(taMembers).not.toContain('removeAssistant');
+
+  const adminWallet = presentation(admin, state('wallet'), richData).page();
+  expect(adminWallet).toContain('data-a="rejectSupplement" data-v="sup-pending"');
+  expect(adminWallet).toContain(c.pendingStatus.REJECTED);
+  expect(adminWallet).toContain('data-a="editPolicy"');
 });
