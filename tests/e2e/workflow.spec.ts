@@ -103,6 +103,28 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await act(student, 'studioMod', 'canvas');
     await student.locator('#prompt').fill('A sunlit courtyard');
     await expect(student.locator('.quote-line strong')).toContainText('287');
+    await expect(student.locator('.billing-space')).toHaveText(title);
+    await act(student, 'savePrivate');
+    await expect(student.locator('#toast')).toContainText(c.boards.saved);
+    await student.reload();
+    await expect(student.locator('#main')).toHaveAttribute('data-page', 'home');
+    await act(student, 'space', space);
+    await student
+      .locator('.asgn-card')
+      .filter({ hasText: assignment })
+      .locator('[data-a=launch]')
+      .click();
+    await expect(student.locator('#prompt')).toHaveValue('A sunlit courtyard');
+    await act(student, 'studioMod', 'script');
+    await expect(student.locator('[data-shot="0"]')).toHaveValue('Wide');
+    await act(student, 'shareBoard');
+    await confirm(student);
+    await expect(student.locator('#toast')).toContainText(c.boards.sent);
+    await act(student, 'studioMod', 'canvas');
+    await student.locator('#prompt').fill('A sunlit courtyard, second shot');
+    await student.locator('[data-a=generate]').scrollIntoViewIfNeeded();
+    await expect(student.locator('.billing-space')).toBeInViewport();
+    await expect(student.locator('.quote-line strong')).toContainText('287');
     expect(await student.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await student.screenshot({ path: info.outputPath('studio-390-light.png') });
     await act(student, 'theme');
@@ -146,6 +168,18 @@ test('teacher to budget to mobile generation and protected review, then archive'
       .toBe(1);
     await teacher.reload();
     await expect(teacher.locator('#main')).toHaveAttribute('data-page', 'home');
+    await act(teacher, 'space', space);
+    await act(teacher, 'teachingSnapshots');
+    await expect(teacher.locator('.board-version')).toHaveCount(2);
+    await expect(
+      teacher.locator('.board-version').filter({ hasText: c.boards.submitted }),
+    ).toContainText('second shot');
+    await expect(
+      teacher.locator('.board-version').filter({ hasText: c.boards.shared }),
+    ).not.toContainText('second shot');
+    await teacher.locator('.board-version summary').first().click();
+    await teacher.screenshot({ path: info.outputPath('teacher-submitted-version.png') });
+    await act(teacher, 'close');
     await act(teacher, 'nav', 'reviews');
     const thumbnail = teacher
       .locator('.review-card')
@@ -287,6 +321,31 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await expect(student.locator('#main')).toContainText(c.runStatus.SUCCEEDED);
     await expect(student.locator('[data-a=useAgain],[data-a=retryRun]')).toHaveCount(0);
     await act(student, 'nav', 'ledger');
+    const appealReason = 'Review ' + title;
+    const resolution = 'Verified ' + title;
+    await student.locator('#billing-appeals summary').click();
+    const form = student.locator('.appeals-panel form');
+    await form.locator('select').nth(0).selectOption(space);
+    await form.locator('select').nth(1).selectOption(receipt.runId);
+    await form.locator('textarea').fill(appealReason);
+    await form.locator('button[type=submit]').click();
+    await expect(student.locator('.appeals-item').filter({ hasText: appealReason })).toHaveCount(1);
+    await act(admin, 'nav', 'ledger');
+    await admin.locator('#billing-appeals summary').click();
+    const appeal = admin.locator('.appeals-item').filter({ hasText: appealReason });
+    await appeal.getByRole('button', { name: c.appeals.acceptBtn }).click();
+    await appeal.locator('textarea').fill(resolution);
+    await appeal.getByRole('button', { name: c.appeals.resolveBtn }).click();
+    await expect(appeal).toContainText(resolution);
+    await student
+      .locator('.appeals-panel')
+      .getByRole('button', { name: c.refresh, exact: true })
+      .click();
+    await expect(student.locator('.appeals-item').filter({ hasText: appealReason })).toContainText(
+      resolution,
+    );
+    await student.screenshot({ path: info.outputPath('student-appeal.png') });
+    await student.locator('#billing-appeals summary').click();
     await student.locator('#filterSpace').selectOption(space);
     await student.locator('#filterEvent').selectOption('SETTLED');
     await expect(student.locator('#filterEvent option:checked')).toHaveText(c.ledgerEvents.SETTLED);

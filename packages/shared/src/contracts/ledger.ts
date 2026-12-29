@@ -5,6 +5,7 @@ import { BillingUnitSchema, SpaceTypeSchema } from '../rbac.js';
 import { GrantSchema, SupplementSchema, ReviewSchema } from './education.js';
 
 export { StudioBoardSchema };
+export { StudioRevisionSchema, TeachingSnapshotsSchema } from './studio-board.js';
 export const IdentifierSchema = z.string().trim().min(1).max(160);
 export const IdempotencyHeadersSchema = z
   .object({

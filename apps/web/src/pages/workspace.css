@@ -591,3 +591,36 @@ html[data-brand-custom-accent='1'] .campus-workspace {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.campus-workspace .billing-space {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  margin-bottom: 4px;
+  color: inherit;
+}
+.campus-workspace .board-version {
+  padding: 14px 0;
+  border-bottom: 1px solid currentColor;
+  overflow-wrap: anywhere;
+}
+.campus-workspace .board-version summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.campus-workspace .board-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-block: 6px 14px;
+}
+.campus-workspace #billing-appeals {
+  margin: 0 0 20px;
+}
+
+.campus-workspace .appeals-drawer > summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding-block: 12px;
+}

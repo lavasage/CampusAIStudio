@@ -12,6 +12,7 @@ import {
   TeacherOptionsSchema,
   type SessionUser,
 } from '@campus-ai/shared';
+import { boardContent } from './studio-board.js';
 import { api, RequestError, segment } from './http.js';
 import {
   AccountListSchema,
@@ -258,6 +259,8 @@ export function createDraft(assignment?: Assignment, policy: SpacePolicy = DEFAU
     modelGroup: 'img' as Category,
     previewStep: 0,
     source: '',
+    outputMode: 'all',
+    referenceAssetId: '',
     imgModel: model('img'),
     vidModel: model('vid'),
     audModel: model('aud'),
@@ -274,6 +277,22 @@ function draftSteps(
   policy: SpacePolicy = DEFAULT_SPACE_POLICY,
 ): ExtendedWorkflowStep[] {
   const steps: ExtendedWorkflowStep[] = [];
+  if (draft.outputMode === 'img' || draft.outputMode === 'vid') {
+    const isImage = draft.outputMode === 'img';
+    const modelId = isImage ? draft.imgModel : draft.vidModel;
+    if (!modelId) throw Error('MODEL_NOT_ALLOWED');
+    const selected = isImage
+      ? { resolution: draft.imgResolution }
+      : { resolution: draft.vidResolution, durationSeconds: draft.vidDuration };
+    return [
+      {
+        modelId,
+        quantity: 1,
+        ...buildStepSpecs(modelId, selected, assignment, policy),
+        ...(draft.referenceAssetId ? { referenceAssetId: draft.referenceAssetId } : {}),
+      },
+    ];
+  }
   const compactImage =
     typeof assignment.limits?.perRun === 'number' && assignment.limits.perRun < 3;
   if (draft.imgModel && draft.imgModel !== 'none') {
@@ -348,6 +367,7 @@ export function generationIntent(
     [c.studioReference, d.source],
   ];
   return ExtendedSubmitRunSchema.parse({
+    board: boardContent(d),
     spaceId,
     assignmentId: assignment.id,
     prompt: [d.draft.trim(), ...notes.filter(([, v]) => v).map(([k, v]) => k + ' · ' + v)].join(

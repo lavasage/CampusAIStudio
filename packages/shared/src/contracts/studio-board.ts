@@ -12,3 +12,18 @@ export const StudioBoardSchema = z
     soundtrack: z.string().max(160),
   })
   .strict();
+
+export const StudioRevisionSchema = z.object({
+  version: z.number().int().positive(),
+  content: StudioBoardSchema,
+  updatedAt: z.string().datetime(),
+});
+export const TeachingSnapshotsSchema = z.array(
+  z.object({
+    source: z.enum(['TEACHING', 'SUBMISSION']),
+    author: z.string(),
+    assignment: z.string(),
+    content: StudioBoardSchema,
+    at: z.string().datetime(),
+  }),
+);

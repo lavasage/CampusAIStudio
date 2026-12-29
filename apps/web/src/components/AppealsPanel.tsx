@@ -255,12 +255,7 @@ export function AppealsPanel({
   return (
     <section className="appeals-panel" data-panel="appeals">
       <div className="appeals-head">
-        <div>
-          <h2>{appealsCopy.title}</h2>
-          <p className="appeals-muted">
-            {isAdmin ? appealsCopy.subtitleAdmin : appealsCopy.subtitleStudent}
-          </p>
-        </div>
+        <span className="appeals-muted">{appealsCopy.noAutoRefundHint}</span>
         <button
           type="button"
           className="appeals-ghost"
@@ -270,8 +265,6 @@ export function AppealsPanel({
           {COPY.campus.refresh}
         </button>
       </div>
-
-      <p className="appeals-banner">{appealsCopy.noAutoRefundHint}</p>
 
       {error && (
         <p className="appeals-banner err" role="alert">

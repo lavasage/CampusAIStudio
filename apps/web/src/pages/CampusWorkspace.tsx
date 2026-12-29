@@ -4,6 +4,7 @@ import { COPY, formatCopy, type SessionUser } from '@campus-ai/shared';
 import { css } from 'virtual:campus-prototype';
 import { sanitizePublicIdentifier, type StudentIdentityView } from '../adapters/auth-contracts.js';
 import { mountWorkspace, type WorkspacePortalHosts } from '../adapters/workspace.js';
+import { AppealsPanel } from '../components/AppealsPanel.js';
 import { AccountSecurityPanel } from '../components/AccountSecurityPanel.js';
 import { IdentityClaimsPanel } from '../components/IdentityClaimsPanel.js';
 import { StudentInvitesPanel } from '../components/StudentInvitesPanel.js';
@@ -59,6 +60,18 @@ export function CampusWorkspace({
     <>
       <style>{css}</style>
       <div className="campus-workspace" ref={root} />
+      {hosts?.appeals &&
+        createPortal(
+          <details className="appeals-drawer">
+            <summary>{COPY.campus.appeals.title}</summary>
+            <AppealsPanel
+              user={user}
+              spaces={hosts.spaces}
+              onExpired={() => callbacks.current.expired()}
+            />
+          </details>,
+          hosts.appeals,
+        )}
       {hosts?.account &&
         user.role === 'STUDENT' &&
         createPortal(

@@ -813,6 +813,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           : btn(c.members, 'nav', 'members', 'ghost'),
       ) +
       '</div>' +
+      ((student || (teacher && s.canManage)) && s.status === 'ACTIVE'
+        ? btn(c.boards.history, 'teachingSnapshots', s.id, 'ghost small')
+        : '') +
       (teacher ? classProgress(s) : '') +
       card(
         c.assignment,
@@ -1322,6 +1325,35 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         esc(copyLabel(COPY.errors.api, price.error, COPY.errors.api.REQUEST_FAILED)) +
         '</p>'
       : '';
+    const references = s.runs
+      .filter(
+        (r) => r.assignmentId === ui.asgn && ['SUCCEEDED', 'PARTIAL_SUCCEEDED'].includes(r.status),
+      )
+      .flatMap((r) => r.nodes.flatMap((n) => n.assets))
+      .filter((asset) => /^image\/(png|jpeg|webp)$/.test(asset.contentType));
+    const reference = references.find((x) => x.id === ui.referenceAssetId);
+    const refControls =
+      d.outputMode === 'all'
+        ? ''
+        : field(
+            c.boards.ref,
+            sel(
+              'referenceAsset',
+              [
+                ['', c.boards.noRef],
+                ...references.map((x, i): [string, string] => [
+                  x.id,
+                  c.boards.from + ' ' + (i + 1),
+                ]),
+              ],
+              reference?.id ?? '',
+            ),
+          ) + (reference ? media(reference, c.boards.ref) : '');
+    const boardActions =
+      '<div class="actions board-actions">' +
+      btn(c.boards.save, 'savePrivate', '', 'ghost small') +
+      btn(c.boards.share, 'shareBoard', '', 'ghost small') +
+      '</div>';
     const inspector =
       '<aside class="inspector"><section class="inspector-panel"><div class="inspector-body"><div class="cardhead"><h2>' +
       v.ic('tool') +
@@ -1358,15 +1390,31 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             : '') +
           '</div>' +
           field(c.prompt, area('prompt', ui.draft, 3)) +
+          (student
+            ? boardActions +
+              field(
+                c.boards.mode,
+                sel(
+                  'outputMode',
+                  [
+                    ['all', c.boards.all],
+                    ['img', c.boards.img],
+                    ['vid', c.boards.vid],
+                  ],
+                  d.outputMode,
+                ),
+              ) +
+              refControls
+            : '') +
           picker +
           specSection
         : empty(c.noAssignment)) +
       '</div>' +
       (a
         ? '<div class="quote"><div class="quote-line"><div><small>' +
-          '<strong class="billing-space">' +
+          '<span class="billing-space">' +
           esc(s.name) +
-          '</strong>' +
+          '</span>' +
           esc(c.quote + ' · ' + c.mode[a.billingUnit]) +
           '</small><strong>' +
           formatPoints(price.points) +

@@ -82,6 +82,7 @@ import {
   type BrandAccentPreset,
   type BrandThemeMode,
 } from '../brand.js';
+import { studioDrafts, teachingSnapshots } from './studio-board.js';
 import { canvasControls } from './canvas.js';
 import {
   initialUI,
@@ -100,6 +101,8 @@ export interface WorkspacePortalHosts {
   invites: HTMLElement | null;
   admission: HTMLElement | null;
   teams: HTMLElement | null;
+  appeals: HTMLElement | null;
+  spaces: Space[];
   space: Space | null;
   refresh: () => void;
   goInvites: () => void;
@@ -245,6 +248,11 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     attributeFilter: ['data-theme'],
   });
   themeLabel();
+  const boards = studioDrafts(signal, failure);
+  function queueBoard() {
+    if (role === 'STUDENT' && state.page === 'studio' && state.asgn && view?.assignment?.isOpen)
+      boards.queue(state.k, state.asgn, state);
+  }
   function draftFor(k: string, assignmentId?: string) {
     const space = data.items.find((s) => s.id === k),
       a =
@@ -369,7 +377,17 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     if (user.role === 'STUDENT' && state.page === 'detail' && view.s?.status === 'ACTIVE')
       main.insertAdjacentHTML('beforeend', view.v.btn(c.exit, 'leave', '', 'ghost small'));
+    const appeals =
+      state.page === 'ledger' && (role === 'STUDENT' || role === 'SCHOOL_ADMIN')
+        ? document.createElement('div')
+        : null;
+    if (appeals) {
+      appeals.id = 'billing-appeals';
+      main.prepend(appeals);
+    }
     callbacks.onPortalHosts?.({
+      appeals,
+      spaces: data.items,
       account:
         state.page === 'account' ? root.querySelector<HTMLElement>('#student-account-host') : null,
       claims:
@@ -388,6 +406,15 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       },
     });
     if (state.page === 'studio') {
+      if (role === 'STUDENT' && view.assignment?.isOpen && view.s?.status === 'ACTIVE') {
+        const key = contextKey();
+        boards.load(state.k, state.asgn, (content) => {
+          if (signal.aborted) return;
+          const target = key === contextKey() ? state : drafts.get(key);
+          if (target) Object.assign(target, content);
+          if (target === state && state.page === 'studio') render();
+        });
+      }
       if (fit) canvas.fit();
       else canvas.draw();
     }
@@ -1809,6 +1836,28 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'zoomFit':
         canvas.fit();
         return;
+      case 'savePrivate':
+        await boards.save(state.k, state.asgn, state);
+        message(c.boards.saved);
+        return;
+      case 'shareBoard': {
+        const space = state.k,
+          task = state.asgn,
+          version = { ...state, shots: [...state.shots] };
+        modal(c.boards.share, '<p>' + esc(c.boards.confirm) + '</p>', async () => {
+          if (space !== state.k || task !== state.asgn) return;
+          await boards.save(space, task, version, true);
+          dialog.close();
+          message(c.boards.sent);
+        });
+        return;
+      }
+      case 'teachingSnapshots': {
+        if (!s || s.id !== value) return;
+        const html = await teachingSnapshots(value, signal);
+        if (view.s?.id === value && !signal.aborted) modal(c.boards.shared, html);
+        return;
+      }
       case 'generate':
         await generate();
         return;
@@ -1899,6 +1948,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       default:
         return;
     }
+    if (['setRatio', 'setCamera', 'toggleLock', 'storyboard', 'useAgain'].includes(a)) queueBoard();
     render();
   }
   async function dispatch(fn: () => Promise<void>) {
@@ -1967,6 +2017,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       ];
       if (key) state[key] = el.value;
       if (el.dataset.shot !== undefined) state.shots[Number(el.dataset.shot)] = el.value;
+      if (key || el.dataset.shot !== undefined) queueBoard();
       if (el.id === 'searchText' && state.page === 'ledger') {
         state.query = el.value;
         const next = presentation(user, state, data);
@@ -2012,6 +2063,14 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           case 'spacePick':
             draftFor(el.value);
             break;
+          case 'outputMode':
+            state.outputMode = el.value;
+            if (el.value === 'img' || el.value === 'vid') state.modelGroup = el.value;
+            if (el.value === 'all') state.referenceAssetId = '';
+            break;
+          case 'referenceAsset':
+            state.referenceAssetId = el.value;
+            break;
           case 'assignPick':
             draftFor(state.k, el.value);
             break;
@@ -2028,6 +2087,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           case 'vidResolution':
           case 'vidDuration':
             state[el.id] = el.value;
+            if (el.id === 'soundtrack') queueBoard();
             break;
           case 'rosterFile': {
             const file = el.files?.[0];

@@ -1,3 +1,5 @@
+import { StudioRevisionSchema as revision, TeachingSnapshotsSchema } from '@campus-ai/shared';
+const entry = TeachingSnapshotsSchema.element;
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { PrismaClient } from '@prisma/client';
@@ -11,14 +13,6 @@ import { conflict } from '../ledger/locks.js';
 import { appendAudit } from '../observability-audit/audit.js';
 
 const params = spaceParams.extend({ assignmentId: id });
-const revision = z.object({ version: z.number().int(), content: board, updatedAt: z.string() });
-const entry = z.object({
-  source: z.enum(['TEACHING', 'SUBMISSION']),
-  author: z.string(),
-  assignment: z.string(),
-  content: board,
-  at: z.string(),
-});
 const editable = { content: true, version: true, updatedAt: true } as const;
 
 export function registerBoards(instance: FastifyInstance, db: PrismaClient) {
