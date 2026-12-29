@@ -3,6 +3,14 @@ import { PrismaClient, type Role } from '@prisma/client';
 import { hashPassword } from '../src/modules/auth-edu/password.js';
 import { SEMESTER_BUDGET_DEFAULTS } from '@campus-ai/shared';
 
+const target = new URL(process.env.DATABASE_URL!);
+if (
+  process.env.NODE_ENV === 'production' ||
+  target.hostname !== '127.0.0.1' ||
+  target.port !== '48170' ||
+  !(process.env.AI_GATEWAY_PROVIDER === undefined || process.env.AI_GATEWAY_PROVIDER === 'mock')
+)
+  throw new Error('Demo seed requires an isolated local test database and mock provider');
 const db = new PrismaClient();
 const accounts = [
   ['ADM01', '试点校管理员', 'SCHOOL_ADMIN'],

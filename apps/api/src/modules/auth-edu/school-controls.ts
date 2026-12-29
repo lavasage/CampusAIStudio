@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
   COPY,
+  MODEL_CATALOG,
   AccountInputSchema,
   AccountSummarySchema,
   SchoolPolicySchema,
@@ -30,6 +31,7 @@ import {
   spaceReadScope,
 } from './access.js';
 import { teacherSpace, completeExit } from './enrollment.js';
+import { supportsGatewayStep } from '../../adapters/ai-gateway/index.js';
 import { assignmentModels } from '../workflow/admission.js';
 import {
   lockMember,
@@ -320,7 +322,18 @@ export function registerSchoolControls(
         { policy: unknown }[]
       >`SELECT b.policy FROM "Space" s JOIN "SemesterBudget" b ON b.id=s."semesterId" AND b."tenantId"=s."tenantId" WHERE s.id=${req.params.spaceId} AND s."tenantId"=${a.tenantId} AND ${spaceReadScope(a)}`;
       if (!row) denied();
-      return SchoolPolicySchema.parse(row.policy ?? DefaultSchoolPolicy);
+      const base = SchoolPolicySchema.parse(row.policy ?? DefaultSchoolPolicy);
+      for (const model of MODEL_CATALOG) {
+        if (
+          model.id === 'none' ||
+          supportsGatewayStep(process.env, { modelId: model.id, quantity: 1 })
+        )
+          continue;
+        const conf = base.models.find((m) => m.modelId === model.id);
+        if (conf) conf.enabled = false;
+        else base.models.push({ modelId: model.id, enabled: false });
+      }
+      return base;
     },
   );
   app.post(

@@ -29,6 +29,9 @@ export function manualPatrolQueue(env = process.env) {
     }));
   }
   return {
+    async ping() {
+      return (await getQueue().getWaitingCount()) >= 0;
+    },
     async submit(actor: SessionUser, key: string) {
       const id = createHash('sha256')
         .update(JSON.stringify([actor.tenantId, actor.userId, key]))

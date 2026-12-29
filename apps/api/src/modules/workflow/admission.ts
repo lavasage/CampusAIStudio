@@ -1,3 +1,4 @@
+import { supportsGatewayStep } from '../../adapters/ai-gateway/index.js';
 import { randomUUID } from 'node:crypto';
 import {
   MODEL_CATALOG,
@@ -190,6 +191,8 @@ export async function admitRun(
   const phase = policy.stages.find((s) => s.name === assignment.stage);
   if (assignment.stage && !phase) conflict('STAGE_NOT_CONFIGURED');
   for (const step of steps) {
+    if (step.modelId !== 'none' && !supportsGatewayStep(process.env, step))
+      conflict('GATEWAY_UNAVAILABLE');
     const configured = policy.models.find((m) => m.modelId === step.modelId);
     if (configured?.enabled === false || (phase && !phase.allowedModelIds.includes(step.modelId)))
       conflict('MODEL_NOT_ALLOWED');

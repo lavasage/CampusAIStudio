@@ -1,4 +1,5 @@
 import './environment.js';
+import { resolveAiGatewayProvider } from './adapters/ai-gateway/index.js';
 import { randomUUID } from 'node:crypto';
 import Fastify, { LogController } from 'fastify';
 import { PrismaClient } from '@prisma/client';
@@ -35,12 +36,18 @@ export interface BuildAppOptions {
 }
 
 export async function buildApp(options: BuildAppOptions = {}) {
-  const mode = process.env.NODE_ENV;
-  const configured = options.aiGatewayProvider ?? process.env.AI_GATEWAY_PROVIDER;
-  if (configured !== undefined && configured !== 'mock' && configured !== 'volcengine-ark')
-    throw new Error('Unsupported AI_GATEWAY_PROVIDER');
-  if (mode === 'production' && configured !== 'volcengine-ark')
-    throw new Error('Production requires a real AI gateway');
+  const aiGatewayProvider = resolveAiGatewayProvider({
+    ...process.env,
+    AI_GATEWAY_PROVIDER: options.aiGatewayProvider ?? process.env.AI_GATEWAY_PROVIDER,
+  });
+  if (
+    process.env.NODE_ENV === 'production' &&
+    (!process.env.STORAGE_PROVIDER ||
+      !process.env.REDIS_URL ||
+      !process.env.DATABASE_URL ||
+      !process.env.WORKER_QUEUE_PREFIX)
+  )
+    throw new Error('Missing production storage, database or queue configuration');
   if (
     process.env.STORAGE_PROVIDER !== undefined &&
     !['local', 's3'].includes(process.env.STORAGE_PROVIDER)
@@ -50,10 +57,6 @@ export async function buildApp(options: BuildAppOptions = {}) {
     options.storageAdapter?.provider ??
     options.storageProvider ??
     (process.env.STORAGE_PROVIDER === 's3' ? 's3' : 'local');
-  const aiGatewayProvider: AiGatewayProviderKind =
-    options.aiGatewayProvider ??
-    (process.env.AI_GATEWAY_PROVIDER === 'volcengine-ark' ? 'volcengine-ark' : 'mock');
-
   const app = Fastify({
     logger: process.env.NODE_ENV !== 'test',
     requestIdHeader: false,

@@ -157,7 +157,19 @@
       "ALREADY_SUBMITTED": "该作业已提交，无需重复提交。",
       "MANUAL_SUBMISSION_DISABLED": "该作业采用自动提交模式，无需手动提交。",
       "ASSISTANT_NOT_FOUND": "未找到对应助教账号，请核对工号后重试。",
-      "POLICY_VERSION_CONFLICT": "学期策略版本已更新，请刷新后重新编辑。"
+      "POLICY_VERSION_CONFLICT": "学期策略版本已更新，请刷新后重新编辑。",
+      "GATEWAY_UNAVAILABLE": "该模型或规格尚未接入，请切换后重试。",
+      "WORK_NOT_READY": "作品仍在处理中，请稍后再交。",
+      "STAGE_NOT_CONFIGURED": "请先在学期策略中配置该阶段。",
+      "UNSUPPORTED_RESOLUTION": "该模型未启用此分辨率。",
+      "RESOLUTION_LIMIT": "请选择作业允许的分辨率。",
+      "DURATION_LIMIT": "请选择符合要求的时长。",
+      "UNSUPPORTED_DURATION": "该模型未启用此时长。",
+      "RUN_QUANTITY_LIMIT": "本次生成数量超出作业限制。",
+      "DAILY_RUN_LIMIT": "今日生成次数已用完。",
+      "POLICY_CHANGED": "学期策略已变更，请刷新后重试。",
+      "REQUEST_CLOSED": "该申请已处理。",
+      "TERM_EXISTS": "学期编号已存在。"
     }
   },
   "ops": {
@@ -474,8 +486,12 @@
     "otherLedgerEvent": "其他流水事项",
     "systemActor": "系统",
     "ledgerReasons": {
-      "FROZEN": { "Workflow accepted": "已受理任务，按预计用量预扣。" },
-      "SETTLED": { "Verified delivery": "已核验交付物。" },
+      "FROZEN": {
+        "Workflow accepted": "已受理任务，按预计用量预扣。"
+      },
+      "SETTLED": {
+        "Verified delivery": "已核验交付物。"
+      },
       "RELEASED": {
         "Confirmed undelivered": "已确认未交付。",
         "Actual charge differs from reserved price": "按实际用量退回预扣差额。",
@@ -487,7 +503,9 @@
       "FEE_REVIEW": {
         "Actual charge requires additional credit": "实际费用超过预扣，需审核补扣。"
       },
-      "MEMBER_EXIT": { "Member exited": "成员已退出空间。" }
+      "MEMBER_EXIT": {
+        "Member exited": "成员已退出空间。"
+      }
     },
     "ledgerEvents": {
       "FROZEN": "任务预扣",
@@ -801,7 +819,9 @@
     "名册学生": "名册学生",
     "名称、编号或教师": "名称、编号或教师",
     "图像": "图像",
-    "在册": { "status": "ACTIVE" },
+    "在册": {
+      "status": "ACTIVE"
+    },
     "在途": "在途",
     "在途创作任务": "在途创作任务",
     "在途预扣": "在途预扣",
@@ -822,8 +842,12 @@
     "已归档": "已归档",
     "已用": "已用",
     "已评分": "已评分",
-    "已退出": { "status": "EXITED" },
-    "已验收": { "status": "REVIEWED" },
+    "已退出": {
+      "status": "EXITED"
+    },
+    "已验收": {
+      "status": "REVIEWED"
+    },
     "序号 / 时间": "序号 / 时间",
     "开始作业": "开始作业",
     "当前创作空间": "当前创作空间",
@@ -837,9 +861,13 @@
     "待结算点数": "待结算点数",
     "待设定": "待设定",
     "待设置参考": "待设置参考",
-    "待退出": { "status": "PENDING_EXIT" },
+    "待退出": {
+      "status": "PENDING_EXIT"
+    },
     "待选模型": "待选模型",
-    "待验收": { "status": "PENDING" },
+    "待验收": {
+      "status": "PENDING"
+    },
     "待验收成果": "待验收成果",
     "情绪聚焦": "情绪聚焦",
     "成员与额度": "成员与额度",

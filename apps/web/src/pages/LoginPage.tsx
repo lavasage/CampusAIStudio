@@ -142,12 +142,14 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: (user: Session
             {busy ? COPY.login.submitting : COPY.login.submit}
           </button>
         </form>
-        <div className="demo-action">
-          <button type="button" className="demo-button" disabled={busy} onClick={fillDemo}>
-            <Icon name="key" />
-            {formatCopy(COPY.login.demo.fill, { role: roleName })}
-          </button>
-        </div>
+        {import.meta.env.VITE_CAS_DEMO === '1' && (
+          <div className="demo-action">
+            <button type="button" className="demo-button" disabled={busy} onClick={fillDemo}>
+              <Icon name="key" />
+              {formatCopy(COPY.login.demo.fill, { role: roleName })}
+            </button>
+          </div>
+        )}
       </section>
     </>
   );
