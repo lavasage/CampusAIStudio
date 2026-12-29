@@ -441,3 +441,72 @@ it('renders admission, claims, invites, teams hosts, groupWork badge, and hides 
   expect(accountsHtml).toContain('Pending Student');
   expect(accountsHtml).not.toContain('~pending:998877');
 });
+
+it('forbids CSV roster import on projects while preserving members and targeted invites, and hides raw space IDs on focus cards (QA-02 / QA-03)', () => {
+  const projectSpace: Space = {
+    ...space,
+    id: 'db-proj-cuid-987654',
+    name: 'Capstone Film',
+    type: 'PROJECT',
+    view: {
+      ...space.view,
+      id: 'db-proj-cuid-987654',
+      name: 'Capstone Film',
+      type: 'PROJECT',
+    },
+  };
+  const courseSpace: Space = {
+    ...space,
+    id: 'db-course-cuid-123456',
+    name: 'Cinematography 101',
+    type: 'COURSE',
+    view: {
+      ...space.view,
+      id: 'db-course-cuid-123456',
+      name: 'Cinematography 101',
+      type: 'COURSE',
+    },
+  };
+  const mixedData: CampusData = {
+    ...data,
+    items: [projectSpace, courseSpace],
+  };
+
+  const projectMembers = presentation(
+    teacher,
+    { ...initialUI(), k: projectSpace.id, page: 'members' },
+    mixedData,
+  ).page();
+  expect(projectMembers).not.toContain('data-a="import"');
+  expect(projectMembers).toContain('S2401');
+  expect(projectMembers).toContain('data-a="editCap"');
+  expect(projectMembers).toContain('id="space-admission-host"');
+
+  const emptyProjectMembers = presentation(
+    teacher,
+    { ...initialUI(), k: projectSpace.id, page: 'members' },
+    {
+      ...mixedData,
+      items: [{ ...projectSpace, view: { ...projectSpace.view, members: [] } }],
+    },
+  ).page();
+  expect(emptyProjectMembers).not.toContain('data-a="import"');
+  expect(emptyProjectMembers).toContain(c.emptyProjectMembers);
+
+  const courseMembers = presentation(
+    teacher,
+    { ...initialUI(), k: courseSpace.id, page: 'members' },
+    mixedData,
+  ).page();
+  expect(courseMembers).toContain('data-a="import"');
+
+  const studentHome = presentation(
+    student,
+    { ...initialUI(), k: projectSpace.id, page: 'home' },
+    mixedData,
+  ).page();
+  expect(studentHome).toContain('Capstone Film');
+  expect(studentHome).toContain(c.project);
+  expect(studentHome).not.toContain('class="spacecode">db-proj-cuid-987654<');
+  expect(studentHome).not.toContain('class="spacecode">db-course-cuid-123456<');
+});

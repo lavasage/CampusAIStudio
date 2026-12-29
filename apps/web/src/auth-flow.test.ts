@@ -7,6 +7,7 @@ import {
   ReplaceContactSchema,
   SendChallengeSchema,
   SingleSchoolLoginSchema,
+  SmsLoginSchema,
   StudentIdentityViewSchema,
   SubmitStudentIdentitySchema,
   detectContactChannel,
@@ -14,7 +15,7 @@ import {
   normalizeContact,
   sanitizePublicIdentifier,
 } from './adapters/auth-contracts.js';
-import { RequestError } from './adapters/http.js';
+import { RequestError, errorText } from './adapters/http.js';
 import {
   fetchAuthSecurity,
   fetchStudentIdentity,
@@ -25,6 +26,7 @@ import {
   submitRegister,
   submitReplaceContact,
   submitSingleSchoolLogin,
+  submitSmsCodeLogin,
   submitStudentIdentity,
 } from './auth-actions.js';
 import {
@@ -270,6 +272,50 @@ describe('single-school authentication and contact contracts (P0-08 / P0-09 / P0
     expect(sanitizePublicIdentifier('~pending:xyz')).toBe('');
     expect(sanitizePublicIdentifier(' S2401 ', '-')).toBe('S2401');
     expect(sanitizePublicIdentifier(null, '-')).toBe('-');
+  });
+
+  it('supports SMS LOGIN challenge and login-code submission while translating INVALID_VERIFICATION (REQ-016 / QA-01)', async () => {
+    expect(SendChallengeSchema.parse({ contact: '13800138000', purpose: 'LOGIN' })).toEqual({
+      contact: '13800138000',
+      purpose: 'LOGIN',
+    });
+    expect(SmsLoginSchema.parse({ contact: '13800138000', code: '654321' })).toEqual({
+      contact: '13800138000',
+      code: '654321',
+    });
+    expect(
+      SmsLoginSchema.safeParse({ contact: 'student@school.edu', code: '654321' }).success,
+    ).toBe(false);
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ sent: true }))
+      .mockResolvedValueOnce(Response.json({ user: sampleUser }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: 'INVALID_VERIFICATION' }), { status: 400 }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(requestChallenge('+86 138-0013-8000', 'LOGIN')).resolves.toEqual({ sent: true });
+    await expect(
+      submitSmsCodeLogin({ contact: '+86 138-0013-8000', code: '654321' }),
+    ).resolves.toEqual({ user: sampleUser });
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      '/api/v1/auth/challenges',
+      '/api/v1/auth/login-code',
+    ]);
+
+    await expect(
+      submitSmsCodeLogin({ contact: '13800138000', code: '000000' }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_VERIFICATION',
+      message: COPY.errors.api.INVALID_VERIFICATION,
+    });
+    expect(errorText(new RequestError(400, 'INVALID_VERIFICATION'))).toBe(
+      COPY.errors.api.INVALID_VERIFICATION,
+    );
+    expect(COPY.errors.api.INVALID_VERIFICATION).toBeTruthy();
+    expect(COPY.login.identifiers.student.label).toContain('\u5b66\u53f7');
   });
 
   it('captures and preserves ?invite= and #invite= in sessionStorage across auth transitions', () => {

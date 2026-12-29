@@ -4,8 +4,10 @@ import { endSession, restoreSession, type SessionState } from './session.js';
 import { portalRoute } from './routing.js';
 import {
   BRAND_CHANGE_EVENT,
+  BUILTIN_SCHOOL_LOGO_URL,
   applyBrandVisuals,
   isBrandCustomized,
+  isSmsLoginEnabled,
   loadBrandConfig,
   resolveBrandTitle,
   type BrandConfig,
@@ -22,7 +24,7 @@ const CampusWorkspace = lazy(() =>
   import('./pages/CampusWorkspace.js').then((m) => ({ default: m.CampusWorkspace })),
 );
 
-const schoolLogo = new URL('./assets/bfa-logo-horizontal.png', import.meta.url).href;
+const schoolLogo = BUILTIN_SCHOOL_LOGO_URL;
 
 type StudentGateState =
   | { phase: 'idle' }
@@ -221,16 +223,19 @@ export function App() {
         )}
       </div>
     );
-  const frameStyle = brand.backgroundUrl
+  const hasBackgroundImage = Boolean(brand.backgroundUrl);
+  const frameClass = hasBackgroundImage ? 'app-frame has-bg-image' : 'app-frame';
+  const frameStyle = hasBackgroundImage
     ? {
         backgroundImage: `linear-gradient(180deg, var(--sky), transparent 24%), var(--veil), url("${brand.backgroundUrl}")`,
       }
     : undefined;
+  const smsLoginEnabled = isSmsLoginEnabled(brand);
   if (ready && route.page === 'campus' && user) {
     if (user.role === 'STUDENT') {
       if (studentGate.phase === 'idle' || studentGate.phase === 'checking') {
         return (
-          <div className="app-frame" style={frameStyle}>
+          <div className={frameClass} style={frameStyle}>
             <main className="login-stage">
               <section className="login-panel session-panel" role="status">
                 <p>{COPY.campus.studentGate.checkingIdentity}</p>
@@ -241,7 +246,7 @@ export function App() {
       }
       if (studentGate.phase === 'error') {
         return (
-          <div className="app-frame" style={frameStyle}>
+          <div className={frameClass} style={frameStyle}>
             <main className="login-stage">
               <section className="login-panel session-panel" role="alert">
                 <p>{studentGate.message}</p>
@@ -305,15 +310,23 @@ export function App() {
     );
   }
   return (
-    <div className="app-frame" style={frameStyle}>
+    <div className={frameClass} style={frameStyle}>
       <header className="app-bar">
         <div className="brand">
-          <img
-            className="brand-logo"
-            src={brand.logoUrl || schoolLogo}
-            alt={brand.schoolName || COPY.brand.logoAlt}
-            height="36"
-          />
+          {brand.logoUrl ? (
+            <img
+              className="brand-logo"
+              src={brand.logoUrl}
+              alt={brand.schoolName || COPY.brand.logoAlt}
+              height="36"
+            />
+          ) : (
+            <span className="brand-emblem" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+          )}
           <span className="brand-divider" aria-hidden="true" />
           <strong>
             {[brand.schoolName, brand.productName || COPY.brand.product]
@@ -324,7 +337,11 @@ export function App() {
         {themeButton}
       </header>
       <main className="login-stage">
-        {ready && route.page === 'login' ? <LoginPage onAuthenticated={authenticated} /> : waiting}
+        {ready && route.page === 'login' ? (
+          <LoginPage onAuthenticated={authenticated} smsLoginEnabled={smsLoginEnabled} />
+        ) : (
+          waiting
+        )}
       </main>
     </div>
   );
