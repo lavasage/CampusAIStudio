@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test as base, type Page } from '@playwright/test';
+import { persistedBoards } from '../../apps/api/tests/board-storage.js';
 import copy from '../../packages/shared/src/copy/zh-CN.json';
 
 const act = (p: Page, a: string, v?: string) =>
@@ -771,5 +772,291 @@ test.describe('R1 independent draft regressions', () => {
     await idle(p);
     const doc = await read(p, f.path);
     expect(doc.content.outputMode ?? initial).toBe(initial);
+  });
+});
+
+test.describe('R1 persistence invariants', () => {
+  test.use({ ownCourse: true });
+  const snapshots = (f: Fixture) => '/api/v1/spaces/' + f.space + '/teaching-snapshots';
+  async function fromTeacher(p: Page, f: Fixture) {
+    const teacher = await p
+      .context()
+      .browser()!
+      .newPage({ baseURL: new URL(p.url()).origin });
+    try {
+      await login(teacher, 'TEACHER');
+      return await read(teacher, snapshots(f));
+    } finally {
+      await teacher.close();
+    }
+  }
+  async function anotherTab(p: Page, f: Fixture, version: number, content: object) {
+    const r = await p.request.post(f.path, {
+      data: { version, content },
+      headers: { 'Idempotency-Key': randomUUID() },
+    });
+    expect(r.status()).toBe(200);
+    expect((await r.json()).version).toBe(version + 1);
+  }
+  for (const first of ['late', 'unavailable']) {
+    test(
+      'no stale share, then one deliberate teacher snapshot: ' + first,
+      async ({ page: p, f }) => {
+        const release = Promise.withResolvers<void>();
+        const waiting = Promise.withResolvers<void>();
+        await p.route(
+          '**' + f.path,
+          async (r) => {
+            waiting.resolve();
+            if (first === 'unavailable') return r.fulfill({ status: 503 });
+            const response = await r.fetch();
+            await release.promise;
+            await r.fulfill({ response });
+          },
+          { times: 1 },
+        );
+        const share = button(p, 'shareBoard'),
+          confirm = p.locator('dialog #workspace-form button[type=submit]');
+        try {
+          await enter(p, f);
+          await waiting.promise;
+          if (first === 'unavailable') await expect(button(p, 'retryDraft')).toBeVisible();
+          if (await share.isEnabled()) await act(p, 'shareBoard');
+          expect.soft(await confirm.isVisible()).toBe(false);
+        } finally {
+          release.resolve();
+        }
+        if (first === 'unavailable') {
+          if (await confirm.isVisible()) await confirm.click();
+          else await act(p, 'retryDraft');
+          await idle(p);
+        }
+        await expect(prompt(p)).toHaveValue(prefill.draft);
+        if (await confirm.isVisible()) {
+          await confirm.click();
+          await idle(p);
+        }
+        const before = await persistedBoards(f.space);
+        const visible = await fromTeacher(p, f);
+        console.log('SHARE BEFORE CONSENT', first, JSON.stringify({ before, visible }));
+        expect(before).toMatchObject([
+          { assignmentId: f.task, slot: 'draft', version: 1, content: prefill },
+        ]);
+        expect(visible).toEqual([]);
+        await act(p, 'shareBoard');
+        await confirm.click();
+        await idle(p);
+        await expect(p.locator('#toast')).toContainText(copy.campus.boards.sent);
+        const after = await persistedBoards(f.space);
+        const teacher = await fromTeacher(p, f);
+        const saved = await read(p, f.path);
+        console.log('SHARE COMMITTED', first, JSON.stringify({ after, teacher, saved }));
+        expect(after).toEqual([before[0], { ...before[0], slot: 'share-1' }]);
+        expect(teacher).toMatchObject([
+          { assignment: f.title, source: 'TEACHING', content: prefill },
+        ]);
+        expect(teacher[0].content).toEqual(saved.content);
+        expect(saved.content).toEqual(prefill);
+        await p.reload();
+        await open(p, f);
+        await act(p, 'studioMod', 'script');
+        await expect(p.locator('[data-shot="0"]')).toHaveValue(prefill.shots[0]!);
+      },
+    );
+  }
+  test('server revision changed under an open share dialog needs a new decision', async ({
+    page: p,
+    f,
+  }) => {
+    await open(p, f);
+    await act(p, 'shareBoard');
+    const remote = { ...prefill, draft: 'from another editor' };
+    await anotherTab(p, f, 1, remote);
+    await p.locator('dialog #workspace-form button[type=submit]').click();
+    await idle(p);
+    const rows = await persistedBoards(f.space);
+    console.log('STALE SHARE', JSON.stringify(rows));
+    expect(rows).toMatchObject([{ slot: 'draft', version: 2, content: remote }]);
+    expect(await fromTeacher(p, f)).toEqual([]);
+    await expect(p.locator('dialog')).not.toBeVisible();
+    await act(p, 'keepRemote');
+    await expect(prompt(p)).toHaveValue(remote.draft);
+    await act(p, 'shareBoard');
+    await p.locator('dialog #workspace-form button[type=submit]').click();
+    await idle(p);
+    expect(await fromTeacher(p, f)).toMatchObject([{ source: 'TEACHING', content: remote }]);
+  });
+  for (const end of ['manual', 'auto', 'exit']) {
+    test(
+      'switch during the receipt for A then type immediately in B: ' + end,
+      async ({ page: p, f }) => {
+        await open(p, f);
+        const release = Promise.withResolvers<void>(),
+          written = Promise.withResolvers<void>();
+        await p.route(
+          '**' + f.path,
+          async (r) => {
+            const response = await r.fetch();
+            written.resolve();
+            await release.promise;
+            await r.fulfill({ response });
+          },
+          { times: 1 },
+        );
+        const pick = p.locator('#assignPick');
+        let busySwitch = false;
+        try {
+          await prompt(p).fill('A final');
+          await act(p, 'savePrivate');
+          await written.promise;
+          busySwitch = await pick.isEnabled();
+          if (busySwitch) await pick.selectOption(f.other);
+        } finally {
+          release.resolve();
+        }
+        await idle(p);
+        if (!busySwitch) await pick.selectOption(f.other);
+        await expect(pick).toHaveValue(f.other);
+        expect.soft(await prompt(p).inputValue()).toBe('');
+        const pathB = f.path.replace(f.task, f.other);
+        const posted = p.waitForResponse(
+          (r) =>
+            r.request().method() === 'POST' &&
+            (r.url().endsWith(f.path) || r.url().endsWith(pathB)),
+        );
+        await prompt(p).fill('B ' + end);
+        if (end === 'manual') await act(p, 'savePrivate');
+        if (end === 'exit') await act(p, 'logout');
+        const answer = await posted;
+        await idle(p);
+        if (end === 'exit') {
+          await expect(loginButton(p)).toBeVisible();
+          await login(p, 'STUDENT');
+        }
+        const rows = await persistedBoards(f.space);
+        const a = await read(p, f.path),
+          b = await read(p, pathB);
+        console.log(
+          'TASK PAIR',
+          end,
+          JSON.stringify({
+            busySwitch,
+            posted: answer.url().endsWith(pathB) ? 'B' : 'A',
+            rows,
+            a,
+            b,
+          }),
+        );
+        expect(answer.url().endsWith(pathB)).toBe(true);
+        expect(a).toMatchObject({ version: 2, content: { draft: 'A final' } });
+        expect(b).toMatchObject({ version: 1, content: { draft: 'B ' + end } });
+        expect(rows).toHaveLength(2);
+        expect(new Set(rows.map((r) => r.studentId)).size).toBe(1);
+        expect(rows).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              assignmentId: f.task,
+              slot: 'draft',
+              content: a.content,
+              version: 2,
+            }),
+            expect.objectContaining({
+              assignmentId: f.other,
+              slot: 'draft',
+              content: b.content,
+              version: 1,
+            }),
+          ]),
+        );
+        expect(await read(p, snapshots(f))).toEqual([]);
+        await p.reload();
+        await open(p, f, 'A final');
+        await pick.selectOption(f.other);
+        await expect(prompt(p)).toHaveValue('B ' + end);
+      },
+    );
+  }
+
+  test('after a failed home flush only explicit retry can write', async ({ page: p, f }) => {
+    await open(p, f);
+    await p.route('**' + f.path, (r) => r.abort());
+    await prompt(p).fill('retry after choice');
+    await p.reload();
+    await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
+    await p.unroute('**' + f.path);
+    let posts = 0;
+    await p.route('**' + f.path, (r) =>
+      r.request().method() === 'POST' && ++posts === 1 ? r.fulfill({ status: 503 }) : r.continue(),
+    );
+    await act(p, 'logout');
+    const dialog = p.locator('dialog');
+    await expect(dialog).toContainText(copy.campus.boards.unsaved);
+    // Keep the choice open beyond the editor debounce. Nothing may post in this interval.
+    await p.waitForTimeout(1100);
+    const before = await persistedBoards(f.space);
+    console.log('AWAITING CHOICE', JSON.stringify({ posts, before }));
+    expect(posts).toBe(1);
+    expect(before).toMatchObject([{ version: 1, slot: 'draft', content: prefill }]);
+    await dialog.locator('[data-a="logout"]').click();
+    await expect(loginButton(p)).toBeVisible();
+    await login(p, 'STUDENT');
+    expect(posts).toBe(2);
+    const after = await persistedBoards(f.space);
+    console.log('CHOSE RETRY', JSON.stringify({ posts, after }));
+    expect(after).toMatchObject([
+      { version: 2, slot: 'draft', content: { draft: 'retry after choice' } },
+    ]);
+    await verify(p, f, 'retry after choice', 2);
+  });
+  test('legacy conflict restores all optional fields exactly like a clean editor', async ({
+    page: p,
+    f,
+  }) => {
+    await open(p, f);
+    await prompt(p).fill('control');
+    await act(p, 'savePrivate');
+    await idle(p);
+    const clean = await read(p, f.path);
+    expect(clean.version).toBe(2);
+    const fields = [
+      'outputMode',
+      'referenceAssetId',
+      'imgModel',
+      'vidModel',
+      'audModel',
+      'imgResolution',
+      'vidResolution',
+      'vidDuration',
+    ];
+    for (const k of fields) expect(clean.content).toHaveProperty(k);
+    const abandoned = {
+      ...prefill,
+      draft: 'local settings',
+      outputMode: 'vid',
+      referenceAssetId: 'old-ref',
+      imgModel: 'old-img',
+      vidModel: 'old-vid',
+      audModel: 'old-aud',
+      imgResolution: 'old-r1',
+      vidResolution: 'old-r2',
+      vidDuration: '15',
+    };
+    await anotherTab(p, f, 2, abandoned);
+    await p.reload();
+    await open(p, f, abandoned.draft);
+    await anotherTab(p, f, 3, prefill);
+    await prompt(p).fill('local edit');
+    await act(p, 'savePrivate');
+    await expect(button(p, 'keepRemote')).toBeVisible();
+    await act(p, 'keepRemote');
+    await expect(prompt(p)).toHaveValue(prefill.draft);
+    await prompt(p).fill('control');
+    await act(p, 'savePrivate');
+    await idle(p);
+    const restored = await read(p, f.path);
+    const rows = await persistedBoards(f.space);
+    console.log('REMOTE RESTORE', JSON.stringify({ clean, restored, rows }));
+    expect(restored.content).toEqual(clean.content);
+    expect(rows).toMatchObject([{ slot: 'draft', version: 5, content: clean.content }]);
   });
 });

@@ -64,3 +64,41 @@ for (const acquired of [true, false]) {
     },
   );
 }
+
+it('reports the last checked count after a failed patrol without exposing error details', async () => {
+  const url = process.env.REDIS_URL ?? 'redis://127.0.0.1:48171';
+  if (new URL(url).host !== '127.0.0.1:48171') throw Error('Isolated Redis required');
+  const prefix = 'cas-q-patrol-' + randomUUID();
+  const api = manualPatrolQueue({ REDIS_URL: url, WORKER_QUEUE_PREFIX: prefix });
+  const worker = new Worker(
+    patrolQueueName,
+    async (job) => {
+      await job.updateProgress({ checked: 1 });
+      throw Error('test lease lost');
+    },
+    { autorun: false, prefix, connection: { ...redisOptions(url), maxRetriesPerRequest: null } },
+  );
+  const original = Job.prototype.getState;
+  const hook = vi.spyOn(Job.prototype, 'getState');
+  try {
+    const { id } = await api.submit(actor, randomUUID());
+    hook.mockImplementationOnce(async function (this: Job) {
+      const done = once(worker, 'failed');
+      void worker.run();
+      await done;
+      return original.call(this);
+    });
+    const initial = await api.status(actor, id);
+    const final = await api.status(actor, id);
+    console.log('PATROL INTERRUPTED', JSON.stringify({ initial, final }));
+    expect(initial).toEqual({ id, status: 'FAILED', checked: 1 });
+    expect(final).toEqual(initial);
+    await expect(api.status({ ...actor, tenantId: 'other' }, id)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+  } finally {
+    hook.mockRestore();
+    await worker.close();
+    await api.close();
+  }
+});

@@ -67,6 +67,7 @@ export default async function setup() {
   async function cleanup() {
     if (inbox.listening) inbox.close();
     delete process.env.CAS_E2E_INBOX;
+    delete process.env.CAIS_E2E_SCHEMA;
     const errors: unknown[] = [];
     for (const release of [
       () => server?.close(),
@@ -154,6 +155,7 @@ export default async function setup() {
     });
     const spaceId = space.id;
     process.env.CAIS_E2E_PROJECT = spaceId;
+    process.env.CAIS_E2E_SCHEMA = new URL(db.url).searchParams.get('schema')!;
     await db.db.spaceMember.createMany({
       data: ['TA01', 'S2401'].map((account) => ({ tenantId, spaceId, userId: users[account]! })),
     });
