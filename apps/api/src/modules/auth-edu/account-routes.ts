@@ -9,10 +9,17 @@ import {
   AuthSecuritySchema,
   ChallengeRequestSchema,
   LoginResponseSchema,
+  LoginCodeSchema,
 } from '@campus-ai/shared';
 import { configuredTenant, requireContact, ApiError } from './auth-security.js';
 import { verificationConfig, challenge } from './verification.js';
-import { registerStudent, changePassword, updateContacts, studentAccount } from './account.js';
+import {
+  loginCode,
+  registerStudent,
+  changePassword,
+  updateContacts,
+  studentAccount,
+} from './account.js';
 import { requireSession, sessionCookie } from './session.js';
 
 export async function registerAccountRoutes(instance: FastifyInstance, db: PrismaClient) {
@@ -51,10 +58,21 @@ export async function registerAccountRoutes(instance: FastifyInstance, db: Prism
     async (req) => {
       const { contact, purpose } = req.body;
       const actor =
-        purpose === 'REGISTER' || purpose === 'RESET'
+        purpose === 'REGISTER' || purpose === 'RESET' || purpose === 'LOGIN'
           ? undefined
           : await studentAccount(db, await who(req));
       return challenge(db, config, tenant.id, requireContact(contact), purpose, req.ip, actor);
+    },
+  );
+  app.post(
+    '/api/v1/auth/login-code',
+    {
+      schema: { ...auth, body: LoginCodeSchema, response: { 200: LoginResponseSchema, ...errors } },
+    },
+    async (req, reply) => {
+      const session = await loginCode(db, tenant, config, req.body, req.id, req.ip);
+      reply.header('set-cookie', sessionCookie(session.token));
+      return { user: session.user };
     },
   );
   app.post(

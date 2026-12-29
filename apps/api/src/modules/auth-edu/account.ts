@@ -1,8 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import type { AuthContact, AuthPassword, SessionUser } from '@campus-ai/shared';
+import type { AuthContact, AuthPassword, LoginCode, SessionUser } from '@campus-ai/shared';
 import { appendAudit } from '../observability-audit/audit.js';
-import { ApiError, lookup, requireContact, type Tx, type Contact } from './auth-security.js';
+import {
+  admit,
+  ApiError,
+  lookup,
+  requireContact,
+  setting,
+  type Tx,
+  type Contact,
+} from './auth-security.js';
 import { accountForContact, consumeCode, type VerificationConfig } from './verification.js';
 import { issueSession, tokenFrom } from './session.js';
 import { hashPassword } from './password.js';
@@ -127,6 +135,57 @@ async function lockAccount(
       identities: { select: { id: true, channel: true, contactHash: true } },
     },
   });
+}
+
+export async function loginCode(
+  db: PrismaClient,
+  tenant: Tenant,
+  config: VerificationConfig,
+  input: LoginCode,
+  traceId: string,
+  source: string,
+) {
+  if (!config.smsLogin) throw new ApiError(503, 'CHANNEL_DISABLED');
+  const contact = requireContact(input.contact);
+  if (contact.channel !== 'SMS') throw invalid();
+  const tenantId = tenant.id;
+  const contactHash = lookup(contact.address);
+  const result = await db.$transaction(async (tx) => {
+    // Bound guesses by source even for a nonexistent challenge. A separate
+    // bucket keeps phone login available to users locked out of password login.
+    const reservation = await admit(
+      tx,
+      tenantId,
+      'login-code-source:' + lookup(source),
+      900,
+      setting(process.env, 'CAS_LOGIN_SOURCE_LIMIT', 120),
+    );
+    const linked = await accountForContact(tx, tenantId, contactHash);
+    const profile = linked && (await lockAccount(tx, tenantId, linked.userId));
+    if (
+      !linked ||
+      !profile ||
+      profile.id !== linked.id ||
+      !profile.identities.some((i) => i.channel === 'SMS' && i.contactHash === contactHash) ||
+      !(await consumeCode(tx, config, tenantId, contact, 'LOGIN', input.code, profile))
+    ) {
+      await appendAudit(tx, 'AUTH_CODE_INVALID', traceId, tenantId);
+      return null;
+    }
+    const userId = linked.userId;
+    const user = await tx.user.findUniqueOrThrow({
+      where: { tenantId_id: { tenantId, id: userId } },
+      select: { role: true, displayName: true, account: true },
+    });
+    await tx.securityBucket.updateMany({
+      where: { ...reservation, used: { gt: 0 } },
+      data: { used: { decrement: 1 } },
+    });
+    await tx.securityBucket.deleteMany({ where: { tenantId, bucket: 'login:' + lookup(userId) } });
+    return issueSession(tx, { ...user, userId, tenantId, tenantName: tenant.name }, traceId);
+  });
+  if (!result) throw invalid();
+  return result;
 }
 
 export async function changePassword(

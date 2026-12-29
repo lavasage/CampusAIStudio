@@ -133,6 +133,7 @@ export function verificationConfig(env: NodeJS.ProcessEnv, transport: typeof fet
     EMAIL,
     simulated,
     inboxEnabled,
+    smsLogin: flag(env, 'CAS_SMS_LOGIN_ENABLED', true) && !!SMS,
     ttl,
     attempts: setting(env, 'CAS_OTP_ATTEMPTS', 5),
     resend: setting(env, 'CAS_OTP_RESEND_SECONDS', 60),
@@ -187,6 +188,10 @@ export async function challenge(
   actor?: Owner,
 ) {
   const channel = contact.channel;
+  if (purpose === 'LOGIN') {
+    if (channel !== 'SMS' || actor) throw new ApiError(400, 'INVALID_CONTACT');
+    if (!config.smsLogin) throw new ApiError(503, 'CHANNEL_DISABLED');
+  }
   const route = config[channel];
   if (!route) throw new ApiError(503, 'CHANNEL_DISABLED');
   if (config.inboxEnabled && !loopback.has(source)) throw new ApiError(403, 'FORBIDDEN');
@@ -195,7 +200,17 @@ export async function challenge(
   const key = { tenantId, channel, day, simulated: config.simulated };
   const where = { tenantId_channel_day_simulated: key };
   const contactHash = lookup(contact.address);
-  const owner = actor ?? (await accountForContact(db, tenantId, contactHash));
+  const owner =
+    purpose === 'LOGIN'
+      ? await db.account.findFirst({
+          where: {
+            tenantId,
+            user: { status: 'ACTIVE', role: 'STUDENT' },
+            identities: { some: { tenantId, channel: 'SMS', contactHash } },
+          },
+          select: { id: true, securityVersion: true },
+        })
+      : (actor ?? (await accountForContact(db, tenantId, contactHash)));
   const subject = actor?.id ?? '';
   const scope = { tenantId, contactHash, purpose, subject };
   const nonce = randomUUID();
@@ -214,6 +229,9 @@ export async function challenge(
     await admit(tx, tenantId, 'otp-contact:' + contactHash, 3600, config.contact);
     await admit(tx, tenantId, 'otp-owner:' + (owner?.id ?? contactHash), 3600, config.account);
     await admit(tx, tenantId, 'otp-cooldown:' + contactHash + ':' + purpose, config.resend, 1);
+    // Unknown / disabled phones receive the same public acknowledgment and
+    // cooldown. No billable request or usable proof is created for them.
+    if (purpose === 'LOGIN' && !owner) return;
     await tx.verificationStat.upsert({
       where,
       create: key,
@@ -244,6 +262,7 @@ export async function challenge(
       update: payload,
     });
   });
+  if (purpose === 'LOGIN' && !owner) return { sent: true as const };
   const outcome = await route.send({
     channel,
     purpose,
@@ -284,7 +303,8 @@ export async function consumeCode(
   owner: Owner | null,
 ) {
   const contactHash = lookup(contact.address);
-  const subject = purpose === 'REGISTER' || purpose === 'RESET' ? '' : owner!.id;
+  const subject =
+    purpose === 'REGISTER' || purpose === 'RESET' || purpose === 'LOGIN' ? '' : owner!.id;
   const [row] = await tx.$queryRaw<{ nonce: string; digest: string }[]>`
    SELECT nonce,digest FROM "VerificationChallenge" WHERE "tenantId"=${tenantId}
    AND "contactHash"=${contactHash} AND purpose=${purpose} AND subject=${subject}
