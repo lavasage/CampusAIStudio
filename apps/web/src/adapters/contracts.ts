@@ -64,6 +64,7 @@ export const ExtendedPublishAssignmentSchema = PublishAssignmentSchema.extend({
   stage: stageNameText.optional(),
   limits: AssignmentLimitsSchema.optional(),
   manualSubmission: baseBoolean.optional(),
+  groupWork: baseBoolean.optional(),
 });
 
 export const ExtendedAssignmentViewSchema = AssignmentViewSchema.extend({
@@ -72,6 +73,7 @@ export const ExtendedAssignmentViewSchema = AssignmentViewSchema.extend({
   stage: baseString.trim().nullable().optional(),
   limits: AssignmentLimitsReadSchema.nullable().optional(),
   manualSubmission: baseBoolean.optional(),
+  groupWork: baseBoolean.optional(),
 }).passthrough();
 
 export const UpdateAssignmentSchema = PublishAssignmentSchema.pick({ title: true }).extend({

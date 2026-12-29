@@ -28,7 +28,7 @@ type StudentGateState =
   | { phase: 'idle' }
   | { phase: 'checking' }
   | { phase: 'error'; message: string }
-  | { phase: 'verified'; identity: StudentIdentityView | null }
+  | { phase: 'verified'; identity: StudentIdentityView }
   | { phase: 'gated'; identity: StudentIdentityView };
 
 export function App() {
@@ -104,17 +104,17 @@ export function App() {
     const controller = new AbortController();
     setStudentGate((prev) => (prev.phase === 'gated' ? prev : { phase: 'checking' }));
     void fetchStudentIdentity(controller.signal)
-      .then(({ identity, unsupported }) => {
+      .then((identity) => {
         if (controller.signal.aborted) return;
-        if (unsupported || identity?.status === 'VERIFIED') {
+        if (identity.status === 'VERIFIED') {
+          if (user.account.startsWith('~pending:')) {
+            setSession({ phase: 'checking' });
+            setAttempt((n) => n + 1);
+            return;
+          }
           setStudentGate({ phase: 'verified', identity });
-        } else if (identity) {
-          setStudentGate({ phase: 'gated', identity });
         } else {
-          setStudentGate({
-            phase: 'error',
-            message: COPY.campus.studentGate.identityLoadFailed,
-          });
+          setStudentGate({ phase: 'gated', identity });
         }
       })
       .catch((err) => {

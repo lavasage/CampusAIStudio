@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { COPY, formatCopy, type SessionUser } from '@campus-ai/shared';
 import type { BrandConfig } from '../brand.js';
-import type { StudentIdentityView } from '../adapters/auth-contracts.js';
+import { sanitizePublicIdentifier, type StudentIdentityView } from '../adapters/auth-contracts.js';
 import { errorText, RequestError } from '../adapters/http.js';
 import { submitStudentIdentity } from '../auth-actions.js';
 import { getPendingInvite } from '../invite-context.js';
@@ -107,7 +107,7 @@ export function StudentGate({
         </div>
         <div className="gate-tools">
           <span className="gate-user" role="status">
-            {user.displayName || user.account}
+            {user.displayName || sanitizePublicIdentifier(user.account) || COPY.roles[user.role]}
           </span>
           <button
             type="button"

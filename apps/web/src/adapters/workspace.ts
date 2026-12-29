@@ -61,6 +61,8 @@ import {
   type PolicyModelFormRow,
 } from './policy.js';
 import { validateRosterCsv } from './roster.js';
+import { sanitizePublicIdentifier } from './auth-contracts.js';
+import { getPendingInvite } from '../invite-context.js';
 import {
   BRAND_CHANGE_EVENT,
   MAX_BG_DATA_LENGTH,
@@ -85,11 +87,22 @@ import {
   type Page,
 } from './prototype-views.js';
 
+export interface WorkspacePortalHosts {
+  account: HTMLElement | null;
+  claims: HTMLElement | null;
+  invites: HTMLElement | null;
+  admission: HTMLElement | null;
+  teams: HTMLElement | null;
+  space: Space | null;
+  refresh: () => void;
+  goInvites: () => void;
+}
+
 type Callbacks = {
   logout: () => void;
   expired: () => void;
   theme: () => void;
-  onAccountHost?: (host: HTMLElement | null) => void;
+  onPortalHosts?: (hosts: WorkspacePortalHosts | null) => void;
 };
 export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: Callbacks) {
   if (user.role === 'PLATFORM_OPS') throw Error('CAMPUS_REQUIRED');
@@ -105,6 +118,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     keys = new IntentKeys(),
     drafts = new Map<string, Draft>(),
     canvas = canvasControls(root, signal);
+  if (role === 'STUDENT' && getPendingInvite()) {
+    state.page = 'invites';
+  }
   let data: CampusData,
     view: ReturnType<typeof presentation>,
     busy = false,
@@ -158,9 +174,11 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     message(errorText(error), true);
   }
-  $('identity').textContent = [...new Set([user.displayName, user.account, COPY.roles[role]])].join(
-    ' · ',
-  );
+  $('identity').textContent = [
+    ...new Set(
+      [user.displayName, sanitizePublicIdentifier(user.account), COPY.roles[role]].filter(Boolean),
+    ),
+  ].join(' · ');
   $('tenant').textContent = '';
   $('tenant').hidden = true;
   function syncBrandChrome() {
@@ -231,6 +249,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       home: 'home',
       spaces: 'space',
       members: 'people',
+      claims: 'people',
       accounts: 'people',
       wallet: 'wallet',
       handover: 'people',
@@ -240,6 +259,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       studio: 'studio',
       tasks: 'task',
       gallery: 'gallery',
+      invites: 'task',
       account: 'lock',
     };
     $('nav').innerHTML = menus[role]
@@ -332,9 +352,24 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     if (user.role === 'STUDENT' && state.page === 'detail' && view.s?.status === 'ACTIVE')
       main.insertAdjacentHTML('beforeend', view.v.btn(c.exit, 'leave', '', 'ghost small'));
-    callbacks.onAccountHost?.(
-      state.page === 'account' ? root.querySelector<HTMLElement>('#student-account-host') : null,
-    );
+    callbacks.onPortalHosts?.({
+      account:
+        state.page === 'account' ? root.querySelector<HTMLElement>('#student-account-host') : null,
+      claims:
+        state.page === 'claims' ? root.querySelector<HTMLElement>('#identity-claims-host') : null,
+      invites:
+        state.page === 'invites' ? root.querySelector<HTMLElement>('#student-invites-host') : null,
+      admission:
+        state.page === 'detail' || state.page === 'members'
+          ? root.querySelector<HTMLElement>('#space-admission-host')
+          : null,
+      teams: state.page === 'detail' ? root.querySelector<HTMLElement>('#space-teams-host') : null,
+      space: view.s ?? null,
+      refresh: () => void dispatch(() => refresh()),
+      goInvites: () => {
+        if (role === 'STUDENT') go('invites');
+      },
+    });
     if (state.page === 'studio') {
       if (fit) canvas.fit();
       else canvas.draw();
@@ -874,6 +909,11 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         esc(c.manualSubmissionToggle) +
         '</label><p class="field-hint">' +
         esc(c.manualSubmissionHint) +
+        '</p>' +
+        '<label class="check-option"><input type="checkbox" id="groupWork">' +
+        esc(c.groupWorkToggle) +
+        '</label><p class="field-hint">' +
+        esc(c.groupWorkHint) +
         '</p><fieldset><legend>' +
         esc(c.models) +
         '</legend>' +
@@ -904,6 +944,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           ...(stage ? { stage } : {}),
           ...(limits ? { limits } : {}),
           ...(checked('manualSubmission') ? { manualSubmission: true } : {}),
+          ...(checked('groupWork') ? { groupWork: true } : {}),
         });
         await saved(spacePath(s) + '/assignments', payload);
       },
@@ -992,6 +1033,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           c.submissionMode,
           a.manualSubmission ? c.manualSubmissionMode : c.autoSubmissionMode,
         ) +
+        (a.groupWork ? v.row(c.groupWorkBadge, c.yes) : '') +
         (a.stage?.trim() ? v.row(c.stageTag, a.stage.trim()) : '') +
         v.row(c.billing, c.mode[a.billingUnit]) +
         v.row(c.dueAt, formatDueAt(a.dueAt) + (overdue ? ' · ' + c.overdueNotice : '')) +
@@ -1012,17 +1054,44 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       preview.innerHTML = '';
       return;
     }
-    const existing = new Set(
-      (space.view.members ?? [])
-        .map((m) => m.studentNumber)
-        .filter((num): num is string => Boolean(num)),
-    );
-    const result = validateRosterCsv(raw, existing);
+    const existingByNumber = new Map<string, string>();
+    for (const m of space.view.members ?? []) {
+      if (m.studentNumber) existingByNumber.set(m.studentNumber, m.displayName);
+    }
+    const result = validateRosterCsv(raw);
+    let sameExistingCount = 0;
+    const conflictNotes: string[] = [];
+    for (const r of result.rows) {
+      const prevName = existingByNumber.get(r.studentNumber);
+      if (prevName !== undefined) {
+        if (prevName.trim() === r.name.trim()) sameExistingCount++;
+        else
+          conflictNotes.push(
+            formatCopy(c.rosterExistingConflictHint, { line: r.line, value: r.studentNumber }),
+          );
+      }
+    }
     if (!result.errors.length) {
+      const sameNote =
+        sameExistingCount > 0
+          ? '<p class="field-hint">' +
+            esc(formatCopy(c.rosterExistingSameHint, { count: sameExistingCount })) +
+            '</p>'
+          : '';
+      const conflictHtml = conflictNotes.length
+        ? '<div class="roster-errors" role="alert"><ul>' +
+          conflictNotes
+            .slice(0, 10)
+            .map((note) => '<li>' + esc(note) + '</li>')
+            .join('') +
+          '</ul></div>'
+        : '';
       preview.innerHTML =
         '<p class="roster-ok">' +
         esc(formatCopy(c.rosterValidCount, { count: result.rows.length })) +
-        '</p>';
+        '</p>' +
+        sameNote +
+        conflictHtml;
       return;
     }
     const maxVisible = 10;
@@ -1111,7 +1180,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const nextDisabled = target.status === 'ACTIVE';
     modal(
       nextDisabled ? c.disableAccount : c.enableAccount,
-      view.v.row(target.displayName, target.account + ' · ' + COPY.roles[target.role]) +
+      view.v.row(
+        target.displayName,
+        sanitizePublicIdentifier(target.account, c.absent) + ' · ' + COPY.roles[target.role],
+      ) +
         '<p class="field-hint">' +
         esc(nextDisabled ? c.disableAccountHint : c.enableAccountHint) +
         '</p>' +
@@ -1180,12 +1252,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         textField('csv', c.csvHint) +
         '<div id="roster-preview" aria-live="polite"></div>',
       async () => {
-        const existing = new Set(
-          (s.view.members ?? [])
-            .map((m) => m.studentNumber)
-            .filter((num): num is string => Boolean(num)),
-        );
-        const check = validateRosterCsv(val('csv'), existing);
+        const check = validateRosterCsv(val('csv'));
         renderRosterPreview(s);
         if (check.errors.length) {
           message(c.rosterFixErrors, true);
@@ -1200,7 +1267,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         });
         keys.confirmed(path, body);
         dialog.close();
-        message(formatCopy(c.imported, { count: imported }));
+        message(imported === 0 ? c.importedNone : formatCopy(c.imported, { count: imported }));
         await refresh();
       },
     );
@@ -1784,6 +1851,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   root.addEventListener(
     'submit',
     (e) => {
+      if ((e.target as HTMLElement | null)?.id !== 'workspace-form') return;
       e.preventDefault();
       if (formAction) void dispatch(formAction);
     },
@@ -1908,7 +1976,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   signal.addEventListener(
     'abort',
     () => {
-      callbacks.onAccountHost?.(null);
+      callbacks.onPortalHosts?.(null);
       themeObserver.disconnect();
       for (const timer of polls.values()) clearTimeout(timer);
       polls.clear();

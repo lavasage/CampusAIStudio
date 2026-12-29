@@ -384,3 +384,60 @@ it('exposes TA management and progress export only to the responsible teacher, a
   expect(studentAccount).toContain('id="student-account-host"');
   expect(studentAccount).toContain(c.studentAccountNav);
 });
+
+it('renders admission, claims, invites, teams hosts, groupWork badge, and hides ~pending placeholders', () => {
+  const taUser: SessionUser = { ...student, userId: 'ta-1', account: 'TA01', role: 'TA' };
+  const groupAsgn = { ...assignment, id: 'grp-asgn', title: 'Group Project', groupWork: true };
+  const customData: CampusData = {
+    ...data,
+    accounts: [
+      {
+        id: 'u-pending',
+        account: '~pending:998877',
+        displayName: 'Pending Student',
+        role: 'STUDENT',
+        status: 'ACTIVE',
+      },
+      {
+        id: 'u-real',
+        account: 'T001',
+        displayName: 'Teacher One',
+        role: 'TEACHER',
+        status: 'ACTIVE',
+      },
+    ],
+    items: [
+      {
+        ...space,
+        assignments: [groupAsgn],
+      },
+    ],
+  };
+
+  expect(presentation(teacher, state('claims'), customData).page()).toContain(
+    'id="identity-claims-host"',
+  );
+  expect(presentation(admin, state('claims'), customData).page()).toContain(
+    'id="identity-claims-host"',
+  );
+  expect(presentation(student, state('invites'), customData).page()).toContain(
+    'id="student-invites-host"',
+  );
+
+  const teacherDetail = presentation(teacher, state('detail'), customData).page();
+  expect(teacherDetail).toContain('id="space-admission-host"');
+  expect(teacherDetail).toContain('id="space-teams-host"');
+  expect(teacherDetail).toContain(c.groupWorkBadge);
+
+  const studentDetail = presentation(student, state('detail'), customData).page();
+  expect(studentDetail).not.toContain('id="space-admission-host"');
+  expect(studentDetail).toContain('id="space-teams-host"');
+
+  const taDetail = presentation(taUser, state('detail'), customData).page();
+  expect(taDetail).not.toContain('id="space-admission-host"');
+  expect(taDetail).not.toContain('id="space-teams-host"');
+
+  const accountsHtml = presentation(admin, state('accounts'), customData).page();
+  expect(accountsHtml).toContain('Pending Student');
+  expect(accountsHtml).not.toContain('~pending:998877');
+});

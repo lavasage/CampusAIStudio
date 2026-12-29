@@ -25,6 +25,7 @@ import {
   type Draft,
 } from './campus-data.js';
 import { formatDueAt, isPastDue } from './contracts.js';
+import { sanitizePublicIdentifier } from './auth-contracts.js';
 import {
   canManuallySubmitRun,
   effectiveModelSpecs,
@@ -36,10 +37,30 @@ import {
 import { isBrandCustomized, loadBrandConfig } from '../brand.js';
 
 export const menus = {
-  SCHOOL_ADMIN: ['home', 'spaces', 'members', 'accounts', 'wallet', 'handover', 'ledger', 'brand'],
-  TEACHER: ['home', 'spaces', 'members', 'reviews', 'studio', 'tasks', 'ledger'],
+  SCHOOL_ADMIN: [
+    'home',
+    'spaces',
+    'members',
+    'claims',
+    'accounts',
+    'wallet',
+    'handover',
+    'ledger',
+    'brand',
+  ],
+  TEACHER: ['home', 'spaces', 'members', 'claims', 'reviews', 'studio', 'tasks', 'ledger'],
   TA: ['home', 'spaces', 'members'],
-  STUDENT: ['home', 'spaces', 'studio', 'tasks', 'gallery', 'reviews', 'ledger', 'account'],
+  STUDENT: [
+    'home',
+    'spaces',
+    'studio',
+    'tasks',
+    'gallery',
+    'reviews',
+    'ledger',
+    'invites',
+    'account',
+  ],
 } as const;
 export type CampusRole = keyof typeof menus;
 const ledgerReasons = new Map<string, Readonly<Record<string, string>>>(
@@ -49,6 +70,7 @@ export const menuLabels = {
   home: c.home,
   spaces: c.spaces,
   members: c.members,
+  claims: c.claimsNav,
   accounts: c.accounts,
   wallet: c.wallet,
   handover: c.handover,
@@ -58,6 +80,7 @@ export const menuLabels = {
   studio: c.studio,
   tasks: c.tasks,
   gallery: c.gallery,
+  invites: c.invitesNav,
   account: c.studentAccountNav,
   detail: c.detail,
   task: c.task,
@@ -161,7 +184,7 @@ function spaceProjection(s: Space, user: SessionUser) {
     members[m.userId] = member(
       m.status,
       m.displayName,
-      m.studentNumber ?? c.absent,
+      sanitizePublicIdentifier(m.studentNumber, c.absent),
       m.availablePoints,
       m.settledPoints,
       m.taskFrozenPoints,
@@ -172,7 +195,7 @@ function spaceProjection(s: Space, user: SessionUser) {
     members[user.userId] = member(
       s.status,
       user.displayName,
-      user.account,
+      sanitizePublicIdentifier(user.account, c.absent),
       v.myAvailablePoints,
       v.mySettledPoints,
       v.myTaskFrozenPoints,
@@ -633,7 +656,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         : '') +
       roster +
       assistantsCard(s) +
-      supplements(s)
+      supplements(s) +
+      (teacher && s.canManage ? '<div id="space-admission-host"></div>' : '')
     );
   }
   function classProgressRows(space: Space) {
@@ -665,7 +689,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           : run
             ? c.runStatus[run.status]
             : c.notStarted;
-      const number = m.studentNumber ?? c.absent;
+      const number = sanitizePublicIdentifier(m.studentNumber, c.absent);
       return row(
         m.displayName,
         m.status === 'PENDING_EXIT' ? number + ' · ' + c.pendingExit : number,
@@ -784,6 +808,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                 badge(c.mode[a.billingUnit]) +
                 badge(a.isOpen ? c.open : c.closed, a.isOpen ? 'good' : 'neutral') +
                 (a.manualSubmission ? badge(c.manualSubmissionBadge, 'live') : '') +
+                (a.groupWork ? badge(c.groupWorkBadge, 'live') : '') +
                 (stageText ? badge(c.stageTag + ' · ' + stageText, 'live') : '') +
                 badge(c.dueAt + ' · ' + formatDueAt(a.dueAt), overdue ? 'warn' : 'neutral') +
                 badge(
@@ -817,7 +842,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             .join('') || empty(c.noAssignment)) +
           '</div>',
         s.canManage ? btn(c.publish, 'publish') : '',
-      )
+      ) +
+      (teacher && s.canManage ? '<div id="space-admission-host"></div>' : '') +
+      ((teacher && s.canManage) || student ? '<div id="space-teams-host"></div>' : '')
     );
   }
   const assets = (r: CampusRun) =>
@@ -910,7 +937,12 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       const isDisabled = item.status !== 'ACTIVE';
       if (ui.accountStatusFilter === 'ACTIVE' && isDisabled) return false;
       if (ui.accountStatusFilter === 'DISABLED' && !isDisabled) return false;
-      if (query && !(item.account + ' ' + item.displayName).toLowerCase().includes(query)) {
+      if (
+        query &&
+        !(sanitizePublicIdentifier(item.account) + ' ' + item.displayName)
+          .toLowerCase()
+          .includes(query)
+      ) {
         return false;
       }
       return true;
@@ -921,6 +953,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     const rows = list.map((item) => {
       const isDisabled = item.status !== 'ACTIVE';
       const isSelf = item.id === user.userId;
+      const safeAccount = sanitizePublicIdentifier(item.account, c.absent);
       const actionCell = isSelf
         ? badge(c.currentAccount, 'neutral')
         : item.role === 'PLATFORM_OPS'
@@ -932,7 +965,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
               'ghost small',
             );
       return [
-        '<span class="spacecode">' + esc(item.account) + '</span>',
+        '<span class="spacecode">' + esc(safeAccount) + '</span>',
         '<strong>' + esc(item.displayName) + '</strong>',
         badge(copyLabel(COPY.roles, item.role, item.role), 'neutral'),
         badge(isDisabled ? c.accountDisabled : c.accountActive, isDisabled ? 'err' : 'good'),
@@ -1252,6 +1285,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       (a
         ? '<div class="assignment-brief"><div class="asgn-meta">' +
           (a.manualSubmission ? badge(c.manualSubmissionBadge, 'live') : '') +
+          (a.groupWork ? badge(c.groupWorkBadge, 'live') : '') +
           stageBadge +
           badge(c.dueAt + ' · ' + formatDueAt(a.dueAt), isPastDue(a.dueAt) ? 'warn' : 'neutral') +
           (isPastDue(a.dueAt) ? badge(c.overdueNotice, 'warn') : '') +
@@ -1522,6 +1556,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
               '</div>',
           )
         );
+      case 'claims':
+        return heading(c.claimsNav) + '<div id="identity-claims-host"></div>';
+      case 'invites':
+        return heading(c.invitesNav) + '<div id="student-invites-host"></div>';
       case 'account':
         return heading(c.studentAccountNav) + '<div id="student-account-host"></div>';
       case 'handover':

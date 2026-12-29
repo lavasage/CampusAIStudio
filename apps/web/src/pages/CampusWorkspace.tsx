@@ -2,9 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { COPY, formatCopy, type SessionUser } from '@campus-ai/shared';
 import { css } from 'virtual:campus-prototype';
-import type { StudentIdentityView } from '../adapters/auth-contracts.js';
-import { mountWorkspace } from '../adapters/workspace.js';
+import { sanitizePublicIdentifier, type StudentIdentityView } from '../adapters/auth-contracts.js';
+import { mountWorkspace, type WorkspacePortalHosts } from '../adapters/workspace.js';
 import { AccountSecurityPanel } from '../components/AccountSecurityPanel.js';
+import { IdentityClaimsPanel } from '../components/IdentityClaimsPanel.js';
+import { StudentInvitesPanel } from '../components/StudentInvitesPanel.js';
+import { TeacherAdmissionPanel } from '../components/TeacherAdmissionPanel.js';
+import { TeamsPanel } from '../components/TeamsPanel.js';
 import { getPendingInvite } from '../invite-context.js';
 import './workspace.css';
 import './student-gate.css';
@@ -26,7 +30,7 @@ export function CampusWorkspace({
 }) {
   const root = useRef<HTMLDivElement>(null),
     callbacks = useRef({ logout: onLogout, expired: onExpired, theme: onTheme });
-  const [accountHost, setAccountHost] = useState<HTMLElement | null>(null);
+  const [hosts, setHosts] = useState<WorkspacePortalHosts | null>(null);
   callbacks.current = { logout: onLogout, expired: onExpired, theme: onTheme };
   useEffect(
     () =>
@@ -34,16 +38,28 @@ export function CampusWorkspace({
         logout: () => callbacks.current.logout(),
         expired: () => callbacks.current.expired(),
         theme: () => callbacks.current.theme(),
-        onAccountHost: setAccountHost,
+        onPortalHosts: setHosts,
       }),
     [user],
   );
   const pendingInvite = user.role === 'STUDENT' ? getPendingInvite() : null;
+  const displayStudentNumber =
+    sanitizePublicIdentifier(studentIdentity?.studentNumber) ||
+    sanitizePublicIdentifier(user.account) ||
+    COPY.campus.absent;
+  const activeSpace = hosts?.space ?? null;
+  const teamMembers = (activeSpace?.view.members ?? []).map((m) => ({
+    userId: m.userId,
+    displayName: m.displayName,
+    studentNumber: m.studentNumber,
+    status: m.status,
+  }));
+
   return (
     <>
       <style>{css}</style>
       <div className="campus-workspace" ref={root} />
-      {accountHost &&
+      {hosts?.account &&
         user.role === 'STUDENT' &&
         createPortal(
           <div className="student-account-view">
@@ -51,7 +67,11 @@ export function CampusWorkspace({
               <div className="sec-banner info" role="status">
                 <strong>{gateCopy.pendingInviteTitle}</strong>
                 <span>{formatCopy(gateCopy.pendingInviteCode, { code: pendingInvite })}</span>
-                <small>{gateCopy.pendingInviteHint}</small>
+                <div className="panel-actions">
+                  <button type="button" className="sec-primary" onClick={() => hosts.goInvites()}>
+                    {COPY.campus.invitesNav}
+                  </button>
+                </div>
               </div>
             )}
             <section className="sec-card">
@@ -69,7 +89,7 @@ export function CampusWorkspace({
               <dl className="gate-summary">
                 <div>
                   <dt>{gateCopy.studentNumberLabel}</dt>
-                  <dd>{studentIdentity?.studentNumber || user.account}</dd>
+                  <dd>{displayStudentNumber}</dd>
                 </div>
                 <div>
                   <dt>{gateCopy.nameLabel}</dt>
@@ -79,7 +99,55 @@ export function CampusWorkspace({
             </section>
             <AccountSecurityPanel onSessionRevoked={() => callbacks.current.expired()} />
           </div>,
-          accountHost,
+          hosts.account,
+        )}
+      {hosts?.claims &&
+        (user.role === 'SCHOOL_ADMIN' || user.role === 'TEACHER') &&
+        createPortal(
+          <IdentityClaimsPanel
+            role={user.role}
+            onExpired={() => callbacks.current.expired()}
+            onWorkspaceRefresh={() => hosts.refresh()}
+          />,
+          hosts.claims,
+        )}
+      {hosts?.invites &&
+        user.role === 'STUDENT' &&
+        createPortal(
+          <StudentInvitesPanel
+            onExpired={() => callbacks.current.expired()}
+            onWorkspaceRefresh={() => hosts.refresh()}
+          />,
+          hosts.invites,
+        )}
+      {hosts?.admission &&
+        user.role === 'TEACHER' &&
+        activeSpace &&
+        activeSpace.canManage &&
+        createPortal(
+          <TeacherAdmissionPanel
+            spaceId={activeSpace.id}
+            spaceType={activeSpace.type}
+            spaceStatus={activeSpace.status}
+            onExpired={() => callbacks.current.expired()}
+            onWorkspaceRefresh={() => hosts.refresh()}
+          />,
+          hosts.admission,
+        )}
+      {hosts?.teams &&
+        activeSpace &&
+        ((user.role === 'TEACHER' && activeSpace.canManage) || user.role === 'STUDENT') &&
+        createPortal(
+          <TeamsPanel
+            spaceId={activeSpace.id}
+            spaceStatus={activeSpace.status}
+            user={user}
+            canManage={activeSpace.canManage === true}
+            members={teamMembers}
+            onExpired={() => callbacks.current.expired()}
+            onWorkspaceRefresh={() => hosts.refresh()}
+          />,
+          hosts.teams,
         )}
     </>
   );

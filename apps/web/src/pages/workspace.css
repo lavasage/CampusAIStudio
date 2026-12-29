@@ -408,6 +408,8 @@ html[data-theme='light'][data-brand-accent='slate'] .campus-workspace {
   }
   .campus-workspace .bar-nav {
     min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
   }
   .campus-workspace .term:empty {
     display: none;
