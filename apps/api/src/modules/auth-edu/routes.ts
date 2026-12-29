@@ -24,6 +24,7 @@ import {
 import { isMissingFile } from '../../adapters/storage/local.js';
 import { appendAudit } from '../observability-audit/audit.js';
 import { registerLedgerRoutes } from './ledger-routes.js';
+import { registerMetrics } from '../ops/metrics.js';
 import { registerOpsRoutes } from '../ops/routes.js';
 import { registerCallback } from '../workflow/callback.js';
 import { readableAsset, readRun, readSpace, requireAction } from './access.js';
@@ -343,4 +344,5 @@ export async function registerRoutes(
   );
   registerLedgerRoutes(instance, db, policyFor, storage);
   registerOpsRoutes(instance, db, patrolEnv);
+  registerMetrics(instance, db);
 }
