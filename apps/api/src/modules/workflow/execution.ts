@@ -341,6 +341,32 @@ export async function beginTransfer(
     };
   });
 }
+// A pinned manifest reserves space before PUT. Even failed transfers may have written
+// their object. Count retained reservations until an operator reconciles them, never
+// double count a finalized AssetObject or charge again for the same retry.
+async function fitsStorageBudget(
+  tx: Tx,
+  tenantId: string,
+  key: string,
+  bytes: number,
+  capacity: number,
+) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(1842, hashtext(${tenantId}))`;
+  const [row] = await tx.$queryRaw<{ used: bigint }[]>`
+    WITH objects AS (
+      SELECT "objectKey" AS key, "byteLength" AS bytes FROM "AssetObject"
+      WHERE "tenantId"=${tenantId}
+      UNION ALL
+      SELECT part->>'key', (part->>'byteLength')::bigint
+      FROM "NodeRun" n CROSS JOIN LATERAL jsonb_array_elements(n."transferPlan") part
+      WHERE n."tenantId"=${tenantId} AND part ? 'byteLength'
+    )
+    SELECT COALESCE(SUM(bytes),0)::bigint AS used FROM (
+      SELECT key, MAX(bytes) AS bytes FROM objects WHERE key <> ${key} GROUP BY key
+    ) retained`;
+  return row!.used + BigInt(bytes) <= BigInt(capacity);
+}
+
 export async function pinSource(
   db: PrismaClient,
   work: Work,
@@ -348,11 +374,17 @@ export async function pinSource(
   sha256: string,
   byteLength: number,
   contentType: string,
+  storageMaxBytes?: number,
 ) {
   return withWork(db, work, async (tx, node, now) => {
     const plan = node.transferPlan as unknown as TransferUnit[];
     const unit = plan[index]!;
     if (unit.sha256 && (unit.sha256 !== sha256 || unit.byteLength !== byteLength)) return false;
+    if (
+      storageMaxBytes !== undefined &&
+      !(await fitsStorageBudget(tx, node.tenantId, unit.key, byteLength, storageMaxBytes))
+    )
+      return 'STORAGE_CAPACITY' as const;
     Object.assign(unit, { sha256, byteLength, contentType });
     const until = new Date(now.getTime() + WORKER_LEASE_MS);
     await tx.nodeRun.update({
