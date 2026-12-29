@@ -270,6 +270,8 @@ model User {
   authoredReviews    SubmissionReview[]
   opsTickets         OpsTicket[]
   ticketConsents OpsTicket[] @relation("TicketConsent")
+  acceptedAppeals BillingAppeal[] @relation("AppealAcceptance")
+  resolvedAppeals BillingAppeal[] @relation("AppealResolution")
 
   @@unique([tenantId, account])
   @@unique([tenantId, id])
@@ -509,6 +511,7 @@ model WorkflowRun {
   nodes               NodeRun[]
   submissions         Submission[]
   tickets             OpsTicket[]
+  appeal              BillingAppeal?
 
   @@unique([tenantId, spaceId, studentId, idempotencyKey])
   @@unique([tenantId, id])
@@ -782,4 +785,32 @@ model StudioGroup {
  members SpaceMember[]
  @@unique([tenantId,spaceId,id])
  @@unique([tenantId,spaceId,setKey,name])
+}
+
+enum AppealStatus {
+  OPEN
+  ACCEPTED
+  RESOLVED
+}
+
+// Private feedback is never projected into the operational fault ticket queue.
+// The existing workflow remains the sole source of ownership, balance and fee state.
+model BillingAppeal {
+  id          String       @id @default(cuid())
+  tenantId    String
+  runId       String
+  reason      String       @db.VarChar(500)
+  status      AppealStatus @default(OPEN)
+  result      String?      @db.VarChar(500)
+  createdAt   DateTime     @default(now())
+  acceptedAt  DateTime?
+  acceptedBy  String?
+  resolvedAt  DateTime?
+  resolvedBy  String?
+  run         WorkflowRun  @relation(fields: [tenantId, runId], references: [tenantId, id], onDelete: Restrict)
+  receiver    User?        @relation("AppealAcceptance", fields: [tenantId, acceptedBy], references: [tenantId, id], onDelete: Restrict)
+  reviewer    User?        @relation("AppealResolution", fields: [tenantId, resolvedBy], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, runId])
+  @@index([tenantId, createdAt])
 }
