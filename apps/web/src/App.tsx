@@ -2,6 +2,14 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
 import { COPY, type SessionUser } from '@campus-ai/shared';
 import { endSession, restoreSession, type SessionState } from './session.js';
 import { portalRoute } from './routing.js';
+import {
+  BRAND_CHANGE_EVENT,
+  applyBrandVisuals,
+  isBrandCustomized,
+  loadBrandConfig,
+  resolveBrandTitle,
+  type BrandConfig,
+} from './brand.js';
 import { Icon } from './components/Icon.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { OpsLogin, OpsConsole } from './pages/OpsPortal.js';
@@ -17,6 +25,7 @@ export function App() {
   const [session, setSession] = useState<SessionState>({ phase: 'checking' });
   const [attempt, setAttempt] = useState(0);
   const [logout, setLogout] = useState<'idle' | 'pending' | 'failed'>('idle');
+  const [brand, setBrand] = useState<BrandConfig>(() => loadBrandConfig());
   const key = ops ? 'ops_theme' : 'campus_theme';
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
@@ -24,6 +33,9 @@ export function App() {
       if (saved === 'light' || saved === 'dark') return saved;
     } catch {
       /* private browsing */
+    }
+    if (!ops && (brand.themeMode === 'light' || brand.themeMode === 'dark')) {
+      return brand.themeMode;
     }
     return ops ? 'dark' : 'light';
   });
@@ -35,6 +47,24 @@ export function App() {
       /* session-only preference */
     }
   }, [theme, key]);
+  useLayoutEffect(() => {
+    applyBrandVisuals(brand);
+  }, [brand]);
+  useEffect(() => {
+    const onBrandChange = () => {
+      const nextBrand = loadBrandConfig();
+      setBrand(nextBrand);
+      if (!ops) {
+        if (nextBrand.themeMode === 'light' || nextBrand.themeMode === 'dark') {
+          setTheme(nextBrand.themeMode);
+        } else if (!isBrandCustomized(nextBrand)) {
+          setTheme('light');
+        }
+      }
+    };
+    window.addEventListener(BRAND_CHANGE_EVENT, onBrandChange);
+    return () => window.removeEventListener(BRAND_CHANGE_EVENT, onBrandChange);
+  }, [ops]);
   useEffect(() => {
     const controller = new AbortController();
     void restoreSession(controller.signal).then((next) => {
@@ -49,12 +79,8 @@ export function App() {
     if (ready && route.redirect) location.replace(route.redirect);
   }, [ready, route.redirect]);
   useEffect(() => {
-    document.title = ops
-      ? path === '/ops/login'
-        ? COPY.ops.login
-        : COPY.ops.title
-      : COPY.brand.documentTitle;
-  }, [ops, path]);
+    document.title = resolveBrandTitle(brand, { ops, path });
+  }, [brand, ops, path]);
   function authenticated(user: SessionUser) {
     setSession({ phase: 'authenticated', user });
   }
@@ -147,13 +173,23 @@ export function App() {
         </Suspense>
       </>
     );
+  const frameStyle = brand.backgroundUrl
+    ? {
+        backgroundImage: `linear-gradient(180deg, var(--sky), transparent 24%), var(--veil), url("${brand.backgroundUrl}")`,
+      }
+    : undefined;
   return (
-    <div className="app-frame">
+    <div className="app-frame" style={frameStyle}>
       <header className="app-bar">
         <div className="brand">
-          <img className="brand-logo" src={schoolLogo} alt={COPY.brand.logoAlt} height="36" />
+          <img
+            className="brand-logo"
+            src={brand.logoUrl || schoolLogo}
+            alt={brand.schoolName || COPY.brand.logoAlt}
+            height="36"
+          />
           <span className="brand-divider" aria-hidden="true" />
-          <strong>{COPY.brand.product}</strong>
+          <strong>{brand.productName || COPY.brand.product}</strong>
         </div>
         {themeButton}
       </header>

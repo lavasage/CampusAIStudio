@@ -1,4 +1,5 @@
 import {
+  COPY,
   MODEL_CATALOG,
   SEMESTER_BUDGET_DEFAULTS,
   copyLabel,
@@ -23,9 +24,11 @@ import {
   type Space,
   type Draft,
 } from './campus-data.js';
+import { formatDueAt, isPastDue } from './contracts.js';
+import { isBrandCustomized, loadBrandConfig } from '../brand.js';
 
 export const menus = {
-  SCHOOL_ADMIN: ['home', 'spaces', 'members', 'wallet', 'handover', 'ledger'],
+  SCHOOL_ADMIN: ['home', 'spaces', 'members', 'accounts', 'wallet', 'handover', 'ledger', 'brand'],
   TEACHER: ['home', 'spaces', 'members', 'reviews', 'studio', 'tasks', 'ledger'],
   TA: ['home', 'spaces', 'members'],
   STUDENT: ['home', 'spaces', 'studio', 'tasks', 'gallery', 'reviews', 'ledger'],
@@ -38,9 +41,11 @@ export const menuLabels = {
   home: c.home,
   spaces: c.spaces,
   members: c.members,
+  accounts: c.accounts,
   wallet: c.wallet,
   handover: c.handover,
   ledger: c.ledger,
+  brand: c.brandPage,
   reviews: c.reviews,
   studio: c.studio,
   tasks: c.tasks,
@@ -59,6 +64,10 @@ export function initialUI() {
     tab: 'jobs',
     filter: 'all',
     query: '',
+    studentFilter: '',
+    accountRoleFilter: 'all',
+    accountStatusFilter: 'all',
+    accountQuery: '',
     filterSpace: 'all',
     filterActor: 'all',
     filterEvent: 'all',
@@ -174,7 +183,7 @@ function spaceProjection(s: Space, user: SessionUser) {
       id: a.id,
       name: a.title,
       classroom: a.isClassroomMode,
-      due: c.deadlineMissing,
+      due: formatDueAt(a.dueAt),
     })),
     view: v,
     canManage: s.canManage,
@@ -564,15 +573,21 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       supplements(s)
     );
   }
-  function classProgress(space: Space) {
+  function classProgressRows(space: Space) {
     const selected = space.assignments.find((a) => a.id === ui.monitor) ?? space.assignments[0];
     if (!selected) return '';
     const roster = (space.view.members ?? []).filter(
       (m) => m.status === space.status || m.status === 'PENDING_EXIT',
     );
+    const filterTerm = ui.studentFilter.trim().toLowerCase();
+    const visibleRoster = filterTerm
+      ? roster.filter((m) =>
+          (m.displayName + ' ' + (m.studentNumber ?? '')).toLowerCase().includes(filterTerm),
+        )
+      : roster;
     const submissions = space.submissions.filter((w) => w.assignmentId === selected.id);
     const runs = space.runs.filter((r) => r.assignmentId === selected.id);
-    const rows = roster.map((m) => {
+    const rows = visibleRoster.map((m) => {
       // Both lists are newest first. Keep a submitted version and its review
       // together even if the same student has since started another run.
       const work = submissions.find((w) => w.studentId === m.userId);
@@ -599,24 +614,64 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         ),
       );
     });
+    return rows.join('') || empty(c.emptyRoster);
+  }
+  function classProgress(space: Space) {
+    const selected = space.assignments.find((a) => a.id === ui.monitor) ?? space.assignments[0];
+    if (!selected) return '';
+    const roster = (space.view.members ?? []).filter(
+      (m) => m.status === space.status || m.status === 'PENDING_EXIT',
+    );
+    const submissions = space.submissions.filter((w) => w.assignmentId === selected.id);
+    const submittedCount = roster.filter((m) =>
+      submissions.some((w) => w.studentId === m.userId),
+    ).length;
+    const gradedCount = roster.filter((m) =>
+      submissions.some((w) => w.studentId === m.userId && Boolean(w.review)),
+    ).length;
+    const summaryText = formatCopy(c.progressSummary, {
+      total: roster.length,
+      submitted: submittedCount,
+      graded: gradedCount,
+    });
     return card(
       c.classProgress,
-      field(
-        c.selectAssignment,
-        sel(
-          'monitor',
-          space.assignments.map((a) => [a.id, a.title]),
-          selected.id,
-        ),
-      ) + (rows.join('') || empty(c.emptyRoster)),
-      '',
+      filters(
+        field(
+          c.selectAssignment,
+          sel(
+            'monitor',
+            space.assignments.map((a) => [a.id, a.title]),
+            selected.id,
+          ),
+        ) +
+          field(
+            c.filterStudent,
+            inp(
+              'studentFilter',
+              ui.studentFilter,
+              'search',
+              'placeholder="' + esc(c.filterStudentPlaceholder) + '"',
+            ),
+          ),
+      ) +
+        '<p class="scope-note">' +
+        esc(c.visibilityScope) +
+        '</p><div id="classProgressList">' +
+        classProgressRows(space) +
+        '</div>',
+      badge(summaryText, 'neutral'),
       'class-progress',
     );
   }
   function detail() {
     if (!s) return blank();
     return (
-      heading(s.name, btn(c.spaces, 'nav', 'spaces', 'ghost')) +
+      heading(
+        s.name,
+        (s.canManage ? btn(c.renameSpace, 'renameSpace', s.id, 'ghost small') : '') +
+          btn(c.spaces, 'nav', 'spaces', 'ghost'),
+      ) +
       '<div class="grid equal">' +
       card(
         c.detail,
@@ -645,14 +700,33 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         c.assignment,
         '<div class="asgn-list">' +
           (s.assignments
-            .map(
-              (a) =>
+            .map((a) => {
+              const overdue = a.isOpen && isPastDue(a.dueAt);
+              const reqText = a.requirements?.trim() ?? '';
+              return (
                 '<div class="asgn-card"><div class="asgn-main"><h3>' +
                 esc(a.title) +
-                '</h3><div class="asgn-meta">' +
+                '</h3>' +
+                (reqText ? '<p class="asgn-req">' + esc(reqText) + '</p>' : '') +
+                '<div class="asgn-meta">' +
                 badge(c.mode[a.billingUnit]) +
-                badge(a.isOpen ? c.open : c.closed) +
-                '</div></div>' +
+                badge(a.isOpen ? c.open : c.closed, a.isOpen ? 'good' : 'neutral') +
+                badge(c.dueAt + ' · ' + formatDueAt(a.dueAt), overdue ? 'warn' : 'neutral') +
+                badge(
+                  formatCopy(c.allowedModelsSummary, { count: a.allowedModelIds.length }),
+                  'neutral',
+                ) +
+                '</div></div><div class="actions asgn-actions">' +
+                btn(c.viewAssignment, 'viewAssignment', a.id, 'ghost small') +
+                (s.canManage
+                  ? btn(c.editAssignment, 'editAssignment', a.id, 'ghost small') +
+                    btn(
+                      a.isOpen ? c.closeAssignment : c.openAssignment,
+                      'toggleAssignmentOpen',
+                      a.id,
+                      'ghost small',
+                    )
+                  : '') +
                 (!ta && !admin
                   ? btn(
                       student ? c.launch : c.viewStudio,
@@ -662,8 +736,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                       !assignmentOpen(s, a.id),
                     )
                   : '') +
-                '</div>',
-            )
+                '</div></div>'
+              );
+            })
             .join('') || empty(c.noAssignment)) +
           '</div>',
         s.canManage ? btn(c.publish, 'publish') : '',
@@ -672,15 +747,31 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
   }
   const assets = (r: CampusRun) =>
     r.nodes.flatMap((n) => n.assets.map((a) => ({ asset: a, model: n.modelId })));
-  function taskView(r: CampusRun) {
+  const modelName = (id: string) => MODEL_CATALOG.find((m) => m.id === id)?.name ?? id;
+  function taskView(r: (typeof records)[number]) {
     const delivered = assets(r);
-    const canCreate = student && assignmentOpen(s, r.assignmentId);
+    const spaceOfRun = data.items.find((sp) => sp.id === r.space) ?? s;
+    const asgnTitle =
+      spaceOfRun?.assignments.find((a) => a.id === r.assignmentId)?.title ?? c.assignment;
+    const canCreate = student && assignmentOpen(spaceOfRun, r.assignmentId);
+    const nodeRows = r.nodes
+      .map((n) =>
+        row(
+          '#' + (n.stepIndex + 1) + ' · ' + modelName(n.modelId),
+          copyLabel(c.runStatus, n.status, n.status),
+          badge(String(n.assets.length), n.assets.length ? 'good' : 'neutral'),
+        ),
+      )
+      .join('');
     return (
       heading(c.task, btn(c.tasks, 'nav', 'tasks', 'ghost')) +
       '<div class="grid equal">' +
       card(
         r.id,
-        row(c.status, c.runStatus[r.status]) +
+        row(c.assignment, asgnTitle) +
+          (teacher ? row(c.studentLabel, nameOf(r.studentId)) : '') +
+          row(c.createdAt, new Date(r.enqueuedAt).toLocaleString('zh-CN')) +
+          row(c.status, c.runStatus[r.status]) +
           metrics([
             [c.frozen, r.frozenPoints],
             [c.settled, r.settledPoints],
@@ -692,17 +783,242 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             canCreate ? btn(c.useAgain, 'useAgain', r.id, 'ghost') : '',
           ),
       ) +
+      '<div class="pane-scroll">' +
       card(
         c.artifacts,
         delivered
           .map(({ asset, model }) =>
             row(
-              model,
+              modelName(model),
               formatPoints(asset.byteLength) + ' B',
-              btn(c.preview, 'asset', asset.id, 'ghost small'),
+              actions(
+                btn(c.preview, 'asset', asset.id, 'ghost small'),
+                '<a class="ghost small" href="' +
+                  esc(assetUrl(asset.id)) +
+                  '" download>' +
+                  esc(c.download) +
+                  '</a>',
+              ),
             ),
           )
           .join('') || empty(c.queued),
+      ) +
+      card(c.nodeProgress, nodeRows || empty(c.queued)) +
+      '</div>' +
+      '</div>'
+    );
+  }
+  function filteredAccounts() {
+    const query = ui.accountQuery.trim().toLowerCase();
+    return data.accounts.filter((item) => {
+      if (ui.accountRoleFilter !== 'all' && item.role !== ui.accountRoleFilter) return false;
+      const isDisabled = item.status !== 'ACTIVE';
+      if (ui.accountStatusFilter === 'ACTIVE' && isDisabled) return false;
+      if (ui.accountStatusFilter === 'DISABLED' && !isDisabled) return false;
+      if (query && !(item.account + ' ' + item.displayName).toLowerCase().includes(query)) {
+        return false;
+      }
+      return true;
+    });
+  }
+  function accountsTable() {
+    const list = filteredAccounts();
+    const rows = list.map((item) => {
+      const isDisabled = item.status !== 'ACTIVE';
+      const isSelf = item.id === user.userId;
+      const actionCell = isSelf
+        ? badge(c.currentAccount, 'neutral')
+        : item.role === 'PLATFORM_OPS'
+          ? badge(c.readonly, 'neutral')
+          : btn(
+              isDisabled ? c.enableAccount : c.disableAccount,
+              'toggleAccount',
+              item.id,
+              'ghost small',
+            );
+      return [
+        '<span class="spacecode">' + esc(item.account) + '</span>',
+        '<strong>' + esc(item.displayName) + '</strong>',
+        badge(copyLabel(COPY.roles, item.role, item.role), 'neutral'),
+        badge(isDisabled ? c.accountDisabled : c.accountActive, isDisabled ? 'err' : 'good'),
+        actionCell,
+      ];
+    });
+    return {
+      count: list.length,
+      html: v.table(
+        [c.accountName, c.accountDisplayName, c.accountRole, c.accountStatus, c.operation],
+        rows,
+        c.emptyAccounts,
+      ),
+    };
+  }
+  function accountsPage() {
+    if (!admin) return heading(c.accounts) + empty(COPY.errors.api.FORBIDDEN);
+    if (data.accountsUnavailable) {
+      return (
+        heading(c.accounts, btn(c.refresh, 'refresh', '', 'ghost')) +
+        card(c.accounts, empty(c.accountsUnavailable))
+      );
+    }
+    const activeCount = data.accounts.filter((a) => a.status === 'ACTIVE').length;
+    const disabledCount = data.accounts.length - activeCount;
+    const tableState = accountsTable();
+    return (
+      heading(c.accounts, btn(c.createAccount, 'createAccount')) +
+      v.stats(
+        v.stat('people', c.accountsTotal, data.accounts.length, c.school),
+        v.stat('check', c.accountsActiveCount, activeCount, c.accountActive),
+        v.stat('lock', c.accountsDisabledCount, disabledCount, c.accountDisabled),
+        v.stat('school', c.spaces, data.items.length, c.active),
+      ) +
+      card(
+        c.accounts,
+        filters(
+          field(
+            c.accountRole,
+            sel(
+              'accountRoleFilter',
+              [
+                ['all', c.allRoles],
+                ['STUDENT', COPY.roles.STUDENT],
+                ['TEACHER', COPY.roles.TEACHER],
+                ['TA', COPY.roles.TA],
+                ['SCHOOL_ADMIN', COPY.roles.SCHOOL_ADMIN],
+              ],
+              ui.accountRoleFilter,
+            ),
+          ) +
+            field(
+              c.accountStatus,
+              sel(
+                'accountStatusFilter',
+                [
+                  ['all', c.allStatuses],
+                  ['ACTIVE', c.accountActive],
+                  ['DISABLED', c.accountDisabled],
+                ],
+                ui.accountStatusFilter,
+              ),
+            ) +
+            field(
+              c.search,
+              inp(
+                'accountSearch',
+                ui.accountQuery,
+                'search',
+                'placeholder="' + esc(c.accountSearchPlaceholder) + '"',
+              ),
+            ),
+        ) +
+          '<div id="accountsTableWrap">' +
+          tableState.html +
+          '</div>',
+        '<span class="muted" id="accountsCount">' + tableState.count + '</span>',
+      )
+    );
+  }
+  function brandPage() {
+    if (!admin) return heading(c.brandPage) + empty(COPY.errors.api.FORBIDDEN);
+    const brand = loadBrandConfig();
+    const customized = isBrandCustomized(brand);
+    const effectiveSchool = brand.schoolName || user.tenantName;
+    const effectiveProduct = brand.productName || COPY.brand.product;
+    const previewLogo = brand.logoUrl
+      ? '<img class="brand-preview-logo" src="' +
+        esc(brand.logoUrl) +
+        '" alt="' +
+        esc(effectiveSchool) +
+        '">'
+      : '<span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>';
+    const previewBg = brand.backgroundUrl
+      ? '<div class="brand-bg-preview" style="background-image:url(\'' +
+        esc(brand.backgroundUrl) +
+        '\')"></div>'
+      : '<div class="brand-bg-preview default-bg"></div>';
+    return (
+      heading(
+        c.brandPage,
+        badge(
+          customized ? c.brandCustomized : c.brandDefaultState,
+          customized ? 'live' : 'neutral',
+        ) + btn(c.brandReset, 'resetBrand', '', 'ghost'),
+      ) +
+      '<div class="grid equal">' +
+      card(
+        c.brandPreview,
+        '<div class="brand-preview-card">' +
+          previewBg +
+          '<div class="brand-preview-bar">' +
+          previewLogo +
+          '<div class="brand-preview-titles"><strong>' +
+          esc(effectiveSchool) +
+          '</strong><span>' +
+          esc(effectiveProduct) +
+          '</span></div></div></div>' +
+          row(c.brandThemeMode, c.brandThemeModes[brand.themeMode]) +
+          row(c.brandAccent, c.brandAccents[brand.accentPreset]) +
+          '<p class="scope-note">' +
+          esc(c.brandScopeHint) +
+          '</p>',
+      ) +
+      card(
+        c.brandSettings,
+        field(
+          c.brandSchoolName,
+          inp(
+            'brandSchoolName',
+            brand.schoolName,
+            'text',
+            'maxlength="80" placeholder="' + esc(c.brandSchoolPlaceholder) + '"',
+          ),
+        ) +
+          field(
+            c.brandProductName,
+            inp(
+              'brandProductName',
+              brand.productName,
+              'text',
+              'maxlength="80" placeholder="' + esc(c.brandProductPlaceholder) + '"',
+            ),
+          ) +
+          field(
+            c.brandLogoUrl,
+            inp(
+              'brandLogoUrl',
+              brand.logoUrl,
+              'text',
+              'placeholder="' + esc(c.brandLogoPlaceholder) + '"',
+            ),
+          ) +
+          '<div class="brand-file-row">' +
+          field(c.brandLogoUpload, '<input id="brandLogoFile" type="file" accept="image/*">') +
+          btn(c.brandClearLogo, 'clearBrandLogo', '', 'ghost small') +
+          '</div>' +
+          field(
+            c.brandBgUrl,
+            inp(
+              'brandBgUrl',
+              brand.backgroundUrl,
+              'text',
+              'placeholder="' + esc(c.brandBgPlaceholder) + '"',
+            ),
+          ) +
+          '<div class="brand-file-row">' +
+          field(c.brandBgUpload, '<input id="brandBgFile" type="file" accept="image/*">') +
+          btn(c.brandClearBg, 'clearBrandBg', '', 'ghost small') +
+          '</div>' +
+          '<div class="form2">' +
+          field(
+            c.brandThemeMode,
+            sel('brandThemeMode', Object.entries(c.brandThemeModes), brand.themeMode),
+          ) +
+          field(
+            c.brandAccent,
+            sel('brandAccent', Object.entries(c.brandAccents), brand.accentPreset),
+          ) +
+          '</div>' +
+          actions(btn(c.brandSave, 'saveBrand'), btn(c.brandReset, 'resetBrand', '', 'ghost')),
       ) +
       '</div>'
     );
@@ -757,7 +1073,24 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           ui.asgn,
         ),
       ) +
-      (a ? field(c.prompt, area('prompt', ui.draft, 3)) + picker : empty(c.noAssignment)) +
+      (a
+        ? '<div class="assignment-brief"><div class="asgn-meta">' +
+          badge(c.dueAt + ' · ' + formatDueAt(a.dueAt), isPastDue(a.dueAt) ? 'warn' : 'neutral') +
+          (isPastDue(a.dueAt) ? badge(c.overdueNotice, 'warn') : '') +
+          '</div>' +
+          (a.requirements?.trim()
+            ? a.requirements.trim().length > 140
+              ? '<details class="asgn-brief-details"><summary>' +
+                esc(c.requirements) +
+                '</summary><p class="asgn-req">' +
+                esc(a.requirements.trim()) +
+                '</p></details>'
+              : '<p class="asgn-req">' + esc(a.requirements.trim()) + '</p>'
+            : '') +
+          '</div>' +
+          field(c.prompt, area('prompt', ui.draft, 3)) +
+          picker
+        : empty(c.noAssignment)) +
       '</div>' +
       (a
         ? '<div class="quote"><div class="quote-line"><div><small>' +
@@ -838,6 +1171,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         return budget();
       case 'members':
         return members();
+      case 'accounts':
+        return accountsPage();
+      case 'brand':
+        return brandPage();
       case 'ledger':
         return v.ledgerPage();
       case 'reviews': {
@@ -896,10 +1233,22 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           heading(c.tasks) +
           '<div class="task-feed">' +
           (records
-            .map(
-              (r) =>
+            .map((r) => {
+              const sp = data.items.find((item) => item.id === r.space);
+              const asgn = sp?.assignments.find((item) => item.id === r.assignmentId);
+              const subText = [
+                spaceTitle(r.space),
+                asgn?.title,
+                new Date(r.enqueuedAt).toLocaleString('zh-CN'),
+              ]
+                .filter(Boolean)
+                .join(' · ');
+              return (
                 '<article class="task-item"><div class="task-info">' +
-                v.textCell(r.id, spaceTitle(r.space)) +
+                v.textCell(r.id, subText) +
+                (r.prompt
+                  ? '<p class="task-prompt-excerpt">' + esc(r.prompt.slice(0, 120)) + '</p>'
+                  : '') +
                 badge(c.runStatus[r.status]) +
                 '</div><div class="task-side">' +
                 metrics([
@@ -907,8 +1256,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                   [c.settled, r.settledPoints],
                 ]) +
                 btn(c.details, 'task', r.id, 'ghost small') +
-                '</div></article>',
-            )
+                '</div></article>'
+              );
+            })
             .join('') || empty(c.emptyTasks)) +
           '</div>'
         );
@@ -923,10 +1273,17 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                   assets(r).map(
                     ({ asset, model }) =>
                       '<article class="worktile">' +
-                      (mediaKind(asset) === 'image' ? media(asset, model) : '') +
+                      (mediaKind(asset) === 'image' ? media(asset, modelName(model)) : '') +
                       '<div>' +
-                      v.textCell(model, spaceTitle(r.space)) +
-                      btn(c.preview, 'asset', asset.id, 'ghost small') +
+                      v.textCell(modelName(model), spaceTitle(r.space)) +
+                      actions(
+                        btn(c.preview, 'asset', asset.id, 'ghost small'),
+                        '<a class="ghost small" href="' +
+                          esc(assetUrl(asset.id)) +
+                          '" download>' +
+                          esc(c.download) +
+                          '</a>',
+                      ) +
                       '</div></article>',
                   ),
                 )
@@ -956,5 +1313,16 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         );
     }
   }
-  return { v, page, s, assignment, records, works, area, spaceSelect };
+  return {
+    v,
+    page,
+    s,
+    assignment,
+    records,
+    works,
+    area,
+    spaceSelect,
+    classProgressRows,
+    accountsTable,
+  };
 }

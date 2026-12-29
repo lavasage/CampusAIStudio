@@ -92,6 +92,8 @@ const data: CampusData = {
   items: [space],
   ledger: [],
   teachers: [],
+  accounts: [],
+  accountsUnavailable: false,
   terms: [],
   semesterId: 'term',
   budget,

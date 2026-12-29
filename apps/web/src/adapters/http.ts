@@ -43,7 +43,11 @@ export async function api<T>(
   });
   if (!response.ok) {
     const error = ApiErrorSchema.safeParse(await response.json().catch(() => null));
-    throw new RequestError(response.status, error.data?.code ?? 'REQUEST_FAILED');
+    const fallbackCode =
+      response.status === 404 || response.status === 405 || response.status === 501
+        ? 'ENDPOINT_NOT_READY'
+        : 'REQUEST_FAILED';
+    throw new RequestError(response.status, error.data?.code ?? fallbackCode);
   }
   if (response.status !== (options.status ?? 200))
     throw new RequestError(response.status, 'INVALID_RESPONSE');

@@ -6,7 +6,6 @@ import {
   IdResultSchema,
   ExitResultSchema,
   RosterResultSchema,
-  PublishAssignmentSchema,
   InterventionSchema,
   MemberChangeSchema,
   AllocationSchema,
@@ -37,6 +36,30 @@ import {
   type Draft,
   type Space,
 } from './campus-data.js';
+import {
+  CreateAccountSchema,
+  ExtendedPublishAssignmentSchema,
+  RenameSpaceSchema,
+  UpdateAccountStatusSchema,
+  UpdateAssignmentSchema,
+  formatDueAt,
+  fromDatetimeLocalValue,
+  isPastDue,
+  toDatetimeLocalValue,
+} from './contracts.js';
+import { validateRosterCsv } from './roster.js';
+import {
+  BRAND_CHANGE_EVENT,
+  MAX_BG_DATA_LENGTH,
+  MAX_LOGO_DATA_LENGTH,
+  applyBrandVisuals,
+  loadBrandConfig,
+  resetBrandConfig,
+  resolveBrandTitle,
+  saveBrandConfig,
+  type BrandAccentPreset,
+  type BrandThemeMode,
+} from '../brand.js';
 import { canvasControls } from './canvas.js';
 import {
   initialUI,
@@ -73,15 +96,25 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   const polls = new Map<string, ReturnType<typeof setTimeout>>();
   const pausedPolls = new Set<string>();
   let formAction: (() => Promise<void>) | undefined;
+  let rosterImportSpace: Space | undefined;
   const contextKey = () => JSON.stringify([state.k, state.asgn]);
   const val = (id: string) => $<HTMLInputElement>(id)?.value ?? '';
   const checked = (id: string) => $<HTMLInputElement>(id)?.checked ?? false;
   const button = (label: string, a: string) =>
     '<button class="btn" type="button" data-a="' + a + '">' + esc(label) + '</button>';
+  const retryCard = () =>
+    '<section class="card load-error"><h2>' +
+    esc(c.loadFailedTitle) +
+    '</h2><p class="muted">' +
+    esc(c.loadFailedBody) +
+    '</p><div class="actions">' +
+    button(c.retryLoad, 'refresh') +
+    '</div></section>';
   const message = (s: string, err = false) => {
     if (signal.aborted) return;
     const node = dialog.open ? ($('form-status') ?? $('toast')) : $('toast');
     node.textContent = s;
+    node.dataset.tone = err ? 'error' : 'ok';
     node.setAttribute('role', err ? 'alert' : 'status');
   };
   function failure(error: unknown) {
@@ -93,6 +126,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       callbacks.expired();
       return;
     }
+    if (error instanceof Error && error.message === 'INVALID_DUE_AT') {
+      message(COPY.errors.api.INVALID_DUE_AT, true);
+      return;
+    }
     message(errorText(error), true);
   }
   $('identity').textContent = [...new Set([user.displayName, user.account, COPY.roles[role]])].join(
@@ -100,8 +137,32 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   );
   $('tenant').textContent = '';
   $('tenant').hidden = true;
-  root.querySelector('.brand-text strong')!.textContent = user.tenantName;
-  root.querySelector('.brand-text span')!.textContent = COPY.brand.product;
+  function syncBrandChrome() {
+    const brand = loadBrandConfig();
+    const schoolTitle = brand.schoolName || user.tenantName;
+    const productTitle = brand.productName || COPY.brand.product;
+    root.querySelector('.brand-text strong')!.textContent = schoolTitle;
+    root.querySelector('.brand-text span')!.textContent = productTitle;
+    const mark = root.querySelector<HTMLElement>('.brand-mark');
+    if (mark) {
+      if (brand.logoUrl) {
+        mark.classList.add('custom');
+        mark.innerHTML =
+          '<img class="brand-custom-logo" src="' +
+          esc(brand.logoUrl) +
+          '" alt="' +
+          esc(schoolTitle) +
+          '">';
+      } else {
+        mark.classList.remove('custom');
+        mark.innerHTML = '<i></i><i></i><i></i>';
+      }
+    }
+    applyBrandVisuals(brand);
+    document.title = resolveBrandTitle(brand);
+  }
+  syncBrandChrome();
+  window.addEventListener(BRAND_CHANGE_EVENT, syncBrandChrome, { signal });
   root.querySelector('[data-a="logout"]')!.textContent = COPY.login.session.logout;
   const refreshButton = document.createElement('button');
   refreshButton.className = 'helpbtn';
@@ -140,9 +201,11 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       home: 'home',
       spaces: 'space',
       members: 'people',
+      accounts: 'people',
       wallet: 'wallet',
       handover: 'people',
       ledger: 'ledger',
+      brand: 'gallery',
       reviews: 'gallery',
       studio: 'studio',
       tasks: 'task',
@@ -205,6 +268,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     if (k) draftFor(k, a);
     state.page = page;
     state.query = '';
+    state.studentFilter = '';
     state.filter = 'all';
     state.filterEvent = state.filterActor = state.filterSpace = 'all';
     state.ledgerSort = 'time_desc';
@@ -213,6 +277,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     main.focus({ preventScroll: true });
   }
   function modal(title: string, html: string, save?: () => Promise<void>) {
+    rosterImportSpace = undefined;
     formAction = save;
     $('dlgtitle').textContent = title;
     $('dlgbody').innerHTML =
@@ -233,15 +298,15 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     keys.confirmed(path, body);
     return result;
   }
-  async function saved(path: string, body?: unknown) {
+  async function saved(path: string, body?: unknown, successText = c.saved) {
     await write(path, body);
     dialog.close();
-    message(c.saved);
+    message(successText);
     try {
       await refresh();
     } catch (error) {
       if (signal.aborted) return;
-      main.innerHTML = button(c.retryLoad, 'refresh');
+      main.innerHTML = retryCard();
       if (error instanceof RequestError && error.status === 401) failure(error);
       else message(c.savedRefreshFailed, true);
     }
@@ -293,6 +358,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       },
     );
   }
+  function openRenameSpace(s: Space) {
+    modal(
+      c.renameSpace,
+      input('renameSpaceName', c.newSpaceName, 'text', s.name, 'maxlength="200"'),
+      async () => {
+        const body = RenameSpaceSchema.parse({ name: val('renameSpaceName') });
+        await saved(spacePath(s) + '/rename', body, c.renamed);
+      },
+    );
+  }
   function openPublish(s: Space) {
     const { v } = view;
     const models = MODEL_CATALOG.map(
@@ -307,7 +382,17 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     ).join('');
     modal(
       c.publish,
-      input('title', c.title) +
+      input('title', c.title, 'text', '', 'maxlength="200"') +
+        v.field(
+          c.requirements,
+          '<textarea id="requirements" rows="4" maxlength="4000" placeholder="' +
+            esc(c.requirementsPlaceholder) +
+            '"></textarea>',
+        ) +
+        v.field(c.dueAt, v.inp('dueAt', '', 'datetime-local')) +
+        '<p class="field-hint">' +
+        esc(c.dueAtHint) +
+        '</p>' +
         v.field(c.billing, v.sel('billing', options(c.mode), 'PER_STEP')) +
         '<label class="check-option"><input type="checkbox" id="classroom" checked>' +
         esc(c.classroom) +
@@ -320,17 +405,220 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         const allowedModelIds = Array.from(
           root.querySelectorAll<HTMLInputElement>('input[name=models]:checked'),
         ).map((el) => el.value);
+        const requirements = val('requirements').trim();
+        const dueAt = fromDatetimeLocalValue(val('dueAt'));
+        const payload = ExtendedPublishAssignmentSchema.parse({
+          title: val('title'),
+          billingUnit: val('billing'),
+          isClassroomMode: checked('classroom'),
+          allowedModelIds,
+          ...(requirements ? { requirements } : {}),
+          ...(dueAt ? { dueAt } : {}),
+        });
+        await saved(spacePath(s) + '/assignments', payload);
+      },
+    );
+  }
+  function openEditAssignment(s: Space, assignmentId: string) {
+    const a = s.assignments.find((item) => item.id === assignmentId);
+    if (!a) return;
+    const { v } = view;
+    modal(
+      c.editAssignment,
+      input('editTitle', c.title, 'text', a.title, 'maxlength="200"') +
+        v.field(
+          c.requirements,
+          '<textarea id="editRequirements" rows="5" maxlength="4000" placeholder="' +
+            esc(c.requirementsPlaceholder) +
+            '">' +
+            esc(a.requirements ?? '') +
+            '</textarea>',
+        ) +
+        '<div class="due-row">' +
+        v.field(c.dueAt, v.inp('editDueAt', toDatetimeLocalValue(a.dueAt), 'datetime-local')) +
+        v.btn(c.clearDueAt, 'clearDueAt', '', 'ghost small') +
+        '</div>' +
+        '<p class="field-hint">' +
+        esc(c.dueAtHint) +
+        '</p>' +
+        '<label class="check-option"><input type="checkbox" id="editOpen" ' +
+        (a.isOpen ? 'checked' : '') +
+        '>' +
+        esc(c.assignmentOpenToggle) +
+        '</label>',
+      async () => {
+        const body = UpdateAssignmentSchema.parse({
+          title: val('editTitle'),
+          requirements: val('editRequirements'),
+          dueAt: fromDatetimeLocalValue(val('editDueAt')),
+          isOpen: checked('editOpen'),
+        });
         await saved(
-          spacePath(s) + '/assignments',
-          PublishAssignmentSchema.parse({
-            title: val('title'),
-            billingUnit: val('billing'),
-            isClassroomMode: checked('classroom'),
-            allowedModelIds,
-          }),
+          spacePath(s) + '/assignments/' + segment(a.id) + '/update',
+          body,
+          c.assignmentUpdated,
         );
       },
     );
+  }
+  function openViewAssignment(s: Space, assignmentId: string) {
+    const a = s.assignments.find((item) => item.id === assignmentId);
+    if (!a) return;
+    const { v } = view;
+    const modelNames = a.allowedModelIds
+      .map((id) => MODEL_CATALOG.find((m) => m.id === id)?.name ?? id)
+      .join(' · ');
+    const overdue = a.isOpen && isPastDue(a.dueAt);
+    modal(
+      a.title,
+      v.row(c.status, a.isOpen ? c.open : c.closed) +
+        v.row(c.billing, c.mode[a.billingUnit]) +
+        v.row(c.dueAt, formatDueAt(a.dueAt) + (overdue ? ' · ' + c.overdueNotice : '')) +
+        v.row(c.assignedModels, modelNames || c.unspecified) +
+        '<div class="asgn-detail-req"><strong>' +
+        esc(c.requirements) +
+        '</strong><p class="asgn-req">' +
+        esc(a.requirements?.trim() || c.noRequirements) +
+        '</p></div>',
+    );
+  }
+  function renderRosterPreview(space: Space) {
+    const preview = $('roster-preview');
+    if (!preview) return;
+    const raw = val('csv');
+    if (!raw.trim()) {
+      preview.innerHTML = '';
+      return;
+    }
+    const existing = new Set(
+      (space.view.members ?? [])
+        .map((m) => m.studentNumber)
+        .filter((num): num is string => Boolean(num)),
+    );
+    const result = validateRosterCsv(raw, existing);
+    if (!result.errors.length) {
+      preview.innerHTML =
+        '<p class="roster-ok">' +
+        esc(formatCopy(c.rosterValidCount, { count: result.rows.length })) +
+        '</p>';
+      return;
+    }
+    const maxVisible = 10;
+    const shown = result.errors
+      .slice(0, maxVisible)
+      .map((err) => '<li>' + esc(err.message) + '</li>')
+      .join('');
+    const overflow =
+      result.errors.length > maxVisible
+        ? '<p class="muted">' +
+          esc(formatCopy(c.rosterMoreErrors, { count: result.errors.length - maxVisible })) +
+          '</p>'
+        : '';
+    preview.innerHTML =
+      '<div class="roster-errors" role="alert"><strong>' +
+      esc(formatCopy(c.rosterErrorCount, { count: result.errors.length })) +
+      '</strong><ul>' +
+      shown +
+      '</ul>' +
+      overflow +
+      '</div>';
+  }
+  function openCreateAccount() {
+    const { v } = view;
+    modal(
+      c.createAccount,
+      input('accountName', c.accountName, 'text', '', 'maxlength="128" autocomplete="off"') +
+        input(
+          'accountDisplayName',
+          c.accountDisplayName,
+          'text',
+          '',
+          'maxlength="128" autocomplete="off"',
+        ) +
+        v.field(
+          c.accountRole,
+          v.sel(
+            'accountRole',
+            [
+              ['STUDENT', COPY.roles.STUDENT],
+              ['TEACHER', COPY.roles.TEACHER],
+              ['TA', COPY.roles.TA],
+            ],
+            'STUDENT',
+          ),
+        ) +
+        input(
+          'accountPassword',
+          c.accountPassword,
+          'password',
+          '',
+          'minlength="12" maxlength="1024" autocomplete="new-password"',
+        ) +
+        input(
+          'accountPasswordConfirm',
+          c.accountPasswordConfirm,
+          'password',
+          '',
+          'minlength="12" maxlength="1024" autocomplete="new-password"',
+        ),
+      async () => {
+        const password = val('accountPassword');
+        if (password.length < 12) {
+          message(c.passwordTooShort, true);
+          return;
+        }
+        if (password !== val('accountPasswordConfirm')) {
+          message(c.passwordMismatch, true);
+          return;
+        }
+        const body = CreateAccountSchema.parse({
+          account: val('accountName'),
+          displayName: val('accountDisplayName'),
+          role: val('accountRole'),
+          password,
+        });
+        await saved('/accounts', body, c.accountCreated);
+      },
+    );
+  }
+  function openToggleAccount(userId: string) {
+    const target = data.accounts.find((a) => a.id === userId);
+    if (!target || target.id === user.userId) return;
+    const nextDisabled = target.status === 'ACTIVE';
+    modal(
+      nextDisabled ? c.disableAccount : c.enableAccount,
+      view.v.row(target.displayName, target.account + ' · ' + COPY.roles[target.role]) +
+        '<p class="field-hint">' +
+        esc(nextDisabled ? c.disableAccountHint : c.enableAccountHint) +
+        '</p>' +
+        textField('accountReason', c.accountReason),
+      async () => {
+        const body = UpdateAccountStatusSchema.parse({
+          disabled: nextDisabled,
+          reason: val('accountReason'),
+        });
+        await saved('/accounts/' + segment(target.id) + '/status', body, c.accountStatusUpdated);
+      },
+    );
+  }
+  function readImageAsDataUrl(file: File, maxDataLength: number): Promise<string> {
+    if (!file.type.startsWith('image/')) {
+      return Promise.reject(new Error(c.brandFileInvalid));
+    }
+    const maxBytes = Math.floor((maxDataLength * 3) / 4);
+    if (file.size > maxBytes) {
+      return Promise.reject(new Error(c.brandFileTooLarge));
+    }
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const out = typeof reader.result === 'string' ? reader.result : '';
+        if (!out || out.length > maxDataLength) reject(new Error(c.brandFileTooLarge));
+        else resolve(out);
+      };
+      reader.onerror = () => reject(new Error(c.brandFileInvalid));
+      reader.readAsDataURL(file);
+    });
   }
   function openAdjustment(s: Space, id: string) {
     const admin = role === 'SCHOOL_ADMIN',
@@ -365,8 +653,20 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     modal(
       c.import,
       view.v.field(c.rosterFile, '<input id="rosterFile" type="file" accept=".csv,text/csv">') +
-        textField('csv', c.csvHint),
+        textField('csv', c.csvHint) +
+        '<div id="roster-preview" aria-live="polite"></div>',
       async () => {
+        const existing = new Set(
+          (s.view.members ?? [])
+            .map((m) => m.studentNumber)
+            .filter((num): num is string => Boolean(num)),
+        );
+        const check = validateRosterCsv(val('csv'), existing);
+        renderRosterPreview(s);
+        if (check.errors.length) {
+          message(c.rosterFixErrors, true);
+          return;
+        }
         const path = spacePath(s) + '/roster/import',
           body = { csv: val('csv') };
         const { imported } = await api(path, RosterResultSchema, {
@@ -380,6 +680,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         await refresh();
       },
     );
+    rosterImportSpace = s;
   }
   function openReview(id: string) {
     const s = data.items.find((s) => s.submissions.some((w) => w.id === id)),
@@ -553,11 +854,100 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'create':
         openCreate();
         return;
+      case 'renameSpace':
+        if (s && s.canManage) openRenameSpace(s);
+        return;
       case 'detailFunds':
         go('wallet', value);
         return;
       case 'publish':
         if (s) openPublish(s);
+        return;
+      case 'editAssignment':
+        if (s && s.canManage) openEditAssignment(s, value);
+        return;
+      case 'viewAssignment':
+        if (s) openViewAssignment(s, value);
+        return;
+      case 'clearDueAt': {
+        const inputEl = $<HTMLInputElement>('editDueAt');
+        if (inputEl) inputEl.value = '';
+        return;
+      }
+      case 'toggleAssignmentOpen':
+        if (s && s.canManage) {
+          const target = s.assignments.find((item) => item.id === value);
+          if (target) {
+            const body = UpdateAssignmentSchema.parse({
+              title: target.title,
+              requirements: target.requirements ?? '',
+              dueAt: target.dueAt ?? null,
+              isOpen: !target.isOpen,
+            });
+            await saved(
+              spacePath(s) + '/assignments/' + segment(target.id) + '/update',
+              body,
+              c.assignmentUpdated,
+            );
+          }
+        }
+        return;
+      case 'createAccount':
+        if (role === 'SCHOOL_ADMIN') openCreateAccount();
+        return;
+      case 'toggleAccount':
+        if (role === 'SCHOOL_ADMIN') openToggleAccount(value);
+        return;
+      case 'clearBrandLogo': {
+        const el = $<HTMLInputElement>('brandLogoUrl');
+        if (el) el.value = '';
+        return;
+      }
+      case 'clearBrandBg': {
+        const el = $<HTMLInputElement>('brandBgUrl');
+        if (el) el.value = '';
+        return;
+      }
+      case 'saveBrand':
+        if (role === 'SCHOOL_ADMIN') {
+          try {
+            const savedBrand = saveBrandConfig({
+              schoolName: val('brandSchoolName'),
+              productName: val('brandProductName'),
+              logoUrl: val('brandLogoUrl'),
+              backgroundUrl: val('brandBgUrl'),
+              themeMode: val('brandThemeMode') as BrandThemeMode,
+              accentPreset: val('brandAccent') as BrandAccentPreset,
+            });
+            if (savedBrand.themeMode === 'light' || savedBrand.themeMode === 'dark') {
+              document.documentElement.dataset.theme = savedBrand.themeMode;
+              try {
+                localStorage.setItem('campus_theme', savedBrand.themeMode);
+              } catch {
+                /* private browsing */
+              }
+            }
+            syncBrandChrome();
+            render();
+            message(c.brandSaved);
+          } catch (err) {
+            message(err instanceof Error ? err.message : c.brandInvalidUrl, true);
+          }
+        }
+        return;
+      case 'resetBrand':
+        if (role === 'SCHOOL_ADMIN') {
+          resetBrandConfig();
+          document.documentElement.dataset.theme = 'light';
+          try {
+            localStorage.setItem('campus_theme', 'light');
+          } catch {
+            /* private browsing */
+          }
+          syncBrandChrome();
+          render();
+          message(c.brandResetDone);
+        }
         return;
       case 'editCap':
         if (s) openAdjustment(s, value);
@@ -753,11 +1143,23 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     if (busy) return;
     busy = true;
     root.setAttribute('aria-busy', 'true');
+    const submitBtn = dialog.open
+      ? dialog.querySelector<HTMLButtonElement>('#workspace-form button[type="submit"]')
+      : null;
+    const prevSubmitLabel = submitBtn?.textContent ?? '';
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = c.saving;
+    }
     try {
       await fn();
     } catch (e) {
       failure(e);
     } finally {
+      if (submitBtn && submitBtn.isConnected) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevSubmitLabel || c.save;
+      }
       busy = false;
       root.removeAttribute('aria-busy');
       if (pendingPage && !signal.aborted) {
@@ -810,6 +1212,24 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         for (const id of ['ledgerResults', 'ledgerCount'])
           $(id).replaceChildren(...wrapper.querySelector('#' + id)!.childNodes);
       }
+      if (el.id === 'studentFilter' && state.page === 'detail' && view?.s) {
+        state.studentFilter = el.value;
+        const next = presentation(user, state, data);
+        const target = $('classProgressList');
+        if (target && next.s) target.innerHTML = next.classProgressRows(next.s);
+      }
+      if (el.id === 'accountSearch' && state.page === 'accounts') {
+        state.accountQuery = el.value;
+        const next = presentation(user, state, data);
+        const tableState = next.accountsTable();
+        const wrap = $('accountsTableWrap');
+        const count = $('accountsCount');
+        if (wrap) wrap.innerHTML = tableState.html;
+        if (count) count.textContent = String(tableState.count);
+      }
+      if (el.id === 'csv' && dialog.open && rosterImportSpace) {
+        renderRosterPreview(rosterImportSpace);
+      }
     },
     { signal },
   );
@@ -831,6 +1251,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             break;
           case 'filter':
           case 'monitor':
+          case 'accountRoleFilter':
+          case 'accountStatusFilter':
           case 'filterSpace':
           case 'filterActor':
           case 'filterEvent':
@@ -843,6 +1265,35 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             if (file) {
               if (file.size > 128000) throw new RequestError(400, 'INVALID_ROSTER');
               $<HTMLTextAreaElement>('csv').value = await file.text();
+              if (rosterImportSpace) renderRosterPreview(rosterImportSpace);
+            }
+            return;
+          }
+          case 'brandLogoFile': {
+            const file = el.files?.[0];
+            if (file) {
+              try {
+                $<HTMLInputElement>('brandLogoUrl').value = await readImageAsDataUrl(
+                  file,
+                  MAX_LOGO_DATA_LENGTH,
+                );
+              } catch (err) {
+                message(err instanceof Error ? err.message : c.brandFileInvalid, true);
+              }
+            }
+            return;
+          }
+          case 'brandBgFile': {
+            const file = el.files?.[0];
+            if (file) {
+              try {
+                $<HTMLInputElement>('brandBgUrl').value = await readImageAsDataUrl(
+                  file,
+                  MAX_BG_DATA_LENGTH,
+                );
+              } catch (err) {
+                message(err instanceof Error ? err.message : c.brandFileInvalid, true);
+              }
             }
             return;
           }
@@ -867,7 +1318,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   main.innerHTML = '<p class="empty" role="status">' + esc(c.loading) + '</p>';
   void refresh().catch((e) => {
     if (signal.aborted) return;
-    main.innerHTML = button(c.retryLoad, 'refresh');
+    main.innerHTML = retryCard();
     failure(e);
   });
   return abort;

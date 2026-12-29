@@ -3,7 +3,6 @@ import {
   MODEL_CATALOG,
   SpaceListSchema,
   SpaceViewSchema,
-  AssignmentViewSchema,
   SubmissionViewSchema,
   SemesterListSchema,
   SemesterViewSchema,
@@ -16,7 +15,25 @@ import {
   sumPoints,
   type SessionUser,
 } from '@campus-ai/shared';
-import { api, segment } from './http.js';
+import { api, RequestError, segment } from './http.js';
+import { AccountListSchema, ExtendedAssignmentViewSchema, type AccountItem } from './contracts.js';
+
+async function loadAccounts(
+  signal: AbortSignal,
+): Promise<{ accounts: AccountItem[]; accountsUnavailable: boolean }> {
+  try {
+    const accounts = await api('/accounts', AccountListSchema, { signal });
+    return { accounts, accountsUnavailable: false };
+  } catch (error) {
+    if (
+      error instanceof RequestError &&
+      (error.status === 404 || error.status === 405 || error.status === 501)
+    ) {
+      return { accounts: [], accountsUnavailable: true };
+    }
+    throw error;
+  }
+}
 
 export async function loadCampus(user: SessionUser, signal: AbortSignal, termId = '') {
   const admin = user.role === 'SCHOOL_ADMIN',
@@ -24,11 +41,14 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
     ta = user.role === 'TA';
   const get = <T>(path: string, schema: { parse: (v: unknown) => T }) =>
     api(path, schema, { signal });
-  const [spaces, terms, ledger, teachers] = await Promise.all([
+  const [spaces, terms, ledger, teachers, accountState] = await Promise.all([
     get('/spaces', SpaceListSchema),
     admin || teacher ? get('/semesters', SemesterListSchema) : [],
     ta ? [] : get('/ledger', LedgerRowsSchema),
     admin ? get('/teachers', TeacherOptionsSchema) : [],
+    admin
+      ? loadAccounts(signal)
+      : Promise.resolve({ accounts: [] as AccountItem[], accountsUnavailable: false }),
   ]);
   const semesterId = terms.find((t) => t.id === termId)?.id ?? terms[0]?.id ?? '';
   const [budget, items] = await Promise.all([
@@ -40,7 +60,7 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
           const path = '/spaces/' + segment(s.id);
           const [view, assignments, runs, submissions, supplements, roster] = await Promise.all([
             get(path, SpaceViewSchema),
-            get(path + '/assignments', AssignmentViewSchema.array()),
+            get(path + '/assignments', ExtendedAssignmentViewSchema.array()),
             teacher || user.role === 'STUDENT' ? get(path + '/runs', CampusRunSchema.array()) : [],
             teacher || user.role === 'STUDENT'
               ? get(path + '/submissions', SubmissionViewSchema.array())
@@ -52,7 +72,16 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
         }),
     ),
   ]);
-  return { items, terms, budget, semesterId, ledger, teachers };
+  return {
+    items,
+    terms,
+    budget,
+    semesterId,
+    ledger,
+    teachers,
+    accounts: accountState.accounts,
+    accountsUnavailable: accountState.accountsUnavailable,
+  };
 }
 export type CampusData = Awaited<ReturnType<typeof loadCampus>>;
 export type Space = CampusData['items'][number];
