@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Queue } from 'bullmq';
 import type { PatrolStatus, SessionUser } from '@campus-ai/shared';
-import { denied } from '../auth-edu/session.js';
+import { ApiError, denied } from '../auth-edu/session.js';
 
 export const patrolQueueName = 'campus-ai-timeout-patrol';
 export function redisOptions(url: string) {
@@ -48,22 +48,23 @@ export function manualPatrolQueue(env = process.env) {
       return { id };
     },
     async status(actor: SessionUser, id: string): Promise<PatrolStatus> {
-      const job = await getQueue().getJob(id);
-      if (!job || job.data.tenantId !== actor.tenantId) denied();
+      async function ownedJob() {
+        const job = await getQueue().getJob(id);
+        if (!job || job.data.tenantId !== actor.tenantId) denied();
+        return job;
+      }
+      const job = await ownedJob();
       const state = await job.getState();
+      if (state === 'completed') {
+        // getState reads Redis again. A job can finish after the first snapshot.
+        const result = job.returnvalue ?? (await ownedJob()).returnvalue;
+        if (!result) throw new ApiError(503, 'REQUEST_FAILED');
+        return { id, status: result.acquired ? 'COMPLETED' : 'BUSY', checked: result.checked };
+      }
       return {
         id,
-        status:
-          state === 'completed'
-            ? job.returnvalue?.acquired
-              ? 'COMPLETED'
-              : 'BUSY'
-            : state === 'failed'
-              ? 'FAILED'
-              : state === 'active'
-                ? 'RUNNING'
-                : 'QUEUED',
-        checked: job.returnvalue?.checked ?? 0,
+        status: state === 'failed' ? 'FAILED' : state === 'active' ? 'RUNNING' : 'QUEUED',
+        checked: 0,
       };
     },
     async close() {
