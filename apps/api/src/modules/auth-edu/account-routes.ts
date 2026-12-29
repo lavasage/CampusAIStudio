@@ -11,6 +11,7 @@ import {
   LoginResponseSchema,
   LoginCodeSchema,
 } from '@campus-ai/shared';
+import { registerAppeals } from '../appeals/routes.js';
 import { configuredTenant, requireContact, ApiError } from './auth-security.js';
 import { verificationConfig, challenge } from './verification.js';
 import {
@@ -23,6 +24,7 @@ import {
 import { requireSession, sessionCookie } from './session.js';
 
 export async function registerAccountRoutes(instance: FastifyInstance, db: PrismaClient) {
+  registerAppeals(instance, db);
   const code = configuredTenant();
   if (!code) return; // Multi-tenant legacy fixtures do not expose self-service registration.
   const tenant = await db.tenant.findUnique({ where: { code }, select: { id: true, name: true } });
