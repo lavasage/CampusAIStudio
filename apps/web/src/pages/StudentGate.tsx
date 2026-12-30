@@ -1,3 +1,4 @@
+import { BrandLockup } from '../components/BrandLockup.js';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { COPY, formatCopy, type SessionUser } from '@campus-ai/shared';
 import type { BrandConfig } from '../brand.js';
@@ -19,7 +20,6 @@ const STUDENT_NUMBER_RE = /^[A-Za-z0-9_-]{2,24}$/;
 export function StudentGate({
   user,
   brand,
-  defaultLogo,
   identity,
   refreshing,
   themeNext,
@@ -31,7 +31,6 @@ export function StudentGate({
 }: {
   user: SessionUser;
   brand: BrandConfig;
-  defaultLogo: string;
   identity: StudentIdentityView;
   refreshing: boolean;
   themeNext: 'light' | 'dark';
@@ -172,20 +171,7 @@ export function StudentGate({
     <div className="student-gate">
       <header className="gate-bar">
         <div className="gate-brand">
-          {brand.logoUrl ? (
-            <img
-              className="gate-logo"
-              src={brand.logoUrl}
-              alt={brand.schoolName || user.tenantName}
-              height="30"
-            />
-          ) : (
-            <span className="brand-emblem" aria-hidden="true" data-default-logo={defaultLogo}>
-              <i />
-              <i />
-              <i />
-            </span>
-          )}
+          <BrandLockup logoUrl={brand.logoUrl} className="gate-logo" />
           <div className="gate-brand-text">
             <strong>{brand.schoolName || user.tenantName}</strong>
             <span>{brand.productName || COPY.brand.product}</span>

@@ -1,3 +1,4 @@
+import { zoomLevel } from '../features/studio/studioGraphModel.js';
 export function canvasControls(root: HTMLElement, signal: AbortSignal) {
   let zoom = 1,
     x = 0,
@@ -12,15 +13,11 @@ export function canvasControls(root: HTMLElement, signal: AbortSignal) {
     const out = root.querySelector('#zoomLabel');
     if (out) out.textContent = Math.round(zoom * 100) + '%';
   }
-  function fit() {
+  function fit(reset = false) {
     const b = board(),
       flow = b?.querySelector<HTMLElement>('.node-flow');
     if (!b || !flow?.offsetWidth) return;
-    zoom = Math.min(
-      1,
-      (b.clientWidth - 16) / flow.offsetWidth,
-      (b.clientHeight - 8) / flow.offsetHeight,
-    );
+    zoom = reset ? 1 : fitScale(b, flow);
     x = (b.clientWidth - flow.offsetWidth * zoom) / 2;
     y = (b.clientHeight - flow.offsetHeight * zoom) / 2;
     draw();
@@ -30,7 +27,7 @@ export function canvasControls(root: HTMLElement, signal: AbortSignal) {
     px = Number(board()?.clientWidth) / 2,
     py = Number(board()?.clientHeight) / 2,
   ) {
-    const next = Math.min(2, Math.max(0.3, zoom * factor));
+    const next = zoomLevel(zoom * factor);
     x = px - ((px - x) * next) / zoom;
     y = py - ((py - y) * next) / zoom;
     zoom = next;
@@ -86,5 +83,29 @@ export function canvasControls(root: HTMLElement, signal: AbortSignal) {
     },
     { signal },
   );
+  bindViewport(root, signal, fit);
   return { fit, draw, scale };
+}
+
+function bindViewport(root: HTMLElement, signal: AbortSignal, fit: (reset?: boolean) => void) {
+  root.addEventListener(
+    'click',
+    (event) => {
+      if ((event.target as Element).closest('[data-zoom-reset]')) fit(true);
+    },
+    { signal },
+  );
+  const observer = new ResizeObserver(() => {
+    if (root.querySelector('.canvas-board')) fit();
+  });
+  observer.observe(root);
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+}
+
+function fitScale(board: HTMLElement, flow: HTMLElement) {
+  return Math.min(
+    1,
+    (board.clientWidth - 16) / flow.offsetWidth,
+    (board.clientHeight - 8) / flow.offsetHeight,
+  );
 }

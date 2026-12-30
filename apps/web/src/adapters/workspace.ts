@@ -1,3 +1,4 @@
+import { syncState } from '../features/studio/studioGraphModel.js';
 import {
   COPY,
   formatCopy,
@@ -98,6 +99,8 @@ import {
 } from './prototype-views.js';
 
 export interface WorkspacePortalHosts {
+  mark: HTMLElement | null;
+  studio: { host: HTMLElement; draft: Draft; task: string; draw: () => void } | null;
   account: HTMLElement | null;
   claims: HTMLElement | null;
   invites: HTMLElement | null;
@@ -123,6 +126,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     { signal } = controller;
   const abort = () => controller.abort();
   root.innerHTML = shell;
+  const mark = root.querySelector<HTMLElement>('.brand-mark')!;
+  mark.replaceChildren();
+  mark.removeAttribute('aria-hidden');
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>('#' + id)!;
   const dialog = $<HTMLDialogElement>('dlg'),
     main = $('main');
@@ -240,21 +246,6 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const productTitle = brand.productName || COPY.brand.product;
     root.querySelector('.brand-text strong')!.textContent = schoolTitle;
     root.querySelector('.brand-text span')!.textContent = productTitle;
-    const mark = root.querySelector<HTMLElement>('.brand-mark');
-    if (mark) {
-      if (brand.logoUrl) {
-        mark.classList.add('custom');
-        mark.innerHTML =
-          '<img class="brand-custom-logo" src="' +
-          esc(brand.logoUrl) +
-          '" alt="' +
-          esc(schoolTitle) +
-          '">';
-      } else {
-        mark.classList.remove('custom');
-        mark.innerHTML = '<i></i><i></i><i></i>';
-      }
-    }
     applyBrandVisuals(brand);
     document.title = resolveBrandTitle(brand);
   }
@@ -326,6 +317,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         esc(denied ? errorText(e.error) : read ? labels.readFailed : labels.saveError) +
         button(read ? labels.retryRead : labels.retrySave, 'retryDraft');
     } else if (e?.volatile && e.pending) html = esc(labels.volatile);
+    notice.dataset.sync = html ? 'attention' : syncState(e);
     notice.hidden = !html;
     notice.dataset.tone = e?.conflict || e?.error ? 'error' : 'info';
     notice.setAttribute('role', notice.dataset.tone === 'error' ? 'alert' : 'status');
@@ -469,7 +461,12 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       appeals.id = 'billing-appeals';
       main.prepend(appeals);
     }
+    const studioHost = main.querySelector<HTMLElement>('#studio-graph');
     callbacks.onPortalHosts?.({
+      mark,
+      studio: studioHost
+        ? { host: studioHost, draft: state, task: state.asgn, draw: fit ? canvas.fit : canvas.draw }
+        : null,
       appeals,
       spaces: data.items,
       account:
@@ -511,8 +508,6 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         });
         showDraftNotice();
       }
-      if (fit) canvas.fit();
-      else canvas.draw();
     }
     syncSelectors();
   }

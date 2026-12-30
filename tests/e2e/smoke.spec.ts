@@ -94,7 +94,7 @@ test('covers the viewport and arranges the role matrix and form in both themes',
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport!.width);
   await expect(page.getByRole('button', { name: copy.login.submit, exact: true })).toHaveCSS(
     'background-color',
-    'rgb(29, 78, 216)',
+    'rgb(197, 38, 32)',
   );
   await page.screenshot({ path: testInfo.outputPath('solid-login.png') });
   await page.evaluate(() =>

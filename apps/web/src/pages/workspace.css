@@ -1,5 +1,5 @@
 .campus-workspace .hero.grid-blank {
-  background-color: #222f46;
+  background-color: #201b17;
   background-image:
     linear-gradient(90deg, #ffffff0a 1px, transparent 1px),
     linear-gradient(#ffffff0a 1px, transparent 1px);
@@ -459,27 +459,27 @@ html[data-theme='dark'] .campus-workspace .meter-panel.hard {
   cursor: progress;
 }
 
-/* Default Bright Academic Light Accent (Admin & Teaching) + Dark Creative Studio */
+/* Teaching workspace */
 html[data-theme='light'] .campus-workspace {
-  --shell: #f4f6fa;
-  --stage: #ffffff;
+  --shell: #f7f5f2;
+  --stage: #f7f5f2;
   --surface: #ffffff;
-  --elev: #f7f9fc;
-  --ink: #132238;
-  --secondary: #33455f;
-  --muted: #5a6b84;
-  --line: #dbe3ee;
-  --soft: #e9eff6;
-  --red: #1d4ed8;
-  --red-ink: #1e40af;
-  --red-wash: #eff6ff;
+  --elev: #f7f5f2;
+  --ink: #201b17;
+  --secondary: #443b35;
+  --muted: #666d70;
+  --line: #d6d4d0;
+  --soft: #eae6e1;
+  --red: #c52620;
+  --red-ink: #c52620;
+  --red-wash: #fcecea;
 }
 html[data-theme='light'] .campus-workspace #nav button.on {
   background: linear-gradient(0deg, var(--red-wash), transparent);
 }
 html[data-theme='light'] .campus-workspace .btn {
   border-color: var(--red);
-  box-shadow: 0 1px 2px rgba(29, 78, 216, 0.22);
+  box-shadow: 0 1px 2px rgba(197, 38, 32, 0.22);
 }
 html[data-theme='light'] .campus-workspace .avatar,
 html[data-theme='light'] .campus-workspace .member-id .avatar {
@@ -502,16 +502,16 @@ html[data-theme='light'] .campus-workspace .pbar-used {
 
 /* Preserve Dark Creative Studio Workspace even when Admin/Teaching defaults to Light */
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] {
-  --stage: #0f1115;
-  --surface: #14171f;
-  --elev: #1c2029;
-  --input: #11141a;
-  --ink: #f4f3f4;
-  --secondary: #c8cbd2;
-  --muted: #a1a7b3;
-  --faint: #777e8b;
-  --line: #30343e;
-  --soft: #252932;
+  --stage: #14110f;
+  --surface: #1c1815;
+  --elev: #26211d;
+  --input: #14110f;
+  --ink: #f4f1ec;
+  --secondary: #d7cec5;
+  --muted: #9da4a7;
+  --faint: #858d90;
+  --line: #342d27;
+  --soft: #26211d;
   --good: #83d9ae;
   --warn: #efc385;
   background: var(--stage);
@@ -521,8 +521,8 @@ html[data-theme='light'] .campus-workspace #main[data-page='studio'] {
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .ghost,
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .chip {
   color: var(--secondary);
-  background: #20242c;
-  border-color: #383d48;
+  background: #26211d;
+  border-color: #44382e;
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .ghost:not(:disabled):hover,
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .chip:not(:disabled):hover {
@@ -530,42 +530,51 @@ html[data-theme='light'] .campus-workspace #main[data-page='studio'] .chip:not(:
   color: #fff;
   border-color: #555c67;
 }
-html[data-theme='light'] .campus-workspace #main[data-page='studio'] .libtv-bar,
+html[data-theme='light']
+  .campus-workspace
+  #main[data-page='studio']
+  .studio-toolbar
+  > [role='group'],
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .model-tabs {
-  background: #111319;
+  background: #14110f;
   border-color: var(--line);
 }
-html[data-theme='light'] .campus-workspace #main[data-page='studio'] .libtv-bar button.on,
+html[data-theme='light']
+  .campus-workspace
+  #main[data-page='studio']
+  .studio-toolbar
+  > [role='group']
+  button.on,
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .model-tabs button.on,
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .shot-tabs button.on,
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .format-tabs button.on {
-  background: #30343d;
-  border-color: #414651;
+  background: #392c21;
+  border-color: #8e6a4a;
   color: #fff;
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .canvas-board {
-  background-color: #10131a;
-  background-image: radial-gradient(#4148548f 1px, transparent 1px);
+  background-color: #14110f;
+  background-image: radial-gradient(#8068518f 1px, transparent 1px);
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .node-card {
-  background: #20242c;
-  border-color: #383d48;
+  background: #26211d;
+  border-color: #44382e;
   color: var(--ink);
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .node-card.on {
   border-color: var(--red);
-  background: #1f283b;
+  background: #392c21;
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .node-link {
   background: #606772;
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .model-card {
-  background: #1b1f27;
-  border-color: #333844;
+  background: #26211d;
+  border-color: #44382e;
   color: var(--ink);
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .model-card.on {
-  background: #1e2a42;
+  background: #39211d;
   border-color: var(--red);
   color: #fff;
 }
@@ -574,24 +583,24 @@ html[data-theme='light'] .campus-workspace #main[data-page='studio'] .field sele
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .field textarea,
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .studio-context select {
   background: var(--input);
-  border-color: #3a3e49;
+  border-color: #44382e;
   color: var(--ink);
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .quote {
   border-top-color: var(--line);
-  background: linear-gradient(110deg, #1b2231, #151923 80%);
+  background: linear-gradient(110deg, #30261e, #1c1815 80%);
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .quote small,
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .quote strong {
   color: var(--ink);
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .wallet-chip {
-  background: #202c28;
-  border-color: #32453d;
+  background: #30261e;
+  border-color: #59422e;
   color: var(--secondary);
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .wallet-chip b {
-  color: #d2efd9;
+  color: #e2bb93;
 }
 html[data-theme='light'] .campus-workspace #main[data-page='studio'] .shot-item {
   background: var(--elev);
@@ -720,15 +729,15 @@ html[data-brand-custom-accent='1'] .campus-workspace {
   z-index: 5;
   max-height: 42vh;
   overflow: auto;
-  background: #1c2029;
-  color: #f9fafb;
+  background: var(--elev);
+  color: var(--ink);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
   padding: 12px;
-  border: 1px solid currentColor;
+  border: 1px solid var(--gold);
   border-radius: 10px;
 }
 .campus-workspace #draft-notice details {

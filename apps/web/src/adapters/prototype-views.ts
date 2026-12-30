@@ -1672,9 +1672,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           '</div>'
         : '') +
       '</section></aside>';
-    const tools = v.workspaceTools(s.id, a),
-      img = price.steps.find((x) => x.modelId === d.imgModel),
-      im = img ? effectiveModelUnitPoints(img.modelId, policy) : 0;
+    const tools = v.workspaceTools(s.id, a);
     const previewNode = s.runs
       .filter((r) => r.assignmentId === ui.asgn)
       .flatMap((r) => r.nodes)
@@ -1703,8 +1701,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       v.studioToolbar(s.id) +
       '<div class="studio-grid"><div class="studio-work">' +
       (tools ? '<div class="mode-tools">' + tools + '</div>' : '') +
+      '<div id="studio-graph"></div>' +
       monitor +
-      v.pipeline(s.id, [im, im * 2, Math.max(0, price.points - im * 3)]) +
       '</div>' +
       inspector +
       '</div><div class="grid equal studio-bottom">' +

@@ -1,10 +1,10 @@
+import { BrandLockup } from './components/BrandLockup.js';
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
 import { COPY, type SessionUser } from '@campus-ai/shared';
 import { endSession, restoreSession, type SessionState } from './session.js';
 import { portalRoute } from './routing.js';
 import {
   BRAND_CHANGE_EVENT,
-  BUILTIN_SCHOOL_LOGO_URL,
   applyBrandVisuals,
   isBrandCustomized,
   isSmsLoginEnabled,
@@ -23,8 +23,6 @@ import { StudentGate } from './pages/StudentGate.js';
 const CampusWorkspace = lazy(() =>
   import('./pages/CampusWorkspace.js').then((m) => ({ default: m.CampusWorkspace })),
 );
-
-const schoolLogo = BUILTIN_SCHOOL_LOGO_URL;
 
 type StudentGateState =
   | { phase: 'idle' }
@@ -279,7 +277,6 @@ export function App() {
             <StudentGate
               user={user}
               brand={brand}
-              defaultLogo={schoolLogo}
               identity={studentGate.identity}
               refreshing={false}
               themeNext={next}
@@ -304,6 +301,7 @@ export function App() {
         {logoutError}
         <Suspense fallback={waiting}>
           <CampusWorkspace
+            logoUrl={brand.logoUrl}
             user={user}
             studentIdentity={studentGate.phase === 'verified' ? studentGate.identity : null}
             onLogout={signOut}
@@ -318,20 +316,7 @@ export function App() {
     <div className={frameClass} style={frameStyle}>
       <header className="app-bar">
         <div className="brand">
-          {brand.logoUrl ? (
-            <img
-              className="brand-logo"
-              src={brand.logoUrl}
-              alt={brand.schoolName || COPY.brand.logoAlt}
-              height="36"
-            />
-          ) : (
-            <span className="brand-emblem" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-          )}
+          <BrandLockup logoUrl={brand.logoUrl} className="brand-logo" />
           <span className="brand-divider" aria-hidden="true" />
           <strong>
             {[brand.schoolName, brand.productName || COPY.brand.product]

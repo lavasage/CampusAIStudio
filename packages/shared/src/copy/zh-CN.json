@@ -1,5 +1,40 @@
 {
+  "studioGraph": {
+    "graph": "节点画布",
+    "list": "分镜列表",
+    "fit": "适应",
+    "reset": "重置为 100%",
+    "zoom": "画布缩放",
+    "in": "放大",
+    "out": "缩小",
+    "pan": "拖动或用方向键平移，滚轮缩放",
+    "assets": "项目素材",
+    "remove": "移除节点",
+    "add": "添加节点",
+    "script": "脚本",
+    "img": "图像生成",
+    "vid": "视频生成",
+    "aud": "配音",
+    "asset": "美术设定",
+    "shot": "分镜",
+    "frame": "视觉关键帧",
+    "motion": "动态镜头",
+    "delivery": "交付成片",
+    "empty": "待创作",
+    "sync": {
+      "pending": "待同步",
+      "saved": "已同步",
+      "loading": "读取中",
+      "attention": "检查草稿"
+    },
+    "inspect": "查看参数",
+    "apply": "带入提示词",
+    "reference": "用作参考图",
+    "edit": "编辑分镜"
+  },
   "brand": {
+    "school": "北京电影学院",
+    "academy": "中国动画研究院",
     "logoAlt": "工程中心",
     "product": "工程中心项目制 AI 影像创作实践平台",
     "documentTitle": "工程中心项目制 AI 影像创作实践平台"

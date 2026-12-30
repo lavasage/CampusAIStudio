@@ -11,19 +11,24 @@ import { StudentInvitesPanel } from '../components/StudentInvitesPanel.js';
 import { TeacherAdmissionPanel } from '../components/TeacherAdmissionPanel.js';
 import { TeamsPanel } from '../components/TeamsPanel.js';
 import { getPendingInvite } from '../invite-context.js';
+import { BrandLockup } from '../components/BrandLockup.js';
+import { StudioShell } from '../features/studio/StudioShell.js';
 import './workspace.css';
+import './libtv-studio.css';
 import './student-gate.css';
 
 const gateCopy = COPY.campus.studentGate;
 
 export function CampusWorkspace({
   user,
+  logoUrl,
   studentIdentity = null,
   onLogout,
   onExpired,
   onTheme,
 }: {
   user: SessionUser;
+  logoUrl: string;
   studentIdentity?: StudentIdentityView | null;
   onLogout: () => Promise<void>;
   onExpired: () => void;
@@ -49,17 +54,12 @@ export function CampusWorkspace({
     sanitizePublicIdentifier(user.account) ||
     COPY.campus.absent;
   const activeSpace = hosts?.space ?? null;
-  const teamMembers = (activeSpace?.view.members ?? []).map((m) => ({
-    userId: m.userId,
-    displayName: m.displayName,
-    studentNumber: m.studentNumber,
-    status: m.status,
-  }));
-
+  const teamMembers = getTeamMembers(activeSpace);
   return (
     <>
       <style>{css}</style>
       <div className="campus-workspace" ref={root} />
+      <WorkspaceChrome hosts={hosts} logoUrl={logoUrl} />
       {hosts?.appeals &&
         createPortal(
           <details className="appeals-drawer">
@@ -162,6 +162,37 @@ export function CampusWorkspace({
           />,
           hosts.teams,
         )}
+    </>
+  );
+}
+
+function getTeamMembers(activeSpace: WorkspacePortalHosts['space']) {
+  return (activeSpace?.view.members ?? []).map((m) => ({
+    userId: m.userId,
+    displayName: m.displayName,
+    studentNumber: m.studentNumber,
+    status: m.status,
+  }));
+}
+function WorkspaceChrome({
+  hosts,
+  logoUrl,
+}: {
+  hosts: WorkspacePortalHosts | null;
+  logoUrl: string;
+}) {
+  const activeSpace = hosts?.space;
+  return (
+    <>
+      {hosts?.mark &&
+        createPortal(<BrandLockup logoUrl={logoUrl} className="brand-custom-logo" />, hosts.mark)}
+      {hosts?.studio && activeSpace && (
+        <StudioShell
+          key={activeSpace.id + ':' + hosts.studio.task}
+          {...hosts.studio}
+          space={activeSpace}
+        />
+      )}
     </>
   );
 }
