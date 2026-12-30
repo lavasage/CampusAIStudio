@@ -91,7 +91,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/*/src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}'],
+    files: ['apps/*/src/**/*.{ts,tsx,mts,cts}', 'packages/*/src/**/*.{ts,tsx,mts,cts}'],
     ignores: tests,
     rules: {
       'max-lines': fileLines(350),
@@ -109,7 +109,7 @@ export default tseslint.config(
     },
   })),
   {
-    files: ['apps/web/src/**/*.{ts,tsx}'],
+    files: ['apps/web/src/**/*.{ts,tsx,mts,cts}'],
     ignores: [
       ...tests,
       'apps/web/src/adapters/workspace.ts',
@@ -124,15 +124,16 @@ export default tseslint.config(
       ],
     },
   },
-  {
-    files: ['apps/web/src/state/**/*.{ts,tsx}'],
+  ...['packages/shared', 'apps/web', 'apps/api', 'apps/worker'].map((pkg) => ({
+    files: [`${pkg}/src/**/*.{ts,tsx,mts,cts}`],
+    ignores: tests,
     languageOptions: {
-      parserOptions: { project: './apps/web/tsconfig.json', tsconfigRootDir: import.meta.dirname },
+      parserOptions: { project: `./${pkg}/tsconfig.json`, tsconfigRootDir: import.meta.dirname },
     },
     rules: {
       '@typescript-eslint/switch-exhaustiveness-check': 'error',
       '@typescript-eslint/no-floating-promises': 'error',
     },
-  },
+  })),
   prettierConfig,
 );

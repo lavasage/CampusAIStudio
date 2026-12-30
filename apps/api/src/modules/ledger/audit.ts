@@ -5,6 +5,17 @@ import { denied } from '../auth-edu/session.js';
 import { spaceReadScope } from '../auth-edu/access.js';
 import type { Tx } from './locks.js';
 
+async function requireAuditTicket(tx: Tx, actor: SessionUser, query: LedgerQuery) {
+  const { tenantId } = actor;
+  if (!query.taskId || query.q || query.spaceId) denied();
+  if (
+    !(await tx.opsTicket.count({
+      where: { tenantId, operatorId: actor.userId, targetTaskId: query.taskId, status: 'OPEN' },
+    }))
+  )
+    denied();
+}
+
 export async function auditRows(
   tx: Tx,
   actor: SessionUser,
@@ -23,16 +34,11 @@ export async function auditRows(
       filters.push(spaceReadScope(actor), Prisma.sql`e."targetStudent"=${actor.userId}`);
       break;
     case 'PLATFORM_OPS':
-      if (!query.taskId || query.q || query.spaceId) denied();
-      if (
-        !(await tx.opsTicket.count({
-          where: { tenantId, operatorId: actor.userId, targetTaskId: query.taskId, status: 'OPEN' },
-        }))
-      )
-        denied();
+      await requireAuditTicket(tx, actor, query);
       filters.push(Prisma.sql`EXISTS(SELECT 1 FROM "OpsTicket" t WHERE t."tenantId"=e."tenantId" AND t."targetTaskId"=e."taskId"
         AND t."operatorId"=${actor.userId} AND t.status='OPEN')`);
       break;
+    case 'TA':
     default:
       denied();
   }

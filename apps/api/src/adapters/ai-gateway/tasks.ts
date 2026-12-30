@@ -21,6 +21,7 @@ export function modality(category: AiSubmitRequest['category']) {
     case 'text':
     case 'embedding':
       return category;
+    case 'aud':
     default:
       throw new Error('Unsupported AI model category');
   }

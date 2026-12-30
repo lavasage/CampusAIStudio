@@ -38,6 +38,7 @@ export function spaceReadScope(actor: SessionUser) {
         WHERE m."tenantId" = s."tenantId" AND m."spaceId" = s.id
           AND m."userId" = ${actor.userId} AND ((s.status = 'ACTIVE' AND m.status = 'ACTIVE') ${archived}))`;
     }
+    case 'PLATFORM_OPS':
     default:
       return Prisma.sql`FALSE`;
   }
@@ -53,6 +54,8 @@ function runReadScope(actor: SessionUser) {
       return Prisma.sql`EXISTS (
       SELECT 1 FROM "OpsTicket" t WHERE t."tenantId" = r."tenantId" AND t."targetTaskId" = r.id
         AND t."operatorId" = ${actor.userId} AND t.status = 'OPEN')`;
+    case 'SCHOOL_ADMIN':
+    case 'TA':
     default:
       return Prisma.sql`FALSE`;
   }

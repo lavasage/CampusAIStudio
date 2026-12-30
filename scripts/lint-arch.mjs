@@ -7,9 +7,22 @@ import { fileLines, legacyLimits } from '../eslint.config.mjs';
 const root = resolve(import.meta.dirname, '..');
 const fromRoot = (path) => relative(root, path).split(sep).join('/');
 const sources = [
-  'apps/web/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
-  'packages/shared/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
+  'apps/web/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
+  'packages/shared/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
 ];
+
+const wrappers = new Set([
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSTypeAssertion',
+  'TSNonNullExpression',
+  'ParenthesizedExpression',
+]);
+
+function unwrap(node) {
+  while (wrappers.has(node?.type)) node = node.expression;
+  return node;
+}
 
 function forbidden(file, specifier) {
   const name = specifier.replaceAll('\\', '/').split(/[?#]/)[0];
@@ -26,20 +39,29 @@ function forbidden(file, specifier) {
 
 const boundaries = {
   create(context) {
-    function check(node) {
+    function check(source, owner) {
+      const node = unwrap(source);
       const name =
         node?.type === 'TemplateLiteral' && !node.expressions.length
           ? node.quasis[0].value.cooked
-          : node?.value;
-      if (typeof name === 'string' && forbidden(context.filename, name)) {
+          : node?.type === 'Literal'
+            ? node.value
+            : undefined;
+      if (typeof name !== 'string') {
+        context.report({ node: source ?? owner, message: 'Expected a static module specifier.' });
+      } else if (forbidden(context.filename, name)) {
         context.report({ node, message: 'Forbidden cross-layer import: ' + name });
       }
     }
     return {
-      'ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression, TSImportType':
+      'ImportDeclaration, ExportNamedDeclaration[source], ExportAllDeclaration, ImportExpression, TSImportType':
         (node) => check(node.source),
       TSExternalModuleReference: (node) => check(node.expression),
-      'CallExpression[callee.name="require"]': (node) => check(node.arguments[0]),
+      CallExpression(node) {
+        const callee = unwrap(node.callee);
+        if (callee.type === 'Identifier' && callee.name === 'require')
+          check(node.arguments[0], node);
+      },
     };
   },
 };
@@ -53,7 +75,10 @@ const eslint = new ESLint({
   allowInlineConfig: false,
   overrideConfigFile: true,
   overrideConfig: [
-    { languageOptions: { parser: tseslint.parser } },
+    { ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**'] },
+    {
+      languageOptions: { parser: tseslint.parser, parserOptions: { ecmaFeatures: { jsx: true } } },
+    },
     {
       files: sources,
       plugins: { arch: { rules: { boundaries } } },
