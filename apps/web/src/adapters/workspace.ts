@@ -1,4 +1,4 @@
-import { syncState } from '../features/studio/studioGraphModel.js';
+import { renderDraftNotice } from './draft-notice.js';
 import {
   COPY,
   formatCopy,
@@ -100,7 +100,14 @@ import {
 
 export interface WorkspacePortalHosts {
   mark: HTMLElement | null;
-  studio: { host: HTMLElement; draft: Draft; task: string; draw: () => void } | null;
+  preview: HTMLElement | null;
+  studio: {
+    host: HTMLElement;
+    draft: Draft;
+    task: string;
+    edit: (index: number) => void;
+    draw: () => void;
+  } | null;
   account: HTMLElement | null;
   claims: HTMLElement | null;
   invites: HTMLElement | null;
@@ -279,49 +286,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const e = boards.status(state.k, state.asgn);
     const share = root.querySelector<HTMLButtonElement>('[data-a="shareBoard"]');
     if (share) share.disabled = !boards.canShare(state.k, state.asgn);
-    const labels = c.boards;
-    let html = '';
-    if (e?.conflict) {
-      const remote = e.conflict;
-      const d = remote.content;
-      const preview = [
-        d.draft,
-        ...d.shots,
-        d.styleRef,
-        d.camera,
-        d.ratio,
-        d.narration,
-        d.soundtrack,
-        d.imgModel,
-        d.imgResolution,
-        d.vidModel,
-        d.vidResolution,
-        d.vidDuration,
-        d.audModel,
-      ]
-        .filter(Boolean)
-        .join('\n');
-      html =
-        esc(COPY.errors.api.DRAFT_CHANGED) +
-        '<details><summary>' +
-        esc(formatCopy(labels.remote, { version: remote.version })) +
-        '</summary>' +
-        esc(preview) +
-        '</details>' +
-        button(labels.keepLocal, 'keepLocal') +
-        button(labels.keepRemote, 'keepRemote');
-    } else if (e?.error) {
-      const read = e.version === undefined;
-      const denied = e.error instanceof RequestError && e.error.status === 403;
-      html =
-        esc(denied ? errorText(e.error) : read ? labels.readFailed : labels.saveError) +
-        button(read ? labels.retryRead : labels.retrySave, 'retryDraft');
-    } else if (e?.volatile && e.pending) html = esc(labels.volatile);
-    notice.dataset.sync = html ? 'attention' : syncState(e);
-    notice.hidden = !html;
-    notice.dataset.tone = e?.conflict || e?.error ? 'error' : 'info';
-    notice.setAttribute('role', notice.dataset.tone === 'error' ? 'alert' : 'status');
-    notice.innerHTML = html;
+    renderDraftNotice(notice, e);
   }
   function queueBoard() {
     if (role === 'STUDENT' && state.page === 'studio' && state.asgn && view?.assignment?.isOpen) {
@@ -342,6 +307,15 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     state.k = k;
     state.asgn = a?.id ?? '';
     Object.assign(state, drafts.get(contextKey()) ?? createDraft(a, space?.policy));
+  }
+  function editShot(index: number) {
+    if (busy || index < 0 || index >= 12) return;
+    while (state.shots.length <= index) state.shots.push('');
+    state.studioMod = 'script';
+    state.node = 'script';
+    if (state.outputMode === 'all') state.modelGroup = 'img';
+    render();
+    main.querySelector<HTMLInputElement>('[data-shot="' + index + '"]')?.focus();
   }
   function render(fit = false) {
     if (signal.aborted || !data) return;
@@ -464,8 +438,15 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const studioHost = main.querySelector<HTMLElement>('#studio-graph');
     callbacks.onPortalHosts?.({
       mark,
+      preview: main.querySelector<HTMLElement>('#brand-preview-mark'),
       studio: studioHost
-        ? { host: studioHost, draft: state, task: state.asgn, draw: fit ? canvas.fit : canvas.draw }
+        ? {
+            host: studioHost,
+            draft: state,
+            task: state.asgn,
+            edit: editShot,
+            draw: fit ? canvas.fit : canvas.draw,
+          }
         : null,
       appeals,
       spaces: data.items,
@@ -2511,7 +2492,12 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         el.id as 'prompt' | 'styleRef' | 'narration'
       ];
       if (key) state[key] = el.value;
-      if (el.dataset.shot !== undefined) state.shots[Number(el.dataset.shot)] = el.value;
+      if (el.dataset.shot !== undefined) {
+        const index = Number(el.dataset.shot);
+        if (!Number.isInteger(index) || index < 0 || index >= 12) return;
+        while (state.shots.length < index) state.shots.push('');
+        state.shots[index] = el.value;
+      }
       if (key || el.dataset.shot !== undefined) queueBoard();
       if (el.id === 'searchText' && state.page === 'ledger') {
         state.query = el.value;

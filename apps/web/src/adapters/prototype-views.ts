@@ -1293,13 +1293,6 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     const customized = isBrandCustomized(brand);
     const effectiveSchool = brand.schoolName || user.tenantName;
     const effectiveProduct = brand.productName || COPY.brand.product;
-    const previewLogo = brand.logoUrl
-      ? '<img class="brand-preview-logo" src="' +
-        esc(brand.logoUrl) +
-        '" alt="' +
-        esc(effectiveSchool) +
-        '">'
-      : '<span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>';
     const previewBg = brand.backgroundUrl
       ? '<div class="brand-bg-preview" style="background-image:url(\'' +
         esc(brand.backgroundUrl) +
@@ -1318,8 +1311,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         c.brandPreview,
         '<div class="brand-preview-card">' +
           previewBg +
-          '<div class="brand-preview-bar">' +
-          previewLogo +
+          '<div class="brand-preview-bar"><span id="brand-preview-mark"></span>' +
           '<div class="brand-preview-titles"><strong>' +
           esc(effectiveSchool) +
           '</strong><span>' +
@@ -1607,7 +1599,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           (a.manualSubmission ? badge(c.manualSubmissionBadge, 'live') : '') +
           (a.groupWork ? badge(c.groupWorkBadge, 'live') : '') +
           stageBadge +
-          badge(c.dueAt + ' · ' + formatDueAt(a.dueAt), isPastDue(a.dueAt) ? 'warn' : 'neutral') +
+          badge(
+            c.dueAt + ' · ' + formatDueAt(a.dueAt),
+            isPastDue(a.dueAt) ? 'deadline warn' : 'deadline neutral',
+          ) +
           (isPastDue(a.dueAt) ? badge(c.overdueNotice, 'warn') : '') +
           limitBadges +
           (s.view.dailyRunLimit

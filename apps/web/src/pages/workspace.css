@@ -375,6 +375,7 @@ html[data-theme='dark'] .campus-workspace .meter-panel.hard {
   background-color: var(--shell);
 }
 .campus-workspace .brand-preview-bar {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 10px;

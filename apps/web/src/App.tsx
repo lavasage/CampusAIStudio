@@ -301,7 +301,7 @@ export function App() {
         {logoutError}
         <Suspense fallback={waiting}>
           <CampusWorkspace
-            logoUrl={brand.logoUrl}
+            brand={brand}
             user={user}
             studentIdentity={studentGate.phase === 'verified' ? studentGate.identity : null}
             onLogout={signOut}
@@ -316,7 +316,7 @@ export function App() {
     <div className={frameClass} style={frameStyle}>
       <header className="app-bar">
         <div className="brand">
-          <BrandLockup logoUrl={brand.logoUrl} className="brand-logo" />
+          <BrandLockup alt={brand.schoolName} logoUrl={brand.logoUrl} className="brand-logo" />
           <span className="brand-divider" aria-hidden="true" />
           <strong>
             {[brand.schoolName, brand.productName || COPY.brand.product]

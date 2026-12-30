@@ -1,13 +1,8 @@
-import {
-  COPY,
-  type SessionUser,
-  StudioRevisionSchema,
-  TeachingSnapshotsSchema,
-} from '@campus-ai/shared';
+import { type SessionUser, StudioRevisionSchema } from '@campus-ai/shared';
 import { api, segment, RequestError } from './http.js';
 import { draftCache } from './studio-cache.js';
 import type { Draft } from './campus-data.js';
-import { escapeHtml as esc } from './campus-data.js';
+export { teachingSnapshots } from './teaching-snapshots.js';
 
 import {
   boardContent,
@@ -22,7 +17,6 @@ import {
 } from '../state/studioBoardMachine.js';
 export { boardContent };
 
-const labels = COPY.campus.boards;
 const url = (space: string, task: string) =>
   '/spaces/' + segment(space) + '/assignments/' + segment(task) + '/board';
 
@@ -33,6 +27,16 @@ class Entry {
   writing?: Promise<boolean>;
   timer?: ReturnType<typeof setTimeout>;
   volatile?: boolean;
+  invalid = false;
+  edit(draft: Draft) {
+    try {
+      this.dispatch({ type: 'edit', content: boardContent(draft) });
+      this.invalid = false;
+    } catch {
+      this.invalid = true;
+    }
+    return !this.invalid;
+  }
   constructor(
     readonly space: string,
     readonly task: string,
@@ -59,6 +63,17 @@ class Entry {
   }
 }
 
+function entryLookup(entries: Map<string, Entry>, cache: ReturnType<typeof draftCache>) {
+  return function get(space: string, task: string) {
+    const path = url(space, task);
+    let entry = entries.get(path);
+    if (!entry) {
+      entry = new Entry(space, task, path, cache.keyFor(space, task));
+      entries.set(path, entry);
+    }
+    return entry;
+  };
+}
 export function studioDrafts(
   signal: AbortSignal,
   user: SessionUser,
@@ -68,16 +83,7 @@ export function studioDrafts(
   const entries = new Map<string, Entry>();
   const cache = draftCache(user);
   const options = { signal, expectedUser: user.userId };
-  function get(space: string, task: string) {
-    const path = url(space, task);
-    let entry = entries.get(path);
-    if (!entry) {
-      entry = new Entry(space, task, path, cache.keyFor(space, task));
-      entries.set(path, entry);
-    }
-    return entry;
-  }
-
+  const get = entryLookup(entries, cache);
   cache.restore((space, task, state) => {
     get(space, task).state = state;
   });
@@ -99,7 +105,7 @@ export function studioDrafts(
         const pending = e.pending;
         e.dispatch({ type: 'loaded', remote });
         if (!pending) {
-          if (remote) e.apply?.(remote.content);
+          if (remote && !e.invalid) e.apply?.(remote.content);
         } else if (!e.pending) persist(e);
         else if (e.conflict) clearTimeout(e.timer);
         else if (!e.writing) schedule(e);
@@ -143,7 +149,7 @@ export function studioDrafts(
       if (signal.aborted) return false;
       if (e.conflict) throw new RequestError(409, 'DRAFT_CHANGED');
       const pending = e.pending;
-      if (!pending && !share) return true;
+      if (!pending && !share) return !e.invalid;
       if (
         share &&
         (e.version !== share.version || !pending || !same(pending.content, share.content))
@@ -159,7 +165,7 @@ export function studioDrafts(
       e.dispatch({ type: 'saved', remote: result });
       persist(e);
       // A share acknowledges this revision even if a newer private edit is queued.
-      return !!share || !e.pending;
+      return !!share || (!e.pending && !e.invalid);
     }
     const request = (previous ? previous.then(send, send) : send())
       .catch(async (error) => {
@@ -185,26 +191,30 @@ export function studioDrafts(
   }
   function queue(space: string, task: string, draft: Draft) {
     const e = get(space, task);
-    e.dispatch({ type: 'edit', content: boardContent(draft) });
+    if (!e.edit(draft)) return notify();
     persist(e);
     schedule(e);
   }
   async function save(space: string, task: string, draft: Draft) {
     const e = get(space, task);
+    if (e.invalid) return false;
     if (!e.pending && e.version === undefined) {
       await read(e);
       // Never replace a newly loaded document with the initial empty form.
       if (e.version) return false;
     }
     if (!e.pending) {
-      e.dispatch({ type: 'edit', content: boardContent(draft) });
+      if (!e.edit(draft)) {
+        notify();
+        return false;
+      }
       persist(e);
     }
     return write(e);
   }
   function canShare(space: string, task: string) {
     const e = get(space, task);
-    return canPrepareShare(e.state) && !e.reading && !e.writing;
+    return !e.invalid && canPrepareShare(e.state) && !e.reading && !e.writing;
   }
   async function prepareShare(space: string, task: string, draft: Draft) {
     const e = get(space, task);
@@ -240,6 +250,7 @@ export function studioDrafts(
       return write(e);
     }
     clearTimeout(e.timer);
+    e.invalid = false;
     e.dispatch({ type: 'discard' });
     persist(e);
     e.apply?.(latest.content);
@@ -254,19 +265,10 @@ export function studioDrafts(
         if (e.pending) await write(e);
       }),
     );
-    const failed = results.findIndex((r, i) => r.status === 'rejected' || all[i]?.pending);
+    const failed = results.findIndex(
+      (r, i) => r.status === 'rejected' || all[i]?.pending || all[i]?.invalid,
+    );
     return all[failed];
-  }
-  function discard() {
-    for (const e of entries.values()) {
-      clearTimeout(e.timer);
-      if (!e.pending) continue;
-      // A failed sign-out leaves the editor mounted. Drop the rejected edit
-      // from the live form and from inactive drafts as well as session storage.
-      e.dispatch({ type: 'discard' });
-      persist(e);
-      e.apply?.(e.stored);
-    }
   }
   signal.addEventListener(
     'abort',
@@ -284,66 +286,21 @@ export function studioDrafts(
     queue,
     resolve,
     flush,
-    discard,
+    discard: () => discard(entries, persist),
     status: (space: string, task: string) => entries.get(url(space, task)),
     retry: (space: string, task: string) => write(get(space, task)),
   };
 }
 
-export async function teachingSnapshots(space: string, signal: AbortSignal) {
-  const rows = await api(
-    '/spaces/' + segment(space) + '/teaching-snapshots',
-    TeachingSnapshotsSchema,
-    { signal },
-  );
-  return (
-    rows
-      .map(({ author, at, assignment, source, content }) => {
-        const title = source === 'SUBMISSION' ? labels.submitted : labels.shared;
-        const fields = [
-          content.styleRef,
-          content.ratio,
-          content.camera,
-          content.narration,
-          content.soundtrack,
-          content.outputMode ? labels[content.outputMode] : '',
-          content.outputMode === 'vid'
-            ? ''
-            : [content.imgModel, content.imgResolution].filter(Boolean).join(' '),
-          content.outputMode === 'img'
-            ? ''
-            : [
-                content.vidModel,
-                content.vidResolution,
-                content.vidDuration ? content.vidDuration + ' s' : '',
-              ]
-                .filter(Boolean)
-                .join(' '),
-          content.referenceAssetId ? labels.ref : '',
-        ].filter(Boolean);
-        return (
-          '<details class="board-version"><summary>' +
-          esc(
-            title +
-              ' · ' +
-              author +
-              ' · ' +
-              assignment +
-              ' · ' +
-              new Date(at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }),
-          ) +
-          '</summary><p>' +
-          esc(content.draft) +
-          '</p><ol>' +
-          content.shots
-            .filter(Boolean)
-            .map((s) => '<li>' + esc(s) + '</li>')
-            .join('') +
-          '</ol><small>' +
-          esc(fields.join(' · ')) +
-          '</small></details>'
-        );
-      })
-      .join('') || '<p>' + esc(labels.empty) + '</p>'
-  );
+function discard(entries: Map<string, Entry>, persist: (e: Entry) => void) {
+  for (const e of entries.values()) {
+    clearTimeout(e.timer);
+    if (!e.pending && !e.invalid) continue;
+    e.invalid = false;
+    // A failed sign-out leaves the editor mounted. Drop the rejected edit
+    // from the live form and from inactive drafts as well as session storage.
+    e.dispatch({ type: 'discard' });
+    persist(e);
+    e.apply?.(e.stored);
+  }
 }

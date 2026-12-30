@@ -8,7 +8,14 @@ import { StudioCanvasBar } from './StudioCanvasBar.js';
 import { StudioNodeGraph } from './StudioNodeGraph.js';
 import { StudioNodeDock, StudioMedia } from './StudioNodeDock.js';
 
-type Props = { host: HTMLElement; space: Space; draft: Draft; task: string; draw: () => void };
+type Props = {
+  host: HTMLElement;
+  space: Space;
+  draft: Draft;
+  task: string;
+  edit: (index: number) => void;
+  draw: () => void;
+};
 function useBoard(host: HTMLElement) {
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const main = host.closest('main');
@@ -26,7 +33,7 @@ function useBoard(host: HTMLElement) {
   const state = notice?.dataset.sync as keyof typeof COPY.studioGraph.sync | undefined;
   return state ? COPY.studioGraph.sync[state] : '';
 }
-export function StudioShell({ host, space, draft, task, draw }: Props) {
+export function StudioShell({ host, space, draft, task, edit, draw }: Props) {
   const [list, setList] = useState(false);
   const [nodes, update] = useState<Branch[]>([]);
   const sync = useBoard(host);
@@ -35,16 +42,18 @@ export function StudioShell({ host, space, draft, task, draw }: Props) {
   useLayoutEffect(() => {
     if (!list) draw();
   }, [host, list, draw]);
-  function edit(index: number) {
-    const main = host.closest('main');
-    main?.querySelector<HTMLButtonElement>('[data-a="studioMod"][data-v="script"]')?.click();
-    main?.querySelector<HTMLInputElement>('[data-shot="' + index + '"]')?.focus();
-  }
   return createPortal(
     <section className="graph-panel">
       <StudioCanvasBar title={title} list={list} setList={setList} sync={sync} />
       {task && (
-        <StudioBranches draft={draft} nodes={nodes} update={update} host={host} edit={edit} />
+        <StudioBranches
+          key={draft.outputMode}
+          draft={draft}
+          nodes={nodes}
+          update={update}
+          host={host}
+          edit={edit}
+        />
       )}
       <div className="graph-body">
         <StudioNodeDock draft={draft} edit={edit} />

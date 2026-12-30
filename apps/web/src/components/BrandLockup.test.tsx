@@ -1,3 +1,4 @@
+import { BUILTIN_SCHOOL_LOGO_URL } from '../brand.js';
 import { COPY } from '@campus-ai/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { it, expect } from 'vitest';
@@ -18,4 +19,19 @@ it('replaces the pair with one custom logo', () => {
   expect(html).toContain(COPY.brand.logoAlt);
   expect(html).toContain('/school.png');
   expect(html).not.toContain('institution-pair');
+});
+
+it('uses the cleaned school name for a custom mark', () => {
+  const html = renderToStaticMarkup(
+    <BrandLockup logoUrl="/school.png" className="brand-logo" alt="  Example School  " />,
+  );
+  expect(html).toContain('alt="Example School"');
+  expect(html).not.toContain(COPY.brand.logoAlt);
+});
+it('keeps the fallback label across both campus emblem themes', () => {
+  const html = renderToStaticMarkup(
+    <BrandLockup logoUrl={BUILTIN_SCHOOL_LOGO_URL} className="brand-logo" alt="  " />,
+  );
+  for (const theme of ['light', 'dark']) expect(html).toContain('bfa-school-logo-' + theme);
+  expect(html.split('alt="' + COPY.brand.logoAlt + '"')).toHaveLength(3);
 });

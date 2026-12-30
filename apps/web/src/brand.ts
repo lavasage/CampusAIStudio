@@ -14,8 +14,10 @@ export interface BrandConfig {
   smsLoginEnabled: boolean;
 }
 
-export const BUILTIN_SCHOOL_LOGO_URL = new URL('./assets/bfa-logo-horizontal.png', import.meta.url)
-  .href;
+export const BUILTIN_SCHOOL_LOGO_URL = new URL(
+  './assets/brand/bfa-school-logo-light.png',
+  import.meta.url,
+).href;
 export const BUILTIN_CAMPUS_BG_URL = new URL('./assets/bfa-campus-concept.jpg', import.meta.url)
   .href;
 

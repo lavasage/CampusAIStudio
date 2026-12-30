@@ -706,6 +706,14 @@ input:focus-visible {
   }
 }
 
+.school-emblem > img:last-child,
+html[data-theme='dark'] .school-emblem > img:first-child {
+  display: none;
+}
+html[data-theme='dark'] .school-emblem > img:last-child {
+  display: block;
+}
+.school-emblem,
 .institution-pair {
   display: inline-flex;
   flex: none;

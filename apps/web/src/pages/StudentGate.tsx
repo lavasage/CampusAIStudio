@@ -171,7 +171,11 @@ export function StudentGate({
     <div className="student-gate">
       <header className="gate-bar">
         <div className="gate-brand">
-          <BrandLockup logoUrl={brand.logoUrl} className="gate-logo" />
+          <BrandLockup
+            alt={brand.schoolName || user.tenantName}
+            logoUrl={brand.logoUrl}
+            className="gate-logo"
+          />
           <div className="gate-brand-text">
             <strong>{brand.schoolName || user.tenantName}</strong>
             <span>{brand.productName || COPY.brand.product}</span>

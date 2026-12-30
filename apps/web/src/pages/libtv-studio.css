@@ -454,10 +454,10 @@ html[data-theme='dark']:not([data-brand-accent]):not([data-brand-custom-accent])
 .campus-workspace #main .monitor-frame {
   background-color: #1c1815;
 }
-.campus-workspace #main[data-page='studio'] .badge.neutral {
-  color: var(--secondary);
+.campus-workspace #main[data-page='studio'] .assignment-brief .pill.deadline {
+  color: #f4dfbe;
   background: #342d27;
-  border-color: #54463a;
+  border: 1px solid var(--gold);
 }
 .campus-workspace #main[data-page='studio'] .node-dock button:disabled {
   opacity: 0.45;
@@ -508,4 +508,12 @@ html[data-theme='light'] .campus-workspace #stage {
 }
 .graph-panel .branch b {
   margin-right: 6px;
+}
+
+.graph-panel > [role='alert'] {
+  margin: 8px 12px;
+  padding: 8px 12px;
+  color: #f4dfbe;
+  background: #342d27;
+  border-left: 3px solid var(--gold);
 }

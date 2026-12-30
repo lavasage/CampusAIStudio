@@ -556,7 +556,8 @@ function workspaceTools(k,a){
  if(ui.studioMod==='canvas')return '';
  if(ui.studioMod==='script'){
   const activeShots=k==='M'?[['comic_plan','角色定妆与雨滴特写','特写 · 情绪聚焦'],['comic_cover','雨夜胡同红围巾回眸','中景 · 缓慢推进'],['comic_model','霓虹灯笼光影漫剧帧','全景 · 景深虚化'],['comic_orbit','第一话动态分镜成片','动态 · 镜头推轨']]:sampleShots;
-  const shots=activeShots.map(([file,name,caption],i)=>'<div class="shot-item">'+(demoSpace(k)?'<img src="'+ART[file]+'" alt="">':'<div class="shot-blank grid-blank">'+ic('film')+'</div>')+'<div><label>镜 0'+(i+1)+'<input data-shot="'+i+'" aria-label="镜 0'+(i+1)+' 分镜描述" maxlength="100" placeholder="编写分镜" value="'+esc(ui.shots?.[i]??(demoSpace(k)?name:''))+'"></label>'+(demoSpace(k)?'<small>'+caption+'</small>':'')+'</div></div>').join('');
+  const rows=Array.from({length:Math.max(4,Math.min(12,ui.shots?.length??0))},(_,i)=>activeShots[i]??['','','']);
+  const shots=rows.map(([file,name,caption],i)=>'<div class="shot-item">'+(demoSpace(k)?'<img src="'+ART[file]+'" alt="">':'<div class="shot-blank grid-blank">'+ic('film')+'</div>')+'<div><label>镜 '+String(i+1).padStart(2,'0')+'<input data-shot="'+i+'" aria-label="镜 '+String(i+1).padStart(2,'0')+' 分镜描述" maxlength="500" placeholder="编写分镜" value="'+esc(ui.shots?.[i]??(demoSpace(k)?name:''))+'"></label>'+(demoSpace(k)?'<small>'+caption+'</small>':'')+'</div></div>').join('');
   return card('剧本与四宫格分镜','<div class="shot-grid">'+shots+'</div>',actions(demoSpace(k)?btn('套用示范','fillScript','','ghost small'):'',btn('拆分提示词','storyboard','','ghost small')));
  }
  if(ui.studioMod==='asset'){

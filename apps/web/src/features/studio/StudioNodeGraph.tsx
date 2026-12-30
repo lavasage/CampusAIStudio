@@ -18,7 +18,7 @@ export function StudioNodeGraph({
       <div className="shot-list">
         {draft.shots.map((shot, i) => (
           <button type="button" key={i} onClick={() => edit(i)}>
-            <b>0{i + 1}</b>
+            <b>{String(i + 1).padStart(2, '0')}</b>
             <span>{shot || t.empty}</span>
             <small>{t.edit}</small>
           </button>
@@ -52,7 +52,7 @@ export function StudioNodeGraph({
               }
             >
               <strong>
-                <b>0{i + 1}</b>
+                <b>{String(i + 1).padStart(2, '0')}</b>
                 {node.label}
               </strong>
               {node.kind === 'img' && node.image && <img alt="" src={assetUrl(node.image, true)} />}

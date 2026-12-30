@@ -11,6 +11,7 @@ import { StudentInvitesPanel } from '../components/StudentInvitesPanel.js';
 import { TeacherAdmissionPanel } from '../components/TeacherAdmissionPanel.js';
 import { TeamsPanel } from '../components/TeamsPanel.js';
 import { getPendingInvite } from '../invite-context.js';
+import type { BrandConfig } from '../brand.js';
 import { BrandLockup } from '../components/BrandLockup.js';
 import { StudioShell } from '../features/studio/StudioShell.js';
 import './workspace.css';
@@ -21,14 +22,14 @@ const gateCopy = COPY.campus.studentGate;
 
 export function CampusWorkspace({
   user,
-  logoUrl,
+  brand,
   studentIdentity = null,
   onLogout,
   onExpired,
   onTheme,
 }: {
   user: SessionUser;
-  logoUrl: string;
+  brand: BrandConfig;
   studentIdentity?: StudentIdentityView | null;
   onLogout: () => Promise<void>;
   onExpired: () => void;
@@ -59,7 +60,7 @@ export function CampusWorkspace({
     <>
       <style>{css}</style>
       <div className="campus-workspace" ref={root} />
-      <WorkspaceChrome hosts={hosts} logoUrl={logoUrl} />
+      <WorkspaceChrome hosts={hosts} brand={brand} tenant={user.tenantName} />
       {hosts?.appeals &&
         createPortal(
           <details className="appeals-drawer">
@@ -176,16 +177,21 @@ function getTeamMembers(activeSpace: WorkspacePortalHosts['space']) {
 }
 function WorkspaceChrome({
   hosts,
-  logoUrl,
+  tenant,
+  brand,
 }: {
   hosts: WorkspacePortalHosts | null;
-  logoUrl: string;
+  tenant: string;
+  brand: BrandConfig;
 }) {
+  const logo = { logoUrl: brand.logoUrl, alt: brand.schoolName || tenant };
   const activeSpace = hosts?.space;
   return (
     <>
       {hosts?.mark &&
-        createPortal(<BrandLockup logoUrl={logoUrl} className="brand-custom-logo" />, hosts.mark)}
+        createPortal(<BrandLockup {...logo} className="brand-custom-logo" />, hosts.mark)}
+      {hosts?.preview &&
+        createPortal(<BrandLockup {...logo} className="brand-preview-logo" />, hosts.preview)}
       {hosts?.studio && activeSpace && (
         <StudioShell
           key={activeSpace.id + ':' + hosts.studio.task}
