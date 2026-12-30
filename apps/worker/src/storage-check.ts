@@ -2,7 +2,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { PrismaClient } from '@prisma/client';
 import type { Redis } from 'ioredis';
-import { probeObject, workerHeartbeat, workerLeaseMs } from '@campus-ai/api/worker';
+import {
+  deliveryCheckMs,
+  probeObject,
+  workerHeartbeat,
+  workerLeaseMs,
+} from '@campus-ai/api/worker';
 import type { StorageAdapter } from '@campus-ai/shared';
 
 // Never trust matching directory names or a worker reading its own writes.
@@ -12,6 +17,7 @@ export async function checkStorage(
   redis: Redis,
   prefix: string,
   storage: StorageAdapter,
+  nodeId?: string,
 ) {
   const { key, now } = await workerHeartbeat(db, prefix);
   const probes = key + ':probes';
@@ -19,7 +25,9 @@ export async function checkStorage(
   const id = randomUUID();
   const body = Buffer.from(randomUUID());
   const expected = createHash('sha256').update(body).digest('hex');
-  const deadline = AbortSignal.timeout(workerLeaseMs);
+  const duration = nodeId ? deliveryCheckMs : workerLeaseMs;
+  const challenge = nodeId ? id + ':' + nodeId : id;
+  const deadline = AbortSignal.timeout(duration);
   try {
     await storage.upload({
       key: probeObject(id),
@@ -30,15 +38,16 @@ export async function checkStorage(
     await redis
       .multi()
       .zremrangebyscore(probes, '-inf', now)
-      .zadd(probes, now + workerLeaseMs, id)
-      .pexpire(probes, workerLeaseMs)
+      .zadd(probes, now + duration, challenge)
+      .pexpire(probes, deliveryCheckMs)
       .zremrangebyscore(readers, '-inf', now)
       .exec();
+    const active = new Set<string>();
     while (!deadline.aborted) {
-      const active = await redis.zrange(readers, 0, -1);
-      if (active.length) {
+      for (const reader of await redis.zrange(readers, 0, -1)) active.add(reader);
+      if (active.size) {
         const replies = await redis.mget(
-          ...active.map((reader) => key + ':proof:' + id + ':' + reader),
+          ...Array.from(active, (reader) => key + ':proof:' + challenge + ':' + reader),
         );
         if (replies.some((digest) => digest !== null && digest !== expected)) return false;
         if (replies.every((digest) => digest === expected)) return !deadline.aborted;
@@ -47,6 +56,6 @@ export async function checkStorage(
     }
     return false;
   } finally {
-    await Promise.all([redis.zrem(probes, id), storage.delete(probeObject(id))]);
+    await Promise.all([redis.zrem(probes, challenge), storage.delete(probeObject(id))]);
   }
 }

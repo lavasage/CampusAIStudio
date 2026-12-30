@@ -390,57 +390,77 @@ it('review: refuse a split store before generation and deliver the same order af
   }
 }, 90_000);
 
-it('keeps a verified transfer on hold if API storage diverges after startup and settles only once on recovery', async () => {
-  const { h, env, probe, close } = await setup();
-  let stop: Awaited<ReturnType<typeof startWorker>> | undefined;
-  try {
-    stop = await startWorker(env);
-    await vi.waitFor(() => probe(true), eventually);
-    // Simulate one bad API reader. Worker PUT and its own verification still succeed.
-    const read = h.storage.verifyObject.bind(h.storage);
-    const disconnected = vi
-      .spyOn(h.storage, 'verifyObject')
-      .mockImplementation(async (key) =>
-        key.startsWith('health/') ? { ...(await read(key)), sha256: '0'.repeat(64) } : read(key),
-      );
-    const r = await h.order();
-    const alert = () =>
-      h.db.reconciliationAlert.findMany({
-        where: { nodeRunId: r.first.id, reason: 'DELIVERY_STORAGE_UNREACHABLE' },
-      });
-    await vi.waitFor(
-      async () => expect(await alert()).toMatchObject([{ resolvedAt: null }]),
-      eventually,
-    );
-    await vi.waitFor(() => probe(false), eventually);
-    expect(await h.parentRun(r.runId)).toMatchObject({
-      status: 'TRANSFERRING',
-      frozenPoints: 13,
-      settledPoints: 0,
-      releasedPoints: 0,
-    });
-    expect(await h.entries(r.runId)).toHaveLength(0);
-    const orders = await h.keys('mock-order:*');
-    expect(orders).toHaveLength(1);
-    disconnected.mockRestore();
-    await vi.waitFor(
-      async () => expect((await h.parentRun(r.runId)).status).toBe('SUCCEEDED'),
-      eventually,
-    );
-    await vi.waitFor(() => probe(true), eventually);
-    expect(await h.keys('mock-order:*')).toEqual(orders);
-    expect(await h.entries(r.runId)).toMatchObject([{ eventType: 'SETTLED', deltaPoints: 13 }]);
-    expect(await alert()).toMatchObject([{ resolvedAt: expect.any(Date) }]);
-    const asset = await h.db.assetObject.findFirstOrThrow({ where: { nodeRunId: r.first.id } });
-    const result = await h.content(r.student, asset.id);
-    expect(result.status).toBe(200);
-    expect(createHash('sha256').update(result.bytes).digest('hex')).toBe(asset.sha256);
-  } finally {
-    vi.restoreAllMocks();
+it.each(['probe', 'asset'])(
+  'holds the order if the API sees a different %s after startup and settles only once on recovery',
+  async (failure) => {
+    const { h, env, probe, close } = await setup();
+    let stop: Awaited<ReturnType<typeof startWorker>> | undefined;
     try {
-      await stop?.();
+      stop = await startWorker(env);
+      await vi.waitFor(() => probe(true), eventually);
+      // Simulate one bad API reader. Worker PUT and its own verification still succeed.
+      const read = h.storage.verifyObject.bind(h.storage);
+      const disconnected = vi
+        .spyOn(h.storage, 'verifyObject')
+        .mockImplementation(async (key) =>
+          key.startsWith('health/') === (failure === 'probe')
+            ? { ...(await read(key)), sha256: '0'.repeat(64) }
+            : read(key),
+        );
+      const r = await h.order();
+      const alert = () =>
+        h.db.reconciliationAlert.findMany({
+          where: { nodeRunId: r.first.id, reason: 'DELIVERY_STORAGE_UNREACHABLE' },
+        });
+      await vi.waitFor(async () => {
+        if (!(await h.parentRun(r.runId)).accountingFinalized)
+          expect(await alert()).toHaveLength(1);
+      }, eventually);
+      const snapshot = await h.parentRun(r.runId);
+      console.log('Delivery check', {
+        failure,
+        status: snapshot.status,
+        settled: snapshot.settledPoints,
+        frozen: snapshot.frozenPoints,
+        reads: disconnected.mock.calls.map(([key]) =>
+          key.startsWith('health/') ? 'probe' : 'asset',
+        ),
+      });
+      expect(snapshot.accountingFinalized).toBe(false);
+      expect(await alert()).toMatchObject([{ resolvedAt: null }]);
+      if (failure === 'asset')
+        expect(disconnected.mock.calls.some(([key]) => !key.startsWith('health/'))).toBe(true);
+      await vi.waitFor(() => probe(false), eventually);
+      expect(await h.parentRun(r.runId)).toMatchObject({
+        status: 'TRANSFERRING',
+        frozenPoints: 13,
+        settledPoints: 0,
+        releasedPoints: 0,
+      });
+      expect(await h.entries(r.runId)).toHaveLength(0);
+      const orders = await h.keys('mock-order:*');
+      expect(orders).toHaveLength(1);
+      disconnected.mockRestore();
+      await vi.waitFor(
+        async () => expect((await h.parentRun(r.runId)).status).toBe('SUCCEEDED'),
+        eventually,
+      );
+      await vi.waitFor(() => probe(true), eventually);
+      expect(await h.keys('mock-order:*')).toEqual(orders);
+      expect(await h.entries(r.runId)).toMatchObject([{ eventType: 'SETTLED', deltaPoints: 13 }]);
+      expect(await alert()).toMatchObject([{ resolvedAt: expect.any(Date) }]);
+      const asset = await h.db.assetObject.findFirstOrThrow({ where: { nodeRunId: r.first.id } });
+      const result = await h.content(r.student, asset.id);
+      expect(result.status).toBe(200);
+      expect(createHash('sha256').update(result.bytes).digest('hex')).toBe(asset.sha256);
     } finally {
-      await close();
+      vi.restoreAllMocks();
+      try {
+        await stop?.();
+      } finally {
+        await close();
+      }
     }
-  }
-}, 90_000);
+  },
+  90_000,
+);

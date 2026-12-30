@@ -32,10 +32,11 @@ export async function startWorker(env = process.env) {
   const report = () => console.error('[campus-ai-worker] processing failed');
   redis.on('error', report);
   let storageReady = false;
-  limits.checkDelivery = async () => {
-    storageReady = await checkStorage(db, redis, prefix, storage).catch(() => false);
-    if (!storageReady) console.error('[campus-ai-worker] API storage read check failed');
-    return storageReady;
+  limits.checkDelivery = async (nodeId) => {
+    const ok = await checkStorage(db, redis, prefix, storage, nodeId).catch(() => false);
+    storageReady = ok;
+    if (!ok) console.error('[campus-ai-worker] API storage read check failed');
+    return ok;
   };
   if (!(await limits.checkDelivery())) {
     redis.disconnect();
