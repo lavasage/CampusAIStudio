@@ -23,6 +23,7 @@ export const CampusRunSchema = z.object({
   id,
   assignmentId: id,
   studentId: id,
+  hasSubmission: z.boolean().optional(),
   status: RunStatusSchema,
   billingUnit: BillingUnitSchema,
   frozenPoints: z.number().int(),

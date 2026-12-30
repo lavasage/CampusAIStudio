@@ -150,7 +150,8 @@ export function studioDrafts(
   }
   function load(space: string, task: string, apply: (content: Content) => void) {
     const e = get(space, task);
-    const recovered = !e.apply && e.pending;
+    const firstMount = !e.apply;
+    const recovered = firstMount && e.pending;
     e.apply = apply;
     if (recovered) {
       // The edit was already queued before navigation. Revalidate the base
@@ -161,7 +162,10 @@ export function studioDrafts(
       apply(recovered.content);
       return;
     }
-    if (e.version === undefined && !e.reading && !e.error) void read(e).catch(onError);
+    // A home-page logout can flush this entry before its editor ever mounted.
+    // Bind the acknowledged content exactly once, never over a newer edit.
+    if (firstMount && e.stored) apply(e.stored);
+    else if (e.version === undefined && !e.reading && !e.error) void read(e).catch(onError);
   }
 
   function write(e: Entry, share?: { version: number; content: Content }) {
@@ -191,7 +195,8 @@ export function studioDrafts(
       if (e.pending && same(e.pending.content, result.content)) e.pending = undefined;
       else if (e.pending) e.pending.base = result.version;
       persist(e);
-      return !e.pending;
+      // A share acknowledges this revision even if a newer private edit is queued.
+      return !!share || !e.pending;
     }
     const request = (previous ? previous.then(send, send) : send())
       .catch(async (error) => {

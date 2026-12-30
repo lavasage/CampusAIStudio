@@ -1095,3 +1095,138 @@ test.describe('R1 persistence invariants', () => {
     ]);
   });
 });
+
+test.describe('Overlapping requests', () => {
+  test.describe.configure({ timeout: 150000 });
+  test.beforeEach(() => {
+    if (process.env.PLAYWRIGHT_BASE_URL || !process.env.CAIS_E2E_PROJECT)
+      throw Error('Use the isolated browser fixture only');
+  });
+
+  test.describe('independent review of private board recovery', () => {
+    test.use({ ownCourse: true });
+    test('partial home flush followed by return to editor keeps the successful task intact', async ({
+      page: p,
+      f,
+    }) => {
+      await open(p, f);
+      const pick = p.locator('#assignPick');
+      const b = f.path.replace(f.task, f.other);
+      await p.route('**' + f.path, (route) =>
+        route.request().method() === 'POST' ? route.abort() : route.continue(),
+      );
+      await p.route('**' + b, (route) =>
+        route.request().method() === 'POST' ? route.abort() : route.continue(),
+      );
+      await prompt(p).fill('A saved from cache');
+      await pick.selectOption(f.other);
+      await expect(button(p, 'shareBoard')).toBeEnabled();
+      await prompt(p).fill('B pending in cache');
+      await p.reload();
+      await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
+      await p.unroute('**' + f.path);
+      await p.unroute('**' + b);
+      await p.route('**' + b, (route) =>
+        route.request().method() === 'POST' ? route.fulfill({ status: 503 }) : route.continue(),
+      );
+      await act(p, 'logout');
+      const dialog = p.locator('dialog');
+      await expect(dialog).toContainText(copy.campus.boards.unsaved);
+      await dialog.getByRole('button', { name: copy.campus.boards.stay, exact: true }).click();
+      await idle(p);
+      await expect(pick).toHaveValue(f.other);
+      await expect(prompt(p)).toHaveValue('B pending in cache');
+      const before = await read(p, f.path);
+      expect(before).toMatchObject({ version: 2, content: { draft: 'A saved from cache' } });
+      await pick.selectOption(f.task);
+      await idle(p);
+      await expect(button(p, 'shareBoard')).toBeEnabled();
+      const shown = await prompt(p).inputValue();
+      await act(p, 'shareBoard');
+      await p.locator('dialog #workspace-form button[type=submit]').click();
+      await idle(p);
+      const teacherRows = await read(p, '/api/v1/spaces/' + f.space + '/teaching-snapshots');
+      await act(p, 'savePrivate');
+      await idle(p);
+      const actual = await read(p, f.path);
+      console.log('PARTIAL FLUSH', JSON.stringify({ before, shown, teacherRows, actual }));
+      expect.soft(shown).toBe(before.content.draft);
+      expect.soft(teacherRows[0]?.content.draft).toBe(shown);
+      expect.soft(actual.content.draft).toBe(before.content.draft);
+      expect(teacherRows[0].content.shots).toEqual(before.content.shots);
+      expect(actual.content.shots).toEqual(before.content.shots);
+      await pick.selectOption(f.other);
+      await expect(prompt(p)).toHaveValue('B pending in cache');
+    });
+  });
+  test.describe('additional share and logout checks', () => {
+    test.use({ ownCourse: true });
+    test('return after unsuccessful logout still shows the already-saved cache', async ({
+      page: p,
+      f,
+    }) => {
+      await open(p, f);
+      await p.route('**' + f.path, (route) => route.abort());
+      await prompt(p).fill('single pending');
+      await p.reload();
+      await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
+      await p.unroute('**' + f.path);
+      await p.route('**/api/v1/auth/logout', (route) => route.fulfill({ status: 503 }), {
+        times: 1,
+      });
+      await act(p, 'logout');
+      await expect(p.locator('.portal-error')).toContainText(copy.login.session.logoutFailed);
+      await idle(p);
+      const before = await read(p, f.path);
+      expect(before).toMatchObject({ version: 2, content: { draft: 'single pending' } });
+      await enter(p, f);
+      await expect(button(p, 'shareBoard')).toBeEnabled();
+      const shown = await prompt(p).inputValue();
+      await act(p, 'savePrivate');
+      await idle(p);
+      const after = await read(p, f.path);
+      console.log('SINGLE RESTORE', JSON.stringify({ before, shown, after }));
+      expect.soft(shown).toBe(before.content.draft);
+      expect.soft(after.content.draft).toBe(before.content.draft);
+      await prompt(p).fill('');
+      await act(p, 'savePrivate');
+      await idle(p);
+      expect((await read(p, f.path)).content.draft).toBe('');
+    });
+    test('share status is visible after typing private edits while share receipt was pending', async ({
+      page: p,
+      f,
+    }) => {
+      await open(p, f);
+      await act(p, 'shareBoard');
+      const done = Promise.withResolvers<void>(),
+        release = Promise.withResolvers<void>();
+      await p.route(
+        '**' + f.path,
+        async (r) => {
+          const response = await r.fetch();
+          done.resolve();
+          await release.promise;
+          await r.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      try {
+        await p.locator('dialog #workspace-form button[type=submit]').click();
+        await done.promise;
+        await prompt(p).fill('private after sharing');
+      } finally {
+        release.resolve();
+      }
+      await idle(p);
+      await expect
+        .poll(async () => (await read(p, f.path)).content.draft)
+        .toBe('private after sharing');
+      const rows = await read(p, '/api/v1/spaces/' + f.space + '/teaching-snapshots');
+      expect(rows).toMatchObject([{ content: prefill }]);
+      const toast = await p.locator('#toast').textContent();
+      console.log('SHARED WHILE TYPING', JSON.stringify({ toast, rows }));
+      expect(toast).toContain(copy.campus.boards.sent);
+    });
+  });
+});

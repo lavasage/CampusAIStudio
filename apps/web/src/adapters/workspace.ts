@@ -500,7 +500,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             Object.assign(
               target,
               boardContent(defaults),
-              { modelGroup: defaults.modelGroup },
+              { modelGroup: defaults.modelGroup, source: defaults.source },
               content,
             );
             if (current?.policy.gatewayRoutes && target.outputMode === 'all') {
@@ -514,15 +514,30 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         });
         showDraftNotice();
       }
-      syncStudioSelectors();
       if (fit) canvas.fit();
       else canvas.draw();
     }
+    syncSelectors();
   }
   async function refresh() {
     const version = ++refreshVersion;
     const next = await loadCampus(user, signal, term);
     if (signal.aborted || version !== refreshVersion) return;
+    // A delayed list cannot supersede an acknowledged grade. Only retain grades
+    // for submissions still visible in this user's fresh, authorized response.
+    if (role === 'TEACHER' && data) {
+      const known = new Map(
+        data.items.flatMap((s) => s.submissions.map((w) => [w.id, w] as const)),
+      );
+      for (const space of next.items)
+        for (const work of space.submissions) {
+          const prior = known.get(work.id);
+          if (prior && (prior.reviewVersion ?? 0) > (work.reviewVersion ?? 0)) {
+            work.reviewVersion = prior.reviewVersion;
+            work.review = prior.review;
+          }
+        }
+    }
     data = next;
     term = data.semesterId;
     draftFor(
@@ -1443,10 +1458,25 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const s = data.items.find((s) => s.submissions.some((w) => w.id === id)),
       sub = s?.submissions.find((w) => w.id === id);
     if (!s || !sub) return;
+    const spaceId = s.id;
+    const { assignmentId, studentId } = sub;
+    const target = () => {
+      if (state.page === 'detail' && (state.k !== spaceId || val('monitor') !== assignmentId))
+        return;
+      return data.items
+        .find((item) => item.id === spaceId && item.canManage)
+        ?.submissions.find(
+          (row) =>
+            row.id === id && row.assignmentId === assignmentId && row.studentId === studentId,
+        );
+    };
     const initial = reviewEdits.get(id);
     let version = initial?.version ?? sub.reviewVersion ?? 0;
     const review = sub.review,
       can = s.canManage && role === 'TEACHER';
+    if (can && !target()) throw new RequestError(409, 'REVIEW_CHANGED');
+    const assignment = s.assignments.find((item) => item.id === assignmentId);
+    const student = s.view.members?.find((item) => item.userId === studentId);
     const delivered =
       s.runs.find((r) => r.id === sub.workflowRunId)?.nodes.flatMap((n) => n.assets) ?? [];
     const mediaLabels: Record<string, string> = { image: c.image, video: c.video, audio: c.audio };
@@ -1464,8 +1494,19 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         (can ? '<section id="review-preview" aria-live="polite"></section>' : '')
       : '';
     modal(
-      c.reviewNote,
-      body +
+      [
+        c.reviewNote,
+        assignment?.title,
+        student?.displayName,
+        sanitizePublicIdentifier(student?.studentNumber, ''),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      view.v.row(
+        c.submittedAt,
+        new Date(sub.submittedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }),
+      ) +
+        body +
         (can
           ? button(c.refreshReviews, 'refresh') +
             '<section id="review-change" aria-live="polite" hidden></section>'
@@ -1513,9 +1554,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     });
     form.addEventListener('input', () => reviewEdits.set(id, inputValues()));
     function reconcile() {
-      const latest = data.items
-        .find((x) => x.id === s?.id && x.canManage)
-        ?.submissions.find((x) => x.id === id);
+      const latest = target();
       if (!latest) {
         save.hidden = true;
         choice.hidden = true;
@@ -1524,7 +1563,13 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       }
       const remote = latest.review;
       const next = latest.reviewVersion ?? 0;
-      const conflict = Boolean(remote && next !== version);
+      if (next < version) {
+        save.hidden = true;
+        choice.hidden = true;
+        message(c.savedRefreshFailed, true);
+        return;
+      }
+      const conflict = Boolean(remote && next > version);
       save.hidden = conflict;
       choice.hidden = !conflict;
       if (!remote || !conflict) return;
@@ -1566,6 +1611,11 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     reconcile();
     async function submitReview() {
       if (!current() || save.hidden) return;
+      const row = target();
+      if (!row || (row.reviewVersion ?? 0) !== version) {
+        reconcile();
+        return;
+      }
       const sent = inputValues();
       reviewEdits.set(id, sent);
       const body = GradeSubmissionSchema.parse({
@@ -1585,12 +1635,21 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       // The server accepted only this snapshot. Typing is allowed during the
       // request and during the subsequent list refresh.
       version = sent.version + 1;
+      row.reviewVersion = version;
+      row.review = {
+        reviewerId: user.userId,
+        score: body.score,
+        comment: body.comment,
+        recommended: body.recommended,
+      };
       let refreshed = true;
       try {
         await refresh();
       } catch (error) {
         if (error instanceof RequestError && error.status === 401) throw error;
         refreshed = false;
+        if (state.page === 'detail' && !current()) main.innerHTML = retryCard();
+        else render();
       }
       const now = inputValues();
       const changed =
@@ -1599,7 +1658,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         now.recommended !== sent.recommended;
       if (changed) reviewEdits.set(id, now);
       else reviewEdits.delete(id);
-      if (!current()) return;
+      if (!current()) {
+        if (!signal.aborted && !refreshed) message(c.savedRefreshFailed, true);
+        return;
+      }
       if (changed) {
         message(c.reviewLaterEdits);
         if (refreshed) reconcile();
@@ -2410,11 +2472,11 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       queueBoard();
     render();
   }
-  function syncStudioSelectors() {
-    // A native select updates before its change handler. Do not let a busy
-    // dispatch drop that change while typing still targets the previous draft.
-    if (state.page !== 'studio') return;
-    for (const el of main.querySelectorAll('select')) {
+  function syncSelectors() {
+    // Native controls update before dispatch. Keep the visible object and
+    // request target together, including after a render during a pending save.
+    const selector = state.page === 'studio' ? 'select' : '#monitor, #termPick, #spacePick';
+    for (const el of main.querySelectorAll<HTMLSelectElement>(selector)) {
       if (busy && !el.disabled) {
         el.dataset.busyLock = 'true';
         el.disabled = true;
@@ -2427,7 +2489,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   async function dispatch(fn: () => Promise<void>) {
     if (busy) return;
     busy = true;
-    syncStudioSelectors();
+    syncSelectors();
     root.setAttribute('aria-busy', 'true');
     const submitBtn = dialog.open
       ? dialog.querySelector<HTMLButtonElement>('#workspace-form button[type="submit"]')
@@ -2447,7 +2509,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         submitBtn.textContent = prevSubmitLabel || c.save;
       }
       busy = false;
-      syncStudioSelectors();
+      syncSelectors();
       root.removeAttribute('aria-busy');
       if (pendingPage && !signal.aborted) {
         const page = pendingPage;
@@ -2555,12 +2617,19 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       }
       void dispatch(async () => {
         switch (el.id) {
-          case 'termPick':
+          case 'termPick': {
+            const previous = term;
+            try {
+              term = el.value;
+              await refresh();
+            } catch (error) {
+              term = el.value = previous;
+              throw error;
+            }
             state.gallerySelection.clear();
             resetGallery();
-            term = el.value;
-            await refresh();
             return;
+          }
           case 'spacePick':
             draftFor(el.value);
             break;

@@ -304,3 +304,385 @@ test.describe('Class progress, feedback and portfolio', () => {
       }
     });
 });
+
+test.describe('Overlapping requests', () => {
+  test.describe.configure({ timeout: 150000 });
+  test.beforeEach(() => {
+    if (process.env.PLAYWRIGHT_BASE_URL || !process.env.CAIS_E2E_PROJECT)
+      throw Error('Use the isolated browser fixture only');
+  });
+  test('audit teaching: assignment visible after Esc and failed refresh matches persisted grade', async ({
+    page: t,
+    browser,
+  }, info) => {
+    test.setTimeout(200000);
+
+    const s = await browser.newPage({
+      baseURL: info.project.use.baseURL,
+      viewport: info.project.use.viewport,
+    });
+    const admin = await browser.newPage({
+      baseURL: info.project.use.baseURL,
+      viewport: info.project.use.viewport,
+    });
+    const peer = await browser.newPage({
+      baseURL: info.project.use.baseURL,
+      viewport: info.project.use.viewport,
+    });
+    try {
+      const f = await setup(t, s, admin);
+      const A = await f.submit(),
+        B = await f.submit(f.other);
+      await peer.goto('/');
+      await peer.getByRole('button', { name: copy.roles.STUDENT, exact: true }).click();
+      await peer
+        .getByRole('button', { name: copy.login.demo.fill.replace('{role}', copy.roles.STUDENT) })
+        .click();
+      await peer.getByLabel(copy.login.identifiers.student.label, { exact: true }).fill('S2403');
+      await peer.getByRole('button', { name: copy.login.submit, exact: true }).click();
+      await expect(peer.locator('#main')).toHaveAttribute('data-page', 'home');
+      const peerId = (await request(peer, '/auth/me')).user.userId;
+      await request(t, f.base + '/members/' + peerId + '/allowance', {
+        action: 'GRANT',
+        points: 100,
+        reason: 'Study',
+      });
+      const { runId } = await request(
+        peer,
+        '/workflows/runs',
+        {
+          spaceId: f.spaceId,
+          assignmentId: f.assignmentId,
+          prompt: 'Peer daylight',
+          steps: [{ modelId: 'seedream-5.5', quantity: 1 }],
+        },
+        202,
+      );
+      const lookup = async () =>
+        (await request(peer, f.base + '/runs')).find((r: { id: string }) => r.id === runId);
+      await expect
+        .poll(lookup, { timeout: 60000 })
+        .toMatchObject({ status: 'SUCCEEDED', studentId: peerId, frozenPoints: 0 });
+      await request(peer, f.base + '/runs/' + runId + '/submit-work', {});
+      await act(t, 'nav', 'spaces');
+      await expect(t.locator('#main')).toHaveAttribute('data-page', 'spaces');
+      await expect(t.locator('[aria-busy="true"] #main')).toHaveCount(0);
+      await act(t, 'space', f.spaceId);
+      const panel = t.locator('.class-progress');
+      const select = panel.locator('#monitor');
+      const work = (account: string) =>
+        panel
+          .locator('#classProgressList .row')
+          .filter({ hasText: account })
+          .locator('[data-a=work]');
+      await select.selectOption(f.assignmentId);
+      await expect(work('S2401')).toHaveAttribute('data-v', A.submission);
+      await work('S2403').click();
+      await t.locator('dialog #score').fill('80');
+      await t.locator('dialog #comment').fill('Grade for S2403 Still life');
+      const requested = Promise.withResolvers<void>(),
+        release = Promise.withResolvers<void>();
+      await t.route(
+        '**' + f.base + '/submissions',
+        async (route) => {
+          requested.resolve();
+          await release.promise;
+          await route.fulfill({ status: 503, json: { code: 'REQUEST_FAILED' } });
+        },
+        { times: 1 },
+      );
+      await t.locator('dialog button[type=submit]').click();
+      try {
+        await requested.promise;
+        await t.keyboard.press('Escape');
+        await expect(t.locator('dialog')).toBeHidden();
+        if (await select.isEnabled()) await select.selectOption(f.other);
+      } finally {
+        release.resolve();
+      }
+      await expect(t.locator('[aria-busy="true"] #main')).toHaveCount(0);
+      await expect(panel).toBeHidden();
+      await expect(t.locator('#main .load-error')).toBeVisible();
+      expect((await teachingReceipt(f.spaceId, A.submission, A.asset.id)).review).toBeNull();
+      expect((await teachingReceipt(f.spaceId, B.submission, B.asset.id)).review).toBeNull();
+      await t.locator('#main [data-a="refresh"]').click();
+      await expect(select).toBeEnabled();
+      await select.selectOption(f.other);
+      await expect(work('S2401')).toHaveAttribute('data-v', B.submission);
+
+      const title = await select.locator('option:checked').innerText();
+      const target = await work('S2401').getAttribute('data-v');
+      console.log(
+        'GRADING TARGET',
+        JSON.stringify({
+          title,
+          live: await select.inputValue(),
+          assignmentA: f.assignmentId,
+          assignmentB: f.other,
+          workA: A.submission,
+          workB: B.submission,
+          target,
+          toast: await t.locator('#toast').innerText(),
+        }),
+      );
+      await panel.screenshot({ path: info.outputPath('audit-misgrade.png') });
+      await work('S2401').click();
+      await expect(t.locator('dialog #dlgtitle')).toContainText('Contrast');
+      await expect(t.locator('dialog #dlgtitle')).toContainText('S2401');
+      await t.locator('dialog #score').fill('92');
+      await t.locator('dialog #comment').fill('Grade for S2401 ' + title);
+      const posted = t.waitForResponse(
+        (r) => r.request().method() === 'POST' && r.url().endsWith('/review'),
+      );
+      await t.locator('dialog button[type=submit]').click();
+      const response = await posted;
+      expect(response.status()).toBe(200);
+      expect(response.url()).toContain('/submissions/' + B.submission + '/review');
+      await expect(t.locator('dialog')).toBeHidden();
+      const readA = await teachingReceipt(f.spaceId, A.submission, A.asset.id);
+      const readB = await teachingReceipt(f.spaceId, B.submission, B.asset.id);
+      console.log(
+        'GRADING RECEIPT',
+        JSON.stringify({
+          visible: title,
+          post: response.url(),
+          status: response.status(),
+          reviewA: readA.review,
+          reviewB: readB.review,
+        }),
+      );
+      expect.soft(readA.review).toBeNull();
+      expect(readB.review).toMatchObject({ score: 92, comment: 'Grade for S2401 Contrast' });
+    } finally {
+      await peer.close();
+      await s.close();
+      await admin.close();
+    }
+  });
+  test('audit feedback: acknowledged grade must not conflict with older cache after list 503', async ({
+    page: t,
+    browser,
+  }, info) => {
+    test.setTimeout(150000);
+    const s = await browser.newPage({
+      baseURL: info.project.use.baseURL,
+      viewport: info.project.use.viewport,
+    });
+    const admin = await browser.newPage({
+      baseURL: info.project.use.baseURL,
+      viewport: info.project.use.viewport,
+    });
+    try {
+      const f = await setup(t, s, admin);
+      const first = await f.submit();
+      const review = f.base + '/submissions/' + first.submission + '/review';
+      const old = { score: 60, comment: 'v1 original grade', recommended: false };
+      await request(t, review, old);
+      await act(t, 'nav', 'reviews');
+      await expect(t.locator('#main')).toHaveAttribute('data-page', 'reviews');
+      await expect(t.locator('[aria-busy="true"] #main')).toHaveCount(0);
+      await act(t, 'work', first.submission);
+      const dialog = t.locator('dialog');
+      const score = dialog.locator('#score');
+      const comment = dialog.locator('#comment');
+      const save = dialog.locator('button[type=submit]');
+      await expect(score).toHaveValue('60');
+      await expect(comment).toHaveValue(old.comment);
+      await score.fill('80');
+      await comment.fill('v2 server acknowledged');
+      const committed = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await t.route(
+        '**' + review,
+        async (route) => {
+          const response = await route.fetch();
+          console.log('AUDIT grade POST', response.status());
+          committed.resolve();
+          await release.promise;
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      const failedList = t.waitForResponse(
+        (r) => r.url().endsWith(f.base + '/submissions') && r.status() === 503,
+      );
+      await t.route(
+        '**' + f.base + '/submissions',
+        (r) => r.fulfill({ status: 503, json: { code: 'REQUEST_FAILED' } }),
+        { times: 1 },
+      );
+      await save.click();
+      try {
+        await committed.promise;
+        await score.fill('90');
+        await comment.fill('v3 still editing');
+      } finally {
+        release.resolve();
+      }
+      await failedList;
+      await expect(save).toBeEnabled();
+      await expect(dialog.locator('#form-status')).toContainText(c.reviewLaterEdits);
+      const stored = await teachingReceipt(f.spaceId, first.submission, first.asset.id);
+      expect(stored.review).toMatchObject({
+        version: 2,
+        score: 80,
+        comment: 'v2 server acknowledged',
+      });
+      await t.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await act(t, 'work', first.submission);
+      await expect(score).toHaveValue('90');
+      await expect(comment).toHaveValue('v3 still editing');
+      const choice = dialog.locator('#review-change');
+      console.log(
+        'AUDIT stale grade',
+        JSON.stringify({
+          persisted: stored.review,
+          draft: await comment.inputValue(),
+          dialog: await dialog.innerText(),
+          offerVisible: await choice.isVisible(),
+        }),
+      );
+      await dialog.screenshot({ path: info.outputPath('audit-stale-grade.png') });
+      if (await dialog.locator('#use-latest').isVisible()) {
+        await dialog.locator('#use-latest').click();
+        console.log(
+          'AUDIT after adopting latest',
+          await score.inputValue(),
+          await comment.inputValue(),
+        );
+        expect.soft(await score.inputValue()).not.toBe('60');
+        expect.soft(await comment.inputValue()).toBe('v2 server acknowledged');
+      }
+      await expect(choice).not.toContainText(old.comment, { timeout: 800 });
+      await expect(choice).toBeHidden();
+      await expect(score).toHaveValue('90');
+      await expect(comment).toHaveValue('v3 still editing');
+      await save.click();
+      await expect(dialog).toBeHidden();
+      const final = await teachingReceipt(f.spaceId, first.submission, first.asset.id);
+      expect(final.review).toMatchObject({ version: 3, score: 90, comment: 'v3 still editing' });
+    } finally {
+      await s.close();
+      await admin.close();
+    }
+  });
+  test('audit progress: avoid false unsubmitted status when the lists straddle delivery', async ({
+    page: t,
+    browser,
+  }, info) => {
+    test.setTimeout(120000);
+
+    const s = await browser.newPage({
+      baseURL: info.project.use.baseURL,
+      viewport: info.project.use.viewport,
+    });
+    const admin = await browser.newPage({
+      baseURL: info.project.use.baseURL,
+      viewport: info.project.use.viewport,
+    });
+    try {
+      const f = await setup(t, s, admin);
+      await act(t, 'nav', 'spaces');
+      await expect(t.locator('#main')).toHaveAttribute('data-page', 'spaces');
+      await expect(t.locator('[aria-busy="true"] #main')).toHaveCount(0);
+      await act(t, 'space', f.spaceId);
+      const panel = t.locator('.class-progress');
+      await panel.locator('#monitor').selectOption(f.assignmentId);
+      const row = panel.locator('#classProgressList .row').filter({ hasText: 'S2401' });
+      await expect(row).toContainText(c.notStarted);
+      // Replay only one real earlier GET. All other reads use the current server.
+      const older = await t.request.get('/api/v1' + f.base + '/submissions');
+      expect(older.status()).toBe(200);
+      expect(await older.json()).toEqual([]);
+      const submitted = await f.submit();
+      await t.route('**' + f.base + '/submissions', (route) => route.fulfill({ response: older }), {
+        times: 1,
+      });
+      const arrived = t.waitForResponse(
+        (r) => r.url().endsWith(f.base + '/runs') && r.status() === 200,
+      );
+      await act(t, 'refresh');
+      const runs = await (await arrived).json();
+      expect(runs).toContainEqual(
+        expect.objectContaining({ id: submitted.runId, status: 'SUCCEEDED' }),
+      );
+      await expect(t.locator('[aria-busy="true"] #main')).toHaveCount(0);
+      const persisted = await teachingReceipt(f.spaceId, submitted.submission, submitted.asset.id);
+      expect(persisted.review).toBeNull();
+      const shown = await row.innerText();
+      await expect(row.locator('[data-a=work]')).toHaveAttribute('data-v', submitted.submission);
+      await expect(panel.locator('[data-v=pending] strong')).toHaveText('1');
+      await expect(panel.locator('[data-v=ready] strong')).toHaveText('0');
+      console.log(
+        'AUDIT split reads',
+        JSON.stringify({ run: submitted.runId, submission: persisted.submissionId, shown }),
+      );
+      await panel.screenshot({ path: info.outputPath('audit-split-progress.png') });
+      await act(t, 'refresh');
+      await expect(row.locator('[data-a=work]')).toHaveAttribute('data-v', submitted.submission);
+      console.log('AUDIT after second refresh', await row.innerText());
+      expect(shown).not.toContain(c.progressGroups.ready);
+    } finally {
+      await s.close();
+      await admin.close();
+    }
+  });
+  test('adopting the cloud version clears the earlier continuation reference', async ({
+    page: t,
+    browser,
+  }, info) => {
+    test.setTimeout(120000);
+    const s = await browser.newPage({
+      baseURL: info.project.use.baseURL,
+      viewport: info.project.use.viewport,
+    });
+    const admin = await browser.newPage({
+      baseURL: info.project.use.baseURL,
+      viewport: info.project.use.viewport,
+    });
+    try {
+      const f = await setup(t, s, admin);
+      const x = await f.submit();
+      const path = f.base + '/assignments/' + f.assignmentId + '/board';
+      const original = {
+        draft: 'Cloud only',
+        shots: ['', '', ''],
+        styleRef: '',
+        lockStyle: false,
+        camera: '',
+        ratio: '16:9',
+        narration: '',
+        soundtrack: '',
+      };
+      await request(s, path, { version: 0, content: original, share: false });
+      await s.reload();
+      await expect(s.locator('#main')).toHaveAttribute('data-page', 'home');
+      await act(s, 'nav', 'tasks');
+      await act(s, 'task', x.runId);
+      await act(s, 'useAgain', x.runId);
+      await act(s, 'keepRemote');
+      await expect(s.locator('#prompt')).toHaveValue(original.draft);
+      await s.route('**/api/v1/workflows/runs', (r) => r.fulfill({ status: 503 }), { times: 1 });
+      const posted = s.waitForRequest(
+        (r) => r.method() === 'POST' && r.url().endsWith('/workflows/runs'),
+        { timeout: 10000 },
+      );
+      await act(s, 'generate');
+      const body = (await posted).postDataJSON();
+      console.log(
+        'AUDIT continuation',
+        JSON.stringify({
+          run: x.runId,
+          prompt: body.prompt,
+          visible: await s.locator('#prompt').inputValue(),
+        }),
+      );
+      expect(body.prompt).toContain(original.draft);
+      expect(body.prompt).not.toContain(x.runId);
+    } finally {
+      await s.close();
+      await admin.close();
+    }
+  });
+});

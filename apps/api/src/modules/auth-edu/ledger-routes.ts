@@ -531,6 +531,7 @@ export function registerLedgerRoutes(
             status: true,
             billingUnit: true,
             accountingFinalized: true,
+            _count: { select: { submissions: true } },
             frozenPoints: true,
             settledPoints: true,
             intentSnapshot: true,
@@ -553,8 +554,16 @@ export function registerLedgerRoutes(
           },
         });
         return runs.map(
-          ({ intentSnapshot, enqueuedAt, nodes, accountingFinalized: orderFinalized, ...run }) => ({
+          ({
+            intentSnapshot,
+            enqueuedAt,
+            nodes,
+            _count,
+            accountingFinalized: orderFinalized,
+            ...run
+          }) => ({
             ...run,
+            hasSubmission: _count.submissions > 0,
             enqueuedAt: enqueuedAt.toISOString(),
             prompt: z.object({ prompt: z.string() }).safeParse(intentSnapshot).data?.prompt ?? '',
             nodes: nodes.map(({ assets, accountingFinalized, ...node }) => ({

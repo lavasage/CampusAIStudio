@@ -143,6 +143,24 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
     ta = user.role === 'TA';
   const get = <T>(path: string, schema: { parse: (v: unknown) => T }) =>
     api(path, schema, { signal });
+  async function deliveries(path: string) {
+    if (!teacher && user.role !== 'STUDENT') return { runs: [], submissions: [] };
+    // Reads can straddle a submission. Never classify a student from incompatible
+    // lists. Retry the pair once, and surface a failed refresh if they still differ.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const [runs, submissions] = await Promise.all([
+        get(path + '/runs', CampusRunSchema.array()),
+        get(path + '/submissions', SubmissionViewSchema.array()),
+      ]);
+      const submitted = new Set(submissions.map((w) => w.workflowRunId).filter(Boolean));
+      const consistent = runs.every((r) => {
+        const found = submitted.delete(r.id);
+        return r.hasSubmission === undefined || r.hasSubmission === found;
+      });
+      if (consistent && !submitted.size) return { runs, submissions };
+    }
+    throw new RequestError(503, 'REQUEST_FAILED');
+  }
   const [spaces, terms, ledger, teachers, accountState, health] = await Promise.all([
     get('/spaces', SpaceListSchema),
     admin || teacher ? get('/semesters', SemesterListSchema) : [],
@@ -170,8 +188,7 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
           const [
             view,
             assignments,
-            runs,
-            submissions,
+            { runs, submissions },
             supplements,
             roster,
             policy,
@@ -180,10 +197,7 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
           ] = await Promise.all([
             get(path, SpaceViewSchema),
             get(path + '/assignments', ExtendedAssignmentViewSchema.array()),
-            teacher || user.role === 'STUDENT' ? get(path + '/runs', CampusRunSchema.array()) : [],
-            teacher || user.role === 'STUDENT'
-              ? get(path + '/submissions', SubmissionViewSchema.array())
-              : [],
+            deliveries(path),
             user.role !== 'STUDENT'
               ? get(path + '/supplements', ExtendedSupplementViewSchema.array())
               : [],
