@@ -105,6 +105,19 @@ test('teacher to budget to mobile generation and protected review, then archive'
       .locator('[data-a=launch]')
       .click();
     await expect(student.locator('.libtv-bar button')).toHaveCount(5);
+    const jumps = student.locator('#studio-links button');
+    for (const [index, target] of [
+      [1, '.inspector-panel'],
+      [2, '.monitor'],
+      [3, '.studio-bottom'],
+      [0, '.studio-toolbar'],
+    ] as const) {
+      await jumps.nth(index).click();
+      await expect(student.locator(target)).toBeFocused();
+      await expect(student.locator(target)).toBeInViewport();
+      await expect(student.locator('#nav')).toBeInViewport({ ratio: 1 });
+      expect(await student.evaluate(() => window.scrollY)).toBe(0);
+    }
     await act(student, 'studioMod', 'script');
     await student.locator('[data-shot="0"]').fill('Wide');
     await act(student, 'studioMod', 'asset');

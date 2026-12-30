@@ -237,8 +237,8 @@ input:focus-visible {
   margin-inline: auto;
   padding-block: clamp(32px, 5.5vh, 68px) clamp(44px, 8vh, 88px);
   display: grid;
-  grid-template-columns: minmax(0, 470px) minmax(0, 430px);
-  justify-content: space-between;
+  grid-template-columns: minmax(0, 416px) minmax(0, 416px);
+  justify-content: center;
   align-items: center;
   gap: clamp(32px, 6vw, 88px);
 }
@@ -250,7 +250,7 @@ input:focus-visible {
 }
 .role-picker h1 {
   margin-bottom: 20px;
-  font-size: clamp(28px, 2.8vw, 42px);
+  font-size: clamp(24px, 2vw, 28px);
   font-weight: 680;
   letter-spacing: -0.015em;
   line-height: 1.22;
@@ -266,13 +266,13 @@ input:focus-visible {
 .role-tile {
   position: relative;
   min-width: 0;
-  min-height: 88px;
+  min-height: 80px;
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 18px 20px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--tile);
   color: var(--ink);
   text-align: start;
@@ -349,9 +349,9 @@ input:focus-visible {
   min-width: 0;
   padding: clamp(24px, 2.5vw, 36px);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 10px;
   background: var(--surface);
-  box-shadow: 0 14px 40px rgb(15 23 42 / 9%);
+  box-shadow: 0 5px 18px rgb(32 27 23 / 5%);
 }
 .panel-heading {
   display: grid;
@@ -524,6 +524,7 @@ input:focus-visible {
   margin-top: 14px;
 }
 .text-link-button {
+  min-height: 40px;
   padding: 4px 2px;
   border: 0;
   background: transparent;
@@ -646,7 +647,7 @@ input:focus-visible {
     font-size: 14px;
   }
   .selected-mark {
-    inset: auto 9px 10px auto;
+    inset: 8px 8px auto auto;
     width: 15px;
     height: 15px;
   }

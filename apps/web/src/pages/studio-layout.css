@@ -1,0 +1,270 @@
+/* Keep jumps independent of editor state. A draft recovery notice always takes priority. */
+.campus-workspace #main[data-page='studio'] {
+  --focus: #edc69c;
+  --divider: color-mix(in srgb, var(--bfa-silver) 30%, var(--surface));
+  --gold: #d3ab82;
+  --line: var(--divider);
+  --red-ink: #ff938d;
+  --stage: #141210;
+  scroll-padding-top: 54px;
+  padding-block: 16px 32px;
+}
+.campus-workspace #main[data-page='studio'] .pagetitle {
+  margin-bottom: 6px;
+}
+#studio-links {
+  background: var(--stage);
+  position: sticky;
+  top: -16px;
+  z-index: 3;
+  padding: 4px 0;
+  margin: 0 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+#main:has(#draft-notice:not([hidden])) #studio-links {
+  position: static;
+}
+#studio-links nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#studio-links button {
+  color: var(--secondary);
+  padding: 0 12px;
+  min-height: 34px;
+  font-size: 13px;
+  border-radius: 5px;
+}
+#studio-links button:hover,
+#studio-links button:focus-visible {
+  color: var(--gold);
+  background: var(--surface);
+}
+#main .studio-toolbar [data-a='studioMod'] span:last-child {
+  display: none;
+}
+#main .studio-toolbar [data-a='studioMod'] {
+  min-height: 34px;
+}
+#main[data-page='studio']
+  :is(
+    .graph-panel,
+    .graph-switch,
+    .graph-zoom,
+    .flow-tile,
+    .wallet-chip,
+    .assignment-brief,
+    .model-card
+  ) {
+  border-radius: 6px;
+  box-shadow: none;
+}
+#main[data-page='studio'] .graph-bar strong {
+  font-size: 15px;
+}
+#main[data-page='studio'] .sync-state {
+  color: var(--secondary);
+  font-size: 12px;
+}
+#main[data-page='studio'] .graph-panel button {
+  min-width: 34px;
+  min-height: 32px;
+}
+#main[data-page='studio'] .graph-zoom button {
+  padding-inline: 6px;
+}
+#main[data-page='studio'] .media-strip {
+  min-height: 48px;
+}
+#main[data-page='studio'] .graph-panel .canvas-board {
+  background-image: radial-gradient(#504840 0.8px, transparent 1px);
+  height: clamp(322px, 37vh, 460px);
+}
+#main[data-page='studio'] .flow-tile {
+  background: var(--elev);
+  border-color: #645649;
+}
+#main[data-page='studio'] .flow-tile span {
+  font-size: 13px;
+  color: var(--secondary);
+}
+#main[data-page='studio'] .node-flow > svg {
+  stroke: var(--gold);
+}
+#main[data-page='studio'] .studio-grid {
+  gap: 14px;
+}
+#main[data-page='studio'] .studio-context {
+  max-width: 100%;
+}
+#main[data-page='studio'] .wallet-chip {
+  white-space: normal;
+}
+#main[data-page='studio'] .model-grid {
+  gap: 6px;
+}
+#main[data-page='studio'] .model-card {
+  font-size: 13px;
+  min-height: 38px;
+  overflow-wrap: anywhere;
+}
+#main[data-page='studio'] .model-card:disabled {
+  opacity: 0.72;
+}
+#main[data-page='studio'] .assignment-brief {
+  /* Contain the screen-reader description so jumping to the inspector
+     scrolls only the editor, never the entire document behind it. */
+  position: relative;
+  padding: 6px 0;
+  background: none;
+  border: 0;
+}
+#main[data-page='studio'] .model-section-title {
+  flex-wrap: wrap;
+}
+#main[data-page='studio'] .model-tabs button {
+  min-height: 30px;
+}
+html[data-theme]
+  .campus-workspace
+  #main[data-page='studio']
+  :is(.model-tabs, .shot-tabs, .format-tabs, .studio-toolbar > [role='group'])
+  button.on,
+html[data-theme]
+  .campus-workspace
+  #main[data-page='studio']
+  :is(.model-card.on, .flow-tile[aria-pressed='true']) {
+  color: #fff;
+  background: #392c21;
+  border-color: var(--gold);
+}
+#main[data-page='studio'] .inspector-body {
+  padding: 12px 15px 6px;
+}
+#main[data-page='studio'] .board-actions {
+  margin-bottom: 8px;
+}
+html[data-theme] .campus-workspace #main[data-page='studio'] .quote {
+  background: var(--elev);
+  padding: 10px 14px 14px;
+  display: grid;
+  gap: 8px;
+}
+html[data-theme] .campus-workspace #main[data-page='studio'] .quote-line > div {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+html[data-theme] .campus-workspace #main[data-page='studio'] .quote-line strong {
+  color: var(--gold);
+  font-size: 22px;
+}
+#main[data-page='studio'] .quote-error {
+  color: #ffada7;
+}
+@media (min-width: 1001px) {
+  #main[data-page='studio'] .inspector {
+    position: sticky;
+    top: 46px;
+  }
+}
+@media (max-width: 1000px) {
+  #main[data-page='studio'] .studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #main[data-page='studio'] .studio-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+  #main[data-page='studio'] .studio-context {
+    justify-content: space-between;
+    order: -1;
+  }
+  #main[data-page='studio'] .studio-context select {
+    margin-right: auto;
+  }
+  #main[data-page='studio'] .studio-toolbar > [role='group'] {
+    align-self: stretch;
+    justify-content: space-between;
+  }
+  #main[data-page='studio'] .studio-toolbar [data-a='studioMod'] {
+    flex: 1;
+    white-space: nowrap;
+  }
+  #main[data-page='studio'] .graph-panel button:not(.flow-tile),
+  #main[data-page='studio'] :is(.shot-tabs, .format-tabs, .model-tabs) button {
+    min-height: 40px;
+    min-width: 38px;
+  }
+  #main[data-page='studio'] .media-strip button {
+    height: 40px;
+  }
+  #main[data-page='studio'] .model-card {
+    min-height: 44px;
+  }
+  #main[data-page='studio'] .branch-row select {
+    min-height: 40px;
+  }
+  #studio-links button {
+    min-height: 40px;
+  }
+}
+@media (max-width: 650px) {
+  #main[data-page='studio'] .studio-toolbar [data-a='studioMod'] {
+    flex-direction: column;
+    gap: 3px;
+    padding: 5px 0;
+    min-height: 46px;
+    font-size: 12px;
+  }
+  #main .studio-toolbar [data-a='studioMod'] span:last-child {
+    display: block;
+  }
+  #main .studio-toolbar [data-a='studioMod'] span:first-of-type {
+    display: none;
+  }
+  #main[data-page='studio'] .studio-toolbar [data-a='studioMod'] .ico {
+    width: 16px;
+    height: 16px;
+  }
+  #main[data-page='studio'] .graph-panel .canvas-board {
+    height: 268px;
+  }
+  #main[data-page='studio'] .graph-zoom {
+    gap: 0;
+  }
+  #main[data-page='studio'] .graph-bar {
+    gap: 4px;
+    padding: 6px;
+  }
+  #main[data-page='studio'] .graph-bar button {
+    padding: 3px 4px;
+  }
+  #main[data-page='studio'] .graph-panel .flow-tile {
+    padding: 10px;
+  }
+  #main[data-page='studio'] .flow-tile strong {
+    font-size: 16px;
+  }
+  #main[data-page='studio'] .flow-tile span {
+    font-size: 15px;
+  }
+  #main[data-page='studio'] .studio-toolbar {
+    margin-bottom: 8px;
+  }
+  #main[data-page='studio'] .studio-context select {
+    max-width: 40%;
+  }
+  #studio-links nav {
+    justify-content: space-between;
+    gap: 2px;
+  }
+  #studio-links button {
+    padding: 0 6px;
+    font-size: 12px;
+  }
+}

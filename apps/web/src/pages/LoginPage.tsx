@@ -278,15 +278,7 @@ export function LoginPage({
                   ? COPY.login.smsLoginTitle
                   : formatCopy(COPY.login.title, { role: roleName })}
           </h2>
-          {mode !== 'login' && (
-            <p className="login-intro">
-              {mode === 'register'
-                ? COPY.login.registerIntro
-                : mode === 'reset'
-                  ? COPY.login.resetIntro
-                  : COPY.login.smsLoginIntro}
-            </p>
-          )}
+          {mode === 'reset' && <p className="login-intro">{COPY.login.resetIntro}</p>}
         </div>
 
         {isSignInMode && smsLoginEnabled && (

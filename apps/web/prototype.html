@@ -434,19 +434,16 @@ function usageBar(spent,hold,cap){
 }
 
 function spaceTable(list){
- const create=mayCreate()?'<button class="space-create" data-a="create"><span class="create-mark">'+ic('plus')+'</span><strong>新建创作空间</strong><span>创建项目或教学班</span></button>':'';
- if(!list.length&&!create)return empty('当前没有符合条件的创作空间。');
+ if(!list.length)return empty('当前没有符合条件的创作空间。');
  return '<div class="space-matrix">'+list.map(([k,sp])=>{
   const student=isStudent(),s=student?ui.user:undefined,u=used(k,s),f=frozen(k,s),cap=student?sp.members[s].cap:sp.fund;
   const media=spaceMedia(k),availablePts=student?available(k,s):pool(k);
-  return '<article class="space-card"><button data-a="space" data-v="'+esc(k)+'" aria-label="进入'+esc(sp.title)+'" class="space-media '+(media?(project(k)?'warm':'cool'):'grid-blank')+'">'+
-   (media?'<img src="'+media+'" alt="" loading="lazy">':'<span class="blank-label">'+ic('focus')+'空白创作画布</span>')+
-   '<div class="media-tags"><span>'+ic(project(k)?'film':'school')+(project(k)?'创作项目':'教学班')+'</span><span class="media-state '+(sp.closed?'closed':'')+'">'+(sp.closed?'已归档':'进行中')+'</span></div></button>'+
-   '<div class="space-card-body"><small class="spacecode">'+spaceCode(k)+'</small><h3>'+esc(sp.title)+'</h3><p>当前阶段 · '+esc(sp.milestone)+'</p>'+
+  return '<article class="space-card">'+(media?'<button data-a="space" data-v="'+esc(k)+'" aria-label="进入'+esc(sp.title)+'" class="space-media"><img src="'+media+'" alt="" loading="lazy"></button>':'')+
+   '<div class="space-card-body"><small class="spacecode">'+ic(project(k)?'film':'school')+spaceCode(k)+'</small><h3>'+esc(sp.title)+'</h3><p>当前阶段 · '+esc(sp.milestone)+'</p>'+
    '<div class="pbar-wrap"><div class="pbar-head"><span>'+(student?'个人可用':'空间可用')+'</span><b>'+fmt(availablePts)+' <small>/ '+fmt(cap)+' 点</small></b></div>'+usageBar(u,f,cap)+
    '<small>已用 '+fmt(u)+' · 在途 '+fmt(f)+'</small></div></div>'+
    '<div class="space-card-foot"><span>'+ic('people')+' '+(student?esc(sp.members[s].status):esc(sp.owner)+' · '+Object.values(sp.members).filter(m=>m.status!=='已退出').length+' 位成员')+'</span>'+btn('进入空间 →','space',k,'ghost small')+'</div></article>';
- }).join('')+create+'</div>';
+ }).join('')+'</div>';
 }
 
 function spaceList(){
@@ -458,24 +455,25 @@ function dashboard(){
  if(isOps())return opsHome();
  const list=spaces(),pair=list.find(([k])=>k===ui.k)||list[0],works=pendingWorks(),ts=mineTasks(),assignments=pendingAssignments();
  const members=new Set(list.flatMap(([,sp])=>Object.keys(sp.members).filter(id=>['在册','待退出'].includes(sp.members[id].status)))).size;
- const h=heading(titlePage('home'),(isAdmin()?gatewayBadge():'')+(mayCreate()?btn('＋ 新建创作空间','create'):isStudent()&&pair?btn('进入创作台','openStudio',pair[0]):''));
- const nums=isAdmin()?stats(stat('school','创作空间',list.length,'本学期已建立'),stat('wallet','可分配预算',db.free,'普通拨款'),stat('layers','机动储备',db.reserve,'凭线下审批追加'),stat('activity','在途预扣',total(ts.map(held)),'待结算点数')):
- isStudent()?stats(stat('wallet','本空间个人可用点数',pair?available(pair[0],ui.user):0,pair?pair[1].title:'尚未加入空间'),stat('task','待完成作业',assignments.length,'各空间待提交作业'),stat('gallery','已交付作品',total(ts.map(t=>t.assets.filter(Boolean).length)),'可打开或用于续作'),stat('activity','我的在途预扣',total(ts.map(held)),'待结算点数')):
- stats(stat('space','创作空间',list.length,list.filter(([k])=>project(k)).length+' 个项目 · '+list.filter(([k])=>!project(k)).length+' 个教学班'),stat('people','名册学生',members,'跨空间去重'),stat('gallery','待验收成果',works.length,'等待导师评分'),stat('activity','在途创作任务',ts.filter(t=>held(t)>0).length,'排队、生成与待查'));
+ const h=heading(titlePage('home'),(isAdmin()?gatewayBadge():'')+(mayCreate()?btn('＋ 新建创作空间','create'):''));
+ const nums=isAdmin()?stats(stat('school','创作空间',list.length,''),stat('wallet','可分配预算',db.free,'普通拨款'),stat('layers','机动储备',db.reserve,''),stat('activity','在途预扣',total(ts.map(held)),'')):
+ isStudent()?stats(stat('wallet','本空间个人可用点数',pair?available(pair[0],ui.user):0,pair?pair[1].title:'尚未加入空间'),stat('task','待完成作业',assignments.length,''),stat('gallery','已交付作品',total(ts.map(t=>t.assets.filter(Boolean).length)),''),stat('activity','我的在途预扣',total(ts.map(held)),'')):
+ stats(stat('space','创作空间',list.length,list.filter(([k])=>project(k)).length+' 个项目 · '+list.filter(([k])=>!project(k)).length+' 个教学班'),stat('people','名册学生',members,''),stat('gallery','待验收成果',works.length,''),stat('activity','在途创作任务',ts.filter(t=>held(t)>0).length,''));
  let feature=card('创作空间',empty('尚未分配可访问的空间。'));
  if(pair){
   const [k,sp]=pair,media=spaceMedia(k,true);
-  const next=assignments.find(x=>x.k===k),start=isAdmin()?btn('办理空间拨款','detailFunds',k,'lightbtn'):next?btn('开始作业','launch',k+'|'+next.a.id,'lightbtn'):btn('进入创作台','openStudio',k,'lightbtn');
+  const start=sp.closed?'':isAdmin()?btn('办理空间拨款','detailFunds',k,'lightbtn'):isStudent()&&assignments.length?'':btn('进入创作台','openStudio',k,'lightbtn');
   feature='<section class="hero '+(media?'':'grid-blank')+'">'+(media?'<img src="'+media+'" alt="">':'')+
-   '<div class="hero-content"><div class="eyebrow"><i></i>焦点空间<span class="spacecode">'+spaceCode(k)+'</span></div><h2>'+esc(sp.title)+'</h2><p>'+esc(sp.milestone)+'<span> / </span>'+esc(sp.owner)+' 负责</p>'+
-   actions(start,btn('空间详情 →','space',k,'hero-link'))+'</div></section>';
+   '<div class="hero-content"><div class="eyebrow"><span class="spacecode">'+spaceCode(k)+'</span></div><h2>'+esc(sp.title)+'</h2><p>'+esc(sp.milestone)+'<span> / </span>'+esc(sp.owner)+'</p>'+
+   actions(start,btn('空间详情 →','space',k,start?'hero-link':'lightbtn'))+'</div></section>';
  }
  let inbox;
- if(isAdmin())inbox=todo('wallet','学期预算','拨付经费与启用资源包',btn('办理','nav','wallet','ghost small'))+todo('people','负责人交接','换任与限时只读授权',btn('管理','nav','handover','ghost small'));
+ if(isAdmin())inbox=todo('wallet','学期预算','',btn('办理','nav','wallet','ghost small'))+todo('people','负责人交接','',btn('管理','nav','handover','ghost small'));
  else if(isStudent()){
   const first=assignments[0];
-  inbox=(first?todo('task',first.a.name,'待完成作业 · '+first.a.due+' 截止',btn('去创作','launch',first.k+'|'+first.a.id,'ghost small')):todo('check','作业已提交','可查看导师反馈',btn('查看','nav','reviews','ghost small')))+todo('gallery','我的阶段提交',visibleWorks().length+' 件成果',btn('查看','nav','reviews','ghost small'));
- }else inbox=(works.length?todo('gallery',works[0].title,'待验收 · '+nameOf(works[0].student)+' · '+works[0].stage,btn('去评分','work',works[0].id,'ghost small')):todo('gallery','阶段成果','当前没有待评分成果',btn('查看','nav','reviews','ghost small')))+todo('people','成员与额度',list.length+' 个授权空间',btn('查看','nav','members','ghost small'));
+  inbox=first?todo('task',first.a.name,spaceOf(first.k).title+' · '+first.a.due,btn('进入创作台','launch',first.k+'|'+first.a.id,'btn small')):'';
+  inbox+=todo('gallery','我的阶段提交',visibleWorks().length+' 件成果',btn('查看','nav','reviews','ghost small'));
+ }else inbox=(works.length?todo('gallery',works[0].title,'待验收 · '+nameOf(works[0].student),btn('去评分','work',works[0].id,'ghost small')):todo('gallery','阶段成果','当前没有待评分成果',btn('查看','nav','reviews','ghost small')))+todo('people','成员与额度',list.length+' 个授权空间',btn('查看','nav','members','ghost small'));
  return h+'<div class="grid home-pair">'+feature+card('待办与快捷入口',inbox,'','inbox')+'</div>'+nums+
   '<section class="library"><div class="cardhead"><h2>'+(isAdmin()?'本学期创作空间':'我的创作空间')+' <small>'+list.length+'</small></h2>'+btn('查看全部 →','nav','spaces','ghost small')+'</div>'+spaceTable(list.slice(0,5))+'</section>';
 }
@@ -527,7 +525,7 @@ function ledgerPage(){
 }
 
 function studioToolbar(k){
- const buttons=STUDIO_MODS.map(([id,label,,icon])=>'<button type="button" aria-pressed="'+(ui.studioMod===id)+'" class="'+(ui.studioMod===id?'on':'')+'" data-a="studioMod" data-v="'+id+'">'+ic(icon)+esc(label)+'</button>').join('');
+ const buttons=STUDIO_MODS.map(([id,label,,icon,short])=>'<button type="button" aria-pressed="'+(ui.studioMod===id)+'" class="'+(ui.studioMod===id?'on':'')+'" aria-label="'+esc(label)+'" data-a="studioMod" data-v="'+id+'">'+ic(icon)+'<span>'+esc(label)+'</span><span aria-hidden="true">'+esc(short)+'</span></button>').join('');
  const amount=isStudent()?available(k,ui.user):pool(k);
  const shared=isStudent()&&project(k)?'共享池 <b>'+fmt(pool(k))+'</b> · ':'';
  return '<div class="studio-toolbar"><div class="libtv-bar" role="group" aria-label="创作工作区">'+buttons+'</div><div class="studio-context"><label for="spacePick">'+ic('space')+'<span class="sr-only">当前创作空间</span></label>'+sel('spacePick',optionsSpace(),k)+'<div class="wallet-chip">'+ic('wallet')+'<span>'+shared+(isStudent()?'个人可用':'空间可用')+' <b>'+fmt(amount)+'</b> 点</span></div></div></div>';
@@ -537,7 +535,7 @@ function monitorView(k){
  const preview=studioPreview(k),[w,h]=ui.ratio.split(':').map(Number);
  const stepTabs=titles.map((name,i)=>'<button data-a="previewStep" data-v="'+i+'" aria-pressed="'+(i===ui.previewStep)+'" class="'+(i===ui.previewStep?'on':'')+'">'+esc(name)+'</button>').join('');
  const ratioTabs=RATIOS.map(r=>'<button data-a="setRatio" data-v="'+r+'" aria-pressed="'+(ui.ratio===r)+'" class="'+(ui.ratio===r?'on':'')+'">'+r+'</button>').join('');
- const frame=preview.src?'<img src="'+preview.src+'" alt="'+esc(titles[ui.previewStep]+' · '+preview.caption)+'">':'<div class="blank-message">'+ic('focus')+'<strong>空白创作画布</strong><small>本空间的交付物将在此预览</small></div>';
+ const frame=preview.src?'<img src="'+preview.src+'" alt="'+esc(titles[ui.previewStep]+' · '+preview.caption)+'">':'<div class="blank-message">'+ic('focus')+'<strong>空白创作画布</strong></div>';
  return '<section class="monitor"><header><h2>'+ic('focus')+'导演监视器</h2><span class="monitor-state"><i class="'+(preview.src?'ready':'')+'"></i>'+esc(preview.caption)+'</span></header>'+
   '<div class="monitor-screen grid-blank"><div class="monitor-frame" style="--aspect:'+w/h+'">'+frame+'<i class="guides" aria-hidden="true"></i></div></div>'+
   '<footer><div class="shot-tabs" role="group" aria-label="预览交付步骤">'+stepTabs+'</div><div class="format-tabs" role="group" aria-label="取景框比例">'+ratioTabs+'</div></footer></section>';

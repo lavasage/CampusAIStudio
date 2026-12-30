@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { nextShot } from './StudioNodeDock.js';
 import { COPY, formatCopy } from '@campus-ai/shared';
-import type { Draft } from '../../adapters/campus-data.js';
+import { modules, type Draft } from '../../adapters/campus-data.js';
 
 const t = COPY.studioGraph;
 const kinds = ['script', 'img', 'vid', 'aud', 'shot'] as const;
@@ -55,6 +55,9 @@ export function StudioBranches({ draft, nodes, update, host, edit }: Props) {
             </option>
           ))}
         </select>
+        <button type="button" disabled={nextShot(draft.shots) < 0} onClick={() => open('shot')}>
+          ＋ {t.shot}
+        </button>
         {nodes.map((kind) => (
           <div className="branch" key={kind}>
             <button type="button" onClick={() => open(kind)}>
@@ -109,7 +112,15 @@ export function openBranch(host: HTMLElement, mode: string, kind: Exclude<Branch
       outputMode.parentElement?.scrollIntoView?.({ block: 'nearest' });
     return formatCopy(t.modeConflict, { mode: COPY.campus.boards[mode] });
   }
-  host.querySelector<HTMLButtonElement>('.node-dock [data-v="' + kind + '"]')?.click();
+  focusModule(main, kind);
+  return '';
+}
+
+function focusModule(main: HTMLElement | null, kind: Exclude<Branch, 'shot'>) {
+  const module = modules.find((item) => item[2] === kind);
+  main
+    ?.querySelector<HTMLButtonElement>('[data-a="studioMod"][data-v="' + module?.[0] + '"]')
+    ?.click();
   const selector = {
     script: '#prompt',
     img: '.model-card:not(:disabled)',
@@ -117,5 +128,4 @@ export function openBranch(host: HTMLElement, mode: string, kind: Exclude<Branch
     aud: '#narration',
   }[kind];
   main?.querySelector<HTMLElement>(selector)?.focus();
-  return '';
 }

@@ -41,25 +41,25 @@ export const menus = {
   SCHOOL_ADMIN: [
     'home',
     'spaces',
+    'wallet',
+    'ledger',
     'members',
     'claims',
     'accounts',
-    'wallet',
     'handover',
-    'ledger',
     'brand',
   ],
-  TEACHER: ['home', 'spaces', 'members', 'claims', 'reviews', 'studio', 'tasks', 'ledger'],
+  TEACHER: ['home', 'spaces', 'reviews', 'members', 'claims', 'studio', 'tasks', 'ledger'],
   TA: ['home', 'spaces', 'members'],
   STUDENT: [
     'home',
     'spaces',
     'studio',
-    'tasks',
     'gallery',
+    'tasks',
     'reviews',
-    'ledger',
     'invites',
+    'ledger',
     'account',
   ],
 } as const;
@@ -436,7 +436,16 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     ART: images,
     optionsSpace,
     area,
-    STUDIO_MODS: modules,
+    STUDIO_MODS: modules.map((item) => [
+      ...item,
+      {
+        canvas: c.tabs.canvas,
+        script: COPY.studioGraph.script,
+        asset: COPY.studioGraph.asset,
+        director: c.camera,
+        audio: c.audio,
+      }[item[0]],
+    ]),
     CAMERAS: Object.values(c.cameraOptions),
     RATIOS: ['16:9', '9:16', '1:1'],
     titles: [c.concept, c.material, c.film],
@@ -982,36 +991,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             ? btn(c.spaceDaily, 'dailyLimit', s.id, 'ghost small') +
               btn(c.renameSpace, 'renameSpace', s.id, 'ghost small')
             : '') +
-          btn(c.spaces, 'nav', 'spaces', 'ghost'),
+          btn('← ' + c.spaces, 'nav', 'spaces', 'ghost') +
+          (s.canManage ? btn(c.publish, 'publish') : ''),
       ) +
-      '<div class="grid equal">' +
-      card(
-        c.detail,
-        row(c.owner, s.ownerName ?? c.absent) +
-          row(c.kind, s.type === 'COURSE' ? c.course : c.project) +
-          (s.view.dailyRunLimit ? row(c.spaceDaily, String(s.view.dailyRunLimit)) : '') +
-          (student && !s.groupsUnavailable ? row(c.myGroup, myGroup || c.ungrouped) : ''),
-        badge(s.status === 'ACTIVE' ? c.active : c.archived),
-      ) +
-      card(
-        student ? c.myWallet : c.members,
-        student
-          ? metrics([
-              [c.available, s.view.myAvailablePoints ?? '0'],
-              [c.frozen, s.view.myTaskFrozenPoints ?? '0'],
-              [c.settled, s.view.mySettledPoints ?? '0'],
-              [c.adminHold, s.view.myAdminFrozenPoints ?? '0'],
-            ]) +
-              (s.type === 'PROJECT'
-                ? row(c.cap, formatPoints(s.view.myLimitPoints)) +
-                  row(c.projectBalance, formatPoints(s.view.poolAvailablePoints))
-                : '')
-          : btn(c.members, 'nav', 'members', 'ghost'),
-      ) +
-      '</div>' +
-      ((student || (teacher && s.canManage)) && s.status === 'ACTIVE'
-        ? btn(c.boards.history, 'teachingSnapshots', s.id, 'ghost small')
-        : '') +
       (teacher ? classProgress(s) : '') +
       card(
         c.assignment,
@@ -1064,8 +1046,35 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             })
             .join('') || empty(c.noAssignment)) +
           '</div>',
-        s.canManage ? btn(c.publish, 'publish') : '',
       ) +
+      '<div class="grid equal">' +
+      card(
+        c.detail,
+        row(c.owner, s.ownerName ?? c.absent) +
+          row(c.kind, s.type === 'COURSE' ? c.course : c.project) +
+          (s.view.dailyRunLimit ? row(c.spaceDaily, String(s.view.dailyRunLimit)) : '') +
+          (student && !s.groupsUnavailable ? row(c.myGroup, myGroup || c.ungrouped) : ''),
+        badge(s.status === 'ACTIVE' ? c.active : c.archived),
+      ) +
+      card(
+        student ? c.myWallet : c.members,
+        student
+          ? metrics([
+              [c.available, s.view.myAvailablePoints ?? '0'],
+              [c.frozen, s.view.myTaskFrozenPoints ?? '0'],
+              [c.settled, s.view.mySettledPoints ?? '0'],
+              [c.adminHold, s.view.myAdminFrozenPoints ?? '0'],
+            ]) +
+              (s.type === 'PROJECT'
+                ? row(c.cap, formatPoints(s.view.myLimitPoints)) +
+                  row(c.projectBalance, formatPoints(s.view.poolAvailablePoints))
+                : '')
+          : btn(c.members, 'nav', 'members', 'ghost'),
+      ) +
+      '</div>' +
+      ((student || (teacher && s.canManage)) && s.status === 'ACTIVE'
+        ? btn(c.boards.history, 'teachingSnapshots', s.id, 'ghost small')
+        : '') +
       (student && s.status === 'ACTIVE' ? btn(c.sharedWorks, 'sharedWorks', s.id, 'ghost') : '') +
       (teacher && s.canManage ? '<div id="space-admission-host"></div>' : '') +
       ((teacher && s.canManage) || student ? '<div id="space-teams-host"></div>' : '')
@@ -1112,7 +1121,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       )
       .join('');
     return (
-      heading(c.task, btn(c.tasks, 'nav', 'tasks', 'ghost')) +
+      heading(c.task, btn('← ' + c.tasks, 'nav', 'tasks', 'ghost')) +
       '<div class="grid equal">' +
       card(
         spaceTitle(r.space),
@@ -1609,9 +1618,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             ? badge(c.spaceDaily + ' · ' + s.view.dailyRunLimit, 'neutral')
             : '') +
           '</div>' +
-          '<p class="field-hint">' +
+          '<span class="sr-only">' +
           esc(a.manualSubmission ? c.manualSubmissionStudentHint : c.autoSubmissionStudentHint) +
-          '</p>' +
+          '</span>' +
           (a.requirements?.trim()
             ? a.requirements.trim().length > 140
               ? '<details class="asgn-brief-details"><summary>' +
@@ -1678,20 +1687,14 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       monitor = monitor.replace(/<div class="blank-message">[\s\S]*?<\/div>/, () =>
         media(preview, c.preview),
       );
-    const gatewayBanner =
-      data.health?.aiGatewayProvider === 'mock'
-        ? '<div class="gateway-mode-banner mock" role="status">' +
-          esc(c.gatewayModeMockBanner) +
-          '</div>'
-        : '';
     return (
       heading(
         c.studio,
         (policy.version !== 0 && policy.version !== 'baseline'
           ? badge(formatCopy(c.policyVersionTag, { version: policy.version }), 'neutral')
-          : '') + btn(c.detail, 'space', s.id, 'ghost small'),
+          : '') + btn('← ' + c.detail, 'space', s.id, 'ghost small'),
       ) +
-      gatewayBanner +
+      '<div id="studio-links"></div>' +
       (student && a ? '<div id="draft-notice" role="status" hidden></div>' : '') +
       v.studioToolbar(s.id) +
       '<div class="studio-grid"><div class="studio-work">' +

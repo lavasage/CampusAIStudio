@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { COPY, formatCopy, type CampusRun, type SessionUser } from '@campus-ai/shared';
 import { c, type CampusData, type Space } from './campus-data.js';
-import { initialUI, ledgerFilters, presentation, type Page } from './prototype-views.js';
+import { initialUI, ledgerFilters, menus, presentation, type Page } from './prototype-views.js';
 
 const student: SessionUser = {
   tenantId: 'school',
@@ -644,4 +644,28 @@ it('B2 gallery filters by exact expiry, scope and media while preserving origina
   } finally {
     clock.mockRestore();
   }
+});
+
+it('keeps the first navigation group specific to the signed-in role', () => {
+  expect(menus.STUDENT.slice(0, 4)).toEqual(['home', 'spaces', 'studio', 'gallery']);
+  expect(menus.TEACHER.slice(0, 3)).toEqual(['home', 'spaces', 'reviews']);
+  expect(menus.SCHOOL_ADMIN.slice(0, 4)).toEqual(['home', 'spaces', 'wallet', 'ledger']);
+  expect(menus.TA).toEqual(['home', 'spaces', 'members']);
+  for (const pages of Object.values(menus)) expect(new Set<string>(pages).size).toBe(pages.length);
+});
+
+it('offers a single pending assignment on home and all assignments before space details', () => {
+  const fixture = { ...data, items: [{ ...space, submissions: [], canManage: false }] };
+  const home = presentation(student, state('home'), fixture).page();
+  expect(home.match(/data-a="launch"/g)).toHaveLength(1);
+  expect(home).toContain('data-v="course|lighting"');
+  expect(home).not.toContain('data-a="openStudio"');
+  const detail = presentation(student, state('detail'), fixture).page();
+  expect(detail.match(/data-a="launch"/g)).toHaveLength(2);
+  expect(detail.indexOf('class="asgn-list"')).toBeLessThan(detail.indexOf(c.myWallet));
+  expect(
+    presentation(teacher, state('spaces'), data)
+      .page()
+      .match(/data-a="create"/g),
+  ).toHaveLength(1);
 });

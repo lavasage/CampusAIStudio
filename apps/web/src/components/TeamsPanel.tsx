@@ -479,7 +479,6 @@ export function TeamsPanel({
 
               <section className="sec-card">
                 <h3>{teamCopy.autoTitle}</h3>
-                <p className="sec-muted">{teamCopy.teacherAssignHint}</p>
                 <form onSubmit={handleAutoAssign} noValidate>
                   <label className="sec-field">
                     <span>{teamCopy.autoSize}</span>

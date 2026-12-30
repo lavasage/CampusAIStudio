@@ -85,13 +85,14 @@ import {
 import { restoreBoard } from '../state/studioBoardMachine.js';
 import { studioDrafts, teachingSnapshots } from './studio-board.js';
 import * as reviews from '../state/reviewModalMachine.js';
+import { restoreStudioFocus } from '../features/studio/studioFocus.js';
 import { canvasControls } from './canvas.js';
 import {
   initialUI,
   ledgerFilters,
   media,
   mediaKind,
-  menuLabels,
+  type CampusRole,
   menus,
   presentation,
   spacePath,
@@ -99,6 +100,7 @@ import {
 } from './prototype-views.js';
 
 export interface WorkspacePortalHosts {
+  navigation: { host: HTMLElement; role: CampusRole; page: Page };
   mark: HTMLElement | null;
   preview: HTMLElement | null;
   studio: {
@@ -157,7 +159,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   let data: CampusData,
     view: ReturnType<typeof presentation>,
     busy = false,
-    pendingPage: { action: 'nav' | 'space' | 'logout'; value: string } | undefined,
+    pendingPage: { action: 'nav' | 'space' | 'logout' | 'launch'; value: string } | undefined,
     refreshVersion = 0,
     term = '';
   if (role === 'STUDENT')
@@ -320,41 +322,6 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   function render(fit = false) {
     if (signal.aborted || !data) return;
     view = presentation(user, state, data);
-    const icons = {
-      home: 'home',
-      spaces: 'space',
-      members: 'people',
-      claims: 'people',
-      accounts: 'people',
-      wallet: 'wallet',
-      handover: 'people',
-      ledger: 'ledger',
-      brand: 'gallery',
-      reviews: 'gallery',
-      studio: 'studio',
-      tasks: 'task',
-      gallery: 'gallery',
-      invites: 'task',
-      account: 'lock',
-    };
-    $('nav').innerHTML = menus[role]
-      .map(
-        (p) =>
-          '<button data-a="nav" data-v="' +
-          p +
-          '" ' +
-          (p === state.page ||
-          (p === 'spaces' && state.page === 'detail') ||
-          (p === 'tasks' && state.page === 'task')
-            ? 'class="on" aria-current="page"'
-            : '') +
-          '>' +
-          view.v.ic(icons[p]) +
-          '<span>' +
-          esc(menuLabels[p]) +
-          '</span></button>',
-      )
-      .join('');
     root.querySelector('.term')!.textContent =
       data.budget?.termCode ?? data.terms.find((t) => t.id === data.semesterId)?.termCode ?? '';
     if (data.health?.aiGatewayProvider) {
@@ -437,6 +404,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     const studioHost = main.querySelector<HTMLElement>('#studio-graph');
     callbacks.onPortalHosts?.({
+      navigation: { host: $('nav'), role, page: state.page },
       mark,
       preview: main.querySelector<HTMLElement>('#brand-preview-mark'),
       studio: studioHost
@@ -523,19 +491,26 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     state.galleryType = state.gallerySpace = state.galleryExpiry = 'all';
     state.gallerySelected = selected;
   }
+  // Keep the list position only for a direct return, never across accounts or terms.
+  let origin: { page: Page; top: number; query: string; filter: string } | undefined;
   function go(page: Page, k?: string, a?: string) {
     dialog.close();
     if (k) draftFor(k, a);
     if (page === 'gallery') resetGallery();
+    const back = origin?.page === page ? origin : undefined;
+    origin =
+      (state.page === 'spaces' && page === 'detail') || (state.page === 'tasks' && page === 'task')
+        ? { page: state.page, top: main.scrollTop, query: state.query, filter: state.filter }
+        : undefined;
     state.page = page;
-    state.query = '';
+    state.query = back?.query ?? '';
     state.studentFilter = '';
     state.progressFilter = 'all';
-    state.filter = 'all';
+    state.filter = back?.filter ?? 'all';
     state.filterEvent = state.filterActor = state.filterSpace = 'all';
     state.ledgerSort = 'time_desc';
     render(true);
-    main.scrollTop = 0;
+    main.scrollTop = back?.top ?? 0;
     main.focus({ preventScroll: true });
   }
   function modal(title: string, html: string, save?: () => Promise<void>) {
@@ -2439,7 +2414,13 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       if (pendingPage && !signal.aborted) {
         const page = pendingPage;
         pendingPage = undefined;
-        if (page.action !== 'space' || data?.items.some((space) => space.id === page.value))
+        // Recheck the exact dashboard destination after the navigation refresh.
+        if (page.action === 'launch') {
+          const [space, task] = page.value.split('|');
+          const target = data?.items.find((item) => item.id === space);
+          if (task && assignmentOpen(target, task))
+            void dispatch(() => action('launch', page.value));
+        } else if (page.action !== 'space' || data?.items.some((space) => space.id === page.value))
           void dispatch(() => action(page.action, page.value));
       }
     }
@@ -2471,7 +2452,20 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         pendingPage = { action: 'space', value: el.dataset.v };
         return;
       }
-      void dispatch(() => action(el.dataset.a!, el.dataset.v ?? ''));
+      if (
+        busy &&
+        state.page === 'home' &&
+        role === 'STUDENT' &&
+        el.dataset.a === 'launch' &&
+        el.dataset.v &&
+        pendingPage?.action !== 'logout'
+      ) {
+        pendingPage = { action: 'launch', value: el.dataset.v };
+        return;
+      }
+      void dispatch(() => action(el.dataset.a!, el.dataset.v ?? '')).then(() =>
+        restoreStudioFocus(main, el),
+      );
     },
     { signal },
   );
@@ -2556,6 +2550,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
               term = el.value = previous;
               throw error;
             }
+            origin = undefined;
             state.gallerySelection.clear();
             resetGallery();
             return;
@@ -2640,7 +2635,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             return;
         }
         render(true);
-      });
+      }).then(() => restoreStudioFocus(main, el));
     },
     { signal },
   );

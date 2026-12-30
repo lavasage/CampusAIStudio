@@ -341,7 +341,6 @@ export function StudentGate({
             <div className="gate-card-head">
               <div>
                 <h1>{gateCopy.title}</h1>
-                <p className="sec-muted">{gateCopy.subtitle}</p>
               </div>
               <span className={'sec-pill ' + statusTone}>{gateCopy.statuses[identity.status]}</span>
             </div>

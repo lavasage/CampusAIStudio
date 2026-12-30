@@ -171,12 +171,9 @@ export function StudentInvitesPanel({
     setPreviewError('');
   }
 
-  const openInboxCount = inbox.filter((item) => item.status === 'OPEN').length;
-
   return (
     <div className="panel-stack" data-panel="student-invites">
       <div className="security-head">
-        <p className="sec-muted">{invCopy.subtitle}</p>
         <button
           type="button"
           className="sec-ghost"
@@ -312,7 +309,6 @@ export function StudentInvitesPanel({
         <h3>
           {invCopy.inboxTitle} ({inbox.length})
         </h3>
-        {openInboxCount > 0 && <p className="sec-muted">{invCopy.openInvitesHint}</p>}
         {loadingInbox ? (
           <p className="sec-muted" role="status">
             {invCopy.loading}

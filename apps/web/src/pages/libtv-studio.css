@@ -250,33 +250,6 @@ html[data-theme='dark']:not([data-brand-accent]):not([data-brand-custom-accent])
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-.graph-body {
-  display: grid;
-  grid-template-columns: 81px minmax(0, 1fr);
-}
-.node-dock {
-  display: flex;
-  flex-direction: column;
-  padding: 8px 5px;
-  gap: 4px;
-  border-right: 1px solid var(--line);
-}
-.node-dock button {
-  display: grid;
-  place-items: center;
-  gap: 4px;
-  min-height: 47px;
-  padding: 5px 1px;
-}
-.node-dock svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
 #main .graph-panel .canvas-board {
   height: 360px;
   background-color: #14110f;
@@ -382,7 +355,6 @@ html[data-theme='dark']:not([data-brand-accent]):not([data-brand-custom-accent])
   border-top: 1px solid var(--line);
   min-height: 49px;
   overflow-x: auto;
-  margin-right: 90px;
   white-space: nowrap;
 }
 .media-strip small {
@@ -402,31 +374,11 @@ html[data-theme='dark']:not([data-brand-accent]):not([data-brand-custom-accent])
   height: 100%;
   object-fit: cover;
 }
-.graph-panel .inspect-link {
-  position: absolute;
-  bottom: 9px;
-  right: 5px;
-  color: var(--gold);
-}
 #main .graph-panel button:hover {
   border-color: var(--gold);
   color: var(--ink);
 }
 @media (max-width: 800px) {
-  .graph-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .node-dock {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    border: 0;
-    gap: 1px;
-    padding: 4px;
-  }
-  .node-dock button {
-    font-size: 11px;
-    line-height: 1.15;
-  }
   .graph-bar strong {
     flex-basis: 70%;
   }
@@ -468,9 +420,6 @@ html[data-theme='dark']:not([data-brand-accent]):not([data-brand-custom-accent])
   color: #f4dfbe;
   background: #342d27;
   border: 1px solid var(--gold);
-}
-.campus-workspace #main[data-page='studio'] .node-dock button:disabled {
-  opacity: 0.45;
 }
 html[data-theme='dark'] .campus-workspace :is(.chip, .ghost, .seg-bar) {
   background: var(--elev);

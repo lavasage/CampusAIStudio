@@ -6,7 +6,8 @@ import type { Space, Draft } from '../../adapters/campus-data.js';
 import { projectMedia } from './studioGraphModel.js';
 import { StudioCanvasBar } from './StudioCanvasBar.js';
 import { StudioNodeGraph } from './StudioNodeGraph.js';
-import { StudioNodeDock, StudioMedia } from './StudioNodeDock.js';
+import { StudioLinks } from './StudioLinks.js';
+import { StudioMedia } from './StudioNodeDock.js';
 
 type Props = {
   host: HTMLElement;
@@ -44,6 +45,7 @@ export function StudioShell({ host, space, draft, task, edit, draw }: Props) {
   }, [host, list, draw]);
   return createPortal(
     <section className="graph-panel">
+      <StudioLinks host={host} />
       <StudioCanvasBar title={title} list={list} setList={setList} sync={sync} />
       {task && (
         <StudioBranches
@@ -56,22 +58,9 @@ export function StudioShell({ host, space, draft, task, edit, draw }: Props) {
         />
       )}
       <div className="graph-body">
-        <StudioNodeDock draft={draft} edit={edit} />
         <StudioNodeGraph draft={draft} media={media} list={list} edit={edit} />
       </div>
       <StudioMedia assets={media.assets} host={host} />
-      <button
-        type="button"
-        className="inspect-link"
-        onClick={() =>
-          (
-            host.closest('main')?.querySelector<HTMLElement>('#prompt') ??
-            host.closest('main')?.querySelector<HTMLElement>('#assignPick')
-          )?.focus()
-        }
-      >
-        {COPY.studioGraph.inspect} ↗
-      </button>
     </section>,
     host,
   );
