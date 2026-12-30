@@ -10,6 +10,19 @@ import {
 } from '@campus-ai/api/worker';
 import type { StorageAdapter } from '@campus-ai/shared';
 
+// Start both cleanups even if one adapter throws synchronously. Do not let
+// shutdown close either client until both have finished.
+async function cleanupProbe(
+  removeEntry: () => Promise<unknown>,
+  removeObject: () => Promise<unknown>,
+) {
+  const tasks = await Promise.allSettled([
+    Promise.resolve().then(removeEntry),
+    Promise.resolve().then(removeObject),
+  ]);
+  for (const task of tasks) if (task.status === 'rejected') throw task.reason;
+}
+
 // Never trust matching directory names or a worker reading its own writes.
 // Each API on this database and queue must read a fresh, unpredictable body.
 export async function checkStorage(
@@ -56,6 +69,9 @@ export async function checkStorage(
     }
     return false;
   } finally {
-    await Promise.all([redis.zrem(probes, challenge), storage.delete(probeObject(id))]);
+    await cleanupProbe(
+      () => redis.zrem(probes, challenge),
+      () => storage.delete(probeObject(id)),
+    );
   }
 }

@@ -3,11 +3,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
+import { workerHeartbeat } from '@campus-ai/api/worker';
 import { buildApp } from '../../api/src/app.js';
 import { createTestDatabase } from '../../api/tests/database.js';
 import { school, testPort } from '../../api/tests/ledger-fixture.js';
 import { startWorker } from '../src/runtime.js';
-import { harness, invariant } from './fixture.js';
+import { harness, invariant, latch } from './fixture.js';
+import { checkStorage } from '../src/storage-check.js';
 
 async function setup() {
   const h = await harness();
@@ -279,6 +281,7 @@ it('review: generation readiness must fail when every queue add fails despite co
       });
       const elapsed = Date.now() - sinceFirstFailure;
       const outbox = await event();
+      const businessCalls = add.mock.calls.filter(([, data]) => data.outboxId === r.event.id);
       const job = await h.queue.getJob(r.event.id);
       const run = await h.parentRun(r.runId);
       const base = await app.inject('/ready');
@@ -289,7 +292,7 @@ it('review: generation readiness must fail when every queue add fails despite co
           elapsed,
           attempts: outbox.attempts,
           status: outbox.status,
-          addFailures: add.mock.calls.length,
+          addFailures: businessCalls.length,
           enqueued: !!job,
           frozenPoints: run.frozenPoints,
           redisReady: base.statusCode,
@@ -298,7 +301,9 @@ it('review: generation readiness must fail when every queue add fails despite co
         }),
       );
       expect(elapsed).toBeGreaterThan(5000);
-      expect(add).toHaveBeenCalledTimes(5);
+      expect(businessCalls).toHaveLength(5);
+      for (const [name] of add.mock.calls)
+        expect([outbox.eventType, 'RELAY_PROBE']).toContain(name);
       expect(outbox.attempts).toBe(5);
       expect(job).toBeUndefined();
       expect(base.statusCode).toBe(200);
@@ -311,14 +316,34 @@ it('review: generation readiness must fail when every queue add fails despite co
       ).toMatchObject([{ reason: 'DEAD_LETTER_VERIFY_UPSTREAM ' + r.event.id }]);
       await new Promise((resolve) => setTimeout(resolve, 1100));
       await probe(false);
+      await stop();
+      stop = undefined;
+      stop = await startWorker(env);
+      await new Promise((resolve) => setTimeout(resolve, 4500));
+      await probe(false);
+      const businessCount = await h.db.transactionalOutbox.count();
+      const calls = await h.keys('mock-order:*');
+      add.mockRestore();
+      // No new business order may be needed for a traffic gate to open.
+      const recovery = Date.now();
+      await vi.waitFor(() => probe(true), { timeout: 12000, interval: 150 });
+      const stillFrozen = await h.parentRun(r.runId);
+      expect(stillFrozen).toMatchObject({ frozenPoints: 13, settledPoints: 0, releasedPoints: 0 });
+      expect(await h.entries(r.runId)).toHaveLength(0);
+      expect(await event()).toMatchObject({ status: 'DEAD_LETTER', attempts: 5 });
+      expect(await h.db.transactionalOutbox.count()).toBe(businessCount);
+      expect(await h.keys('mock-order:*')).toEqual(calls);
+      expect(
+        await h.db.reconciliationAlert.findMany({ where: { nodeRunId: r.first.id } }),
+      ).toMatchObject([{ reason: 'DEAD_LETTER_VERIFY_UPSTREAM ' + r.event.id, resolvedAt: null }]);
+      console.log('IDLE RELAY RECOVERY', {
+        ms: Date.now() - recovery,
+        businessCount,
+        frozen: stillFrozen.frozenPoints,
+      });
     } finally {
       add.mockRestore();
     }
-    // An idle replacement cannot prove that Redis is accepting jobs again.
-    await stop();
-    stop = await startWorker(env);
-    await new Promise((resolve) => setTimeout(resolve, 1300));
-    await probe(false);
     const next = await h.order();
     await vi.waitFor(
       async () => expect((await h.parentRun(next.runId)).status).toBe('SUCCEEDED'),
@@ -334,6 +359,100 @@ it('review: generation readiness must fail when every queue add fails despite co
     }
   }
 }, 120_000);
+
+it('rejects a late probe for an older failure without creating an order', async () => {
+  const { h, env, probe, close } = await setup();
+  let stop;
+  try {
+    const { key } = await workerHeartbeat(h.db, h.prefix);
+    const failureKey = key + ':relay-failed';
+    const oldFailure = randomUUID(),
+      latest = randomUUID();
+    await h.queue.pause();
+    await h.redis.set(failureKey, oldFailure);
+    const stale = await h.queue.add(
+      'RELAY_PROBE',
+      { failure: oldFailure },
+      { jobId: 'relay-probe-' + oldFailure },
+    );
+    await h.redis.set(failureKey, latest);
+    const add = vi
+      .spyOn(Object.getPrototypeOf(h.queue) as typeof h.queue, 'add')
+      .mockRejectedValue(new Error('Publisher still offline'));
+    stop = await startWorker(env);
+    await probe(false);
+    await h.queue.resume();
+    expect(await stale.waitUntilFinished(h.events, 10000)).toBe(0);
+    expect(await h.redis.get(failureKey)).toBe(latest);
+    await probe(false);
+    add.mockRestore();
+    await vi.waitFor(() => probe(true), eventually);
+    expect(await h.redis.get(failureKey)).toBeNull();
+    expect(await h.db.transactionalOutbox.count()).toBe(0);
+    expect(await h.keys('mock-order:*')).toEqual([]);
+  } finally {
+    vi.restoreAllMocks();
+    await stop?.();
+    await close();
+  }
+}, 60000);
+
+it('waits for object cleanup even if Redis cleanup rejects first', async () => {
+  const { h, close } = await setup();
+  const started = latch(),
+    release = latch();
+  const remove = h.storage.delete.bind(h.storage);
+  const failure = new Error('simulated probe zrem failure');
+  const drop = vi.spyOn(h.redis, 'zrem').mockRejectedValueOnce(failure);
+  const blocked = vi.spyOn(h.storage, 'delete').mockImplementationOnce(async (key) => {
+    started.open();
+    await release.wait;
+    return remove(key);
+  });
+  let finished = false;
+  const outcome = checkStorage(h.db, h.redis, h.prefix, h.storage)
+    .catch((error: unknown) => error)
+    .finally(() => {
+      finished = true;
+    });
+  try {
+    await started.wait;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    console.log('PROBE CLEANUP', { finishedWhileDeletePending: finished });
+    expect(finished).toBe(false);
+    release.open();
+    expect(await outcome).toBe(failure);
+  } finally {
+    release.open();
+    await outcome;
+    drop.mockRestore();
+    blocked.mockRestore();
+    await close();
+  }
+}, 45000);
+
+it('recovers from API storage interruption with no pending student work', async () => {
+  const { h, env, probe, close } = await setup();
+  let stop;
+  try {
+    stop = await startWorker(env);
+    await vi.waitFor(() => probe(true), eventually);
+    const read = vi
+      .spyOn(h.storage, 'verifyObject')
+      .mockRejectedValue(new Error('storage offline'));
+    await vi.waitFor(() => probe(false), { timeout: 42000, interval: 200 });
+    expect(read).toHaveBeenCalled();
+    read.mockRestore();
+    const recovered = Date.now();
+    await vi.waitFor(() => probe(true), { timeout: 10000, interval: 100 });
+    expect(await h.db.transactionalOutbox.count()).toBe(0);
+    console.log('IDLE STORAGE RECOVERY', { ms: Date.now() - recovered });
+  } finally {
+    vi.restoreAllMocks();
+    await stop?.();
+    await close();
+  }
+}, 80000);
 
 it('review: refuse a split store before generation and deliver the same order after repair', async () => {
   const { h, env, app, probe, close } = await setup();

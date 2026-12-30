@@ -32,13 +32,18 @@ export async function startWorker(env = process.env) {
   const report = () => console.error('[campus-ai-worker] processing failed');
   redis.on('error', report);
   let storageReady = false;
-  limits.checkDelivery = async (nodeId) => {
+  const inaccessible = new Set<string>();
+  const checkDelivery = async (nodeId?: string) => {
     const ok = await checkStorage(db, redis, prefix, storage, nodeId).catch(() => false);
-    storageReady = ok;
+    if (nodeId) {
+      if (ok) inaccessible.delete(nodeId);
+      else inaccessible.add(nodeId);
+    } else storageReady = ok;
     if (!ok) console.error('[campus-ai-worker] API storage read check failed');
     return ok;
   };
-  if (!(await limits.checkDelivery())) {
+  limits.checkDelivery = checkDelivery;
+  if (!(await checkDelivery())) {
     redis.disconnect();
     await db.$disconnect();
     throw new Error('API storage read check failed before starting generation');
@@ -63,9 +68,23 @@ export async function startWorker(env = process.env) {
     undefined,
     limits,
   );
-  const worker = new Worker<{ outboxId: string }>(
+  const failureKey = async () => (await workerHeartbeat(db, prefix)).key + ':relay-failed';
+  const worker = new Worker<{ outboxId: string } | { failure: string }>(
     queue.name,
-    (job) => consumer.consume(job.data.outboxId),
+    async (job) => {
+      if (job.name !== 'RELAY_PROBE') {
+        if (!('outboxId' in job.data)) throw new Error('Missing outbox ID');
+        return consumer.consume(job.data.outboxId);
+      }
+      // A delayed probe must not acknowledge a newer failure or a different DB.
+      if (!('failure' in job.data) || job.id !== 'relay-probe-' + job.data.failure) return false;
+      return redis.eval(
+        "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) end return 0",
+        1,
+        await failureKey(),
+        job.data.failure,
+      );
+    },
     {
       prefix,
       connection: { ...connection, maxRetriesPerRequest: null },
@@ -112,18 +131,58 @@ export async function startWorker(env = process.env) {
   const stopRelay = loop(500, async () => {
     const { claimed, delivered } = await relayBatch(db, owner, send);
     // Empty polls during backoff or after a dead letter prove nothing.
-    if (claimed) {
-      // A healthy but idle sibling must not mask a broken publisher.
-      const { key, now } = await workerHeartbeat(db, prefix);
-      if (delivered) await redis.del(key + ':relay-failed');
-      else {
-        console.error('[campus-ai-worker] no outbox messages delivered');
-        await redis.set(key + ':relay-failed', now);
-      }
+    if (claimed && !delivered) {
+      console.error('[campus-ai-worker] no outbox messages delivered');
+      await redis.set(await failureKey(), randomUUID());
     }
     lastRelay = performance.now();
   });
-  const stopStorage = loop(30_000, limits.checkDelivery, false);
+  // Even a gateway withholding all traffic must recover. Use the same queue,
+  // priority and add path, with one outstanding non-billable job per failure.
+  const stopRecovery = loop(
+    3000,
+    async () => {
+      const failure = await redis.get(await failureKey());
+      if (!failure || (await queue.isPaused())) return;
+      await queue.add(
+        'RELAY_PROBE',
+        { failure },
+        {
+          jobId: 'relay-probe-' + failure,
+          priority: 1,
+          attempts: 1,
+          removeOnComplete: true,
+          removeOnFail: true,
+        },
+      );
+    },
+    false,
+  );
+  let nextCheck = performance.now() + 10000;
+  const stopStorage = loop(
+    2000,
+    async () => {
+      if (storageReady && performance.now() < nextCheck) return;
+      if (await checkDelivery()) nextCheck = performance.now() + 10000;
+      // A generic object cannot clear an individual delivery failure. Another
+      // worker may have completed the transfer while this one was disconnected.
+      if (inaccessible.size) {
+        const ids = [...inaccessible];
+        const pending = await db.nodeRun.findMany({
+          where: {
+            id: { in: ids },
+            isActiveAttempt: true,
+            status: 'TRANSFERRING',
+            accountingFinalized: false,
+          },
+          select: { id: true },
+        });
+        const activeIds = new Set(pending.map((row) => row.id));
+        for (const id of ids) if (!activeIds.has(id)) inaccessible.delete(id);
+      }
+    },
+    false,
+  );
   // The probe must not hold up the relay. Only renew after progress and
   // with both the blocking and command connections of the consumer ready.
   let connected = () => false;
@@ -134,6 +193,7 @@ export async function startWorker(env = process.env) {
     .catch(report);
   const active = () =>
     storageReady &&
+    !inaccessible.size &&
     performance.now() - lastRelay <= 2000 &&
     worker.isRunning() &&
     !worker.isPaused() &&
@@ -156,7 +216,7 @@ export async function startWorker(env = process.env) {
       await patrol(db, id, owner, consumer).catch(report);
   });
   return async () => {
-    const stopped = Promise.all([stopRelay(), stopPatrol(), stopStorage()]);
+    const stopped = Promise.all([stopRelay(), stopPatrol(), stopStorage(), stopRecovery()]);
     await stopHeartbeat();
     if (leaseKey) await redis.zrem(leaseKey, owner).catch(report);
     await stopped;
