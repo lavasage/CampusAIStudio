@@ -652,6 +652,82 @@ describe.each([
     await bytes(path, cookies.student, a.course.own.bytes);
   });
 
+  it('keeps a concurrent submission outside the current snapshot and enforces both read scopes', async () => {
+    const path = space(a.course.id) + '/deliveries';
+    for (const cookie of [cookies.ta, cookies.admin, cookies.ops, foreignCookie])
+      await forbidden(http(path, cookie));
+    const student = await json(http(path, cookies.student));
+    expect(student.runs).toMatchObject([{ id: a.course.own.run, hasSubmission: true }]);
+    expect(student.submissions).toMatchObject([{ id: a.course.submission }]);
+    const db = database.db;
+    const { assignmentId, studentId, spaceId, tenantId } = await db.workflowRun.findUniqueOrThrow({
+      where: { id: a.course.peer.run },
+    });
+    let submitted: string | undefined;
+    // Commit through a second connection exactly between the two list reads.
+    const interleaved = db.$extends({
+      query: {
+        workflowRun: {
+          async findMany({ args, query }) {
+            const rows = await query(args);
+            if (!submitted) {
+              const entry = await db.submission.create({
+                data: {
+                  tenantId,
+                  spaceId,
+                  studentId,
+                  assignmentId,
+                  workflowRunId: a.course.peer.run,
+                },
+              });
+              submitted = entry.id;
+            }
+            return rows;
+          },
+        },
+      },
+    });
+    const reader = await buildApp({
+      db: interleaved as unknown as typeof db,
+      storageAdapter: storage,
+      policyFor,
+    });
+    try {
+      const result = await reader.inject({
+        method: 'GET',
+        url: '/api/v1' + path,
+        headers: { cookie: cookies.teacher },
+      });
+      expect(result.statusCode, result.body).toBe(200);
+      expect(submitted).toBeTruthy();
+      const first = result.json();
+      expect(first.submissions).toMatchObject([{ id: a.course.submission }]);
+      expect(first.runs).not.toContainEqual(
+        expect.objectContaining({ id: a.course.peer.run, hasSubmission: true }),
+      );
+      const second = await json(http(path, cookies.teacher));
+      expect(second.submissions).toHaveLength(2);
+      expect(second.submissions).toContainEqual(
+        expect.objectContaining({ id: submitted, workflowRunId: a.course.peer.run }),
+      );
+      expect(second.runs).toContainEqual(
+        expect.objectContaining({ id: a.course.peer.run, hasSubmission: true }),
+      );
+      const peer = await json(http(path, cookies.peer));
+      expect(peer.submissions).toMatchObject([{ id: submitted }]);
+      expect(peer.runs).toMatchObject([{ id: a.course.peer.run }]);
+      console.log('DELIVERY SNAPSHOT', {
+        engine,
+        before: first.submissions.length,
+        after: second.submissions.length,
+        peer: peer.submissions.length,
+      });
+    } finally {
+      await reader.close();
+      if (submitted) await db.submission.delete({ where: { id: submitted } });
+    }
+  });
+
   it('B2 fences simultaneous grades and replays only the acknowledged adjacent revision', async () => {
     const { id: spaceId, submission: submissionId } = a.project;
     const list = space(spaceId) + '/submissions';

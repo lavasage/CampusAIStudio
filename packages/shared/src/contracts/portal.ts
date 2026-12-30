@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { IdentifierSchema as id, ReasonSchema, SemesterViewSchema } from './ledger.js';
+import {
+  IdentifierSchema as id,
+  ReasonSchema,
+  SemesterViewSchema,
+  SubmissionViewSchema,
+} from './ledger.js';
 import { BillingUnitSchema } from '../rbac.js';
 
 export const RunStatusSchema = z.enum([
@@ -41,6 +46,15 @@ export const CampusRunSchema = z.object({
   ),
 });
 export type CampusRun = z.infer<typeof CampusRunSchema>;
+export const DeliverySnapshotSchema = z
+  .object({
+    runs: CampusRunSchema.array(),
+    submissions: SubmissionViewSchema.array(),
+  })
+  .refine(({ runs, submissions }) => {
+    const submitted = new Set(submissions.map((s) => s.workflowRunId).filter(Boolean));
+    return runs.every((run) => submitted.delete(run.id) === run.hasSubmission) && !submitted.size;
+  });
 export type Deliverable = z.infer<typeof DeliverableSchema>;
 export const TeachingRosterSchema = z.array(
   z.object({ userId: id, displayName: z.string(), status: z.string() }),
