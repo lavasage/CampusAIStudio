@@ -24,6 +24,16 @@ html[data-theme='dark']:not([data-brand-accent]):not([data-brand-custom-accent])
   background: var(--shell);
   color: var(--ink);
 }
+.campus-workspace .mode-conflict-alert {
+  margin: 4px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--gold);
+  background: #39211d;
+  color: #ffe3c4;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .campus-workspace .brand-mark {
   height: auto;
   width: auto;

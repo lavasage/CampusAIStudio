@@ -5,8 +5,11 @@ import { createDraft } from '../../adapters/campus-data.js';
 import { studioDrafts, boardContent } from '../../adapters/studio-board.js';
 import { renderDraftNotice } from '../../adapters/draft-notice.js';
 import { restoreBoard } from '../../state/studioBoardMachine.js';
-import { openBranch } from './StudioBranches.js';
+import * as React from 'react';
+import { ModeConflict, openBranch } from './StudioBranches.js';
 import { insertPrompt, nextShot } from './StudioNodeDock.js';
+
+vi.mock('react', async (original) => ({ ...(await original<typeof React>()), useEffect: vi.fn() }));
 
 function textarea(length: number, start: number, end: number) {
   return {
@@ -110,6 +113,7 @@ it.each([
   ['vid', 'img'],
   ['img', 'vid'],
   ['img', 'aud'],
+  ['vid', 'aud'],
 ] as const)('focuses output mode for a %s conflict with %s', (mode, kind) => {
   const focus = vi.fn();
   const querySelector = vi.fn(() => ({ focus }));
@@ -122,3 +126,42 @@ it.each([
   expect(host.querySelector).not.toHaveBeenCalled();
   expect(focus).toHaveBeenCalledOnce();
 });
+
+it.each([null, 'hint cost'])(
+  'links the conflict until mode change with prior description %s',
+  (prior) => {
+    const field = { nodeType: 1, scrollIntoView: vi.fn() };
+    const attributes = new Map<string, string>();
+    const name = 'aria-describedby';
+    if (prior) attributes.set(name, prior);
+    const output = {
+      parentElement: field,
+      focus: vi.fn(),
+      getAttribute: (key: string) => attributes.get(key) ?? null,
+      setAttribute: (key: string, value: string) => attributes.set(key, value),
+      removeAttribute: (key: string) => attributes.delete(key),
+    };
+    const host = { closest: () => ({ querySelector: () => output }) } as unknown as HTMLElement;
+    const alert = openBranch(host, 'vid', 'img');
+    const effect = vi.mocked(React.useEffect);
+    try {
+      const portal = ModeConflict({ host, alert });
+      expect(portal).toMatchObject({
+        containerInfo: field,
+        children: {
+          type: 'p',
+          props: { id: 'studio-mode-conflict', role: 'alert', children: alert },
+        },
+      });
+      const unmount = effect.mock.calls[0]![0]();
+      expect(attributes.get(name)).toBe(
+        prior ? prior + ' studio-mode-conflict' : 'studio-mode-conflict',
+      );
+      // StudioShell changes the branch key when the output mode changes.
+      unmount?.();
+      expect(output.getAttribute(name)).toBe(prior);
+    } finally {
+      effect.mockClear();
+    }
+  },
+);

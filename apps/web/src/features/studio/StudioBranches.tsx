@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { nextShot } from './StudioNodeDock.js';
 import { COPY, formatCopy } from '@campus-ai/shared';
 import type { Draft } from '../../adapters/campus-data.js';
@@ -31,7 +32,7 @@ export function StudioBranches({ draft, nodes, update, host, edit }: Props) {
   }
   return (
     <>
-      {alert && <p role="alert">{alert}</p>}
+      {alert && <ModeConflict host={host} alert={alert} />}
       <div className="branch-row">
         <select
           value=""
@@ -73,10 +74,39 @@ export function StudioBranches({ draft, nodes, update, host, edit }: Props) {
     </>
   );
 }
+
+const conflictId = 'studio-mode-conflict';
+
+export function ModeConflict({ host, alert }: { host: HTMLElement; alert: string }) {
+  const outputMode = host.closest('main')?.querySelector<HTMLElement>('#outputMode');
+  const field = outputMode?.parentElement;
+  useEffect(() => {
+    if (!outputMode || !field) return;
+    const previous = outputMode.getAttribute('aria-describedby');
+    const ids = new Set(previous?.split(/\s+/).filter(Boolean));
+    ids.add(conflictId);
+    outputMode.setAttribute('aria-describedby', [...ids].join(' '));
+    field.scrollIntoView?.({ block: 'nearest' });
+    return () => {
+      if (previous === null) outputMode.removeAttribute('aria-describedby');
+      else outputMode.setAttribute('aria-describedby', previous);
+    };
+  }, [outputMode, field]);
+  const notice = (
+    <p id={conflictId} className="mode-conflict-alert" role="alert">
+      {alert}
+    </p>
+  );
+  return field ? createPortal(notice, field) : notice;
+}
+
 export function openBranch(host: HTMLElement, mode: string, kind: Exclude<Branch, 'shot'>) {
   const main = host.closest('main');
   if ((mode === 'img' || mode === 'vid') && kind !== 'script' && kind !== mode) {
-    main?.querySelector<HTMLElement>('#outputMode')?.focus();
+    const outputMode = main?.querySelector<HTMLElement>('#outputMode');
+    outputMode?.focus();
+    if (outputMode?.nextElementSibling?.id === conflictId)
+      outputMode.parentElement?.scrollIntoView?.({ block: 'nearest' });
     return formatCopy(t.modeConflict, { mode: COPY.campus.boards[mode] });
   }
   host.querySelector<HTMLButtonElement>('.node-dock [data-v="' + kind + '"]')?.click();
