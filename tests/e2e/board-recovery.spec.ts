@@ -1161,6 +1161,36 @@ test.describe('Overlapping requests', () => {
   });
   test.describe('additional share and logout checks', () => {
     test.use({ ownCourse: true });
+    test('discard followed by a failed sign-out restores the saved board before another save', async ({
+      page: p,
+      f,
+    }) => {
+      await open(p, f);
+      await p.route('**' + f.path, (r) =>
+        r.request().method() === 'POST' ? r.fulfill({ status: 503 }) : r.continue(),
+      );
+      await prompt(p).fill('explicitly discarded private text');
+      await act(p, 'logout');
+      await expect(p.locator('dialog')).toContainText(copy.campus.boards.unsaved);
+      await p.unroute('**' + f.path);
+      await p.route('**/api/v1/auth/logout', (r) => r.fulfill({ status: 503 }), { times: 1 });
+      await act(p, 'discardExit');
+      await expect(p.locator('.portal-error')).toContainText(copy.login.session.logoutFailed);
+      await idle(p);
+      const shown = await prompt(p).inputValue();
+      const before = await read(p, f.path);
+      await act(p, 'savePrivate');
+      await idle(p);
+      const after = await read(p, f.path);
+      console.log('Failed sign-out after discard', {
+        shown,
+        before: before.content.draft,
+        after: after.content.draft,
+      });
+      expect(before.content).toMatchObject(prefill);
+      expect.soft(shown).toBe(prefill.draft);
+      expect(after.content).toMatchObject(prefill);
+    });
     test('return after unsuccessful logout still shows the already-saved cache', async ({
       page: p,
       f,

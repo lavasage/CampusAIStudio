@@ -43,7 +43,7 @@ type Entry = {
   key: string;
   version?: number;
   stored?: Content;
-  apply?: (doc: Content) => void;
+  apply?: (doc: Content | undefined) => void;
   pending?: Pending;
   conflict?: ReturnType<typeof StudioRevisionSchema.parse>;
   reading?: Promise<void>;
@@ -148,7 +148,7 @@ export function studioDrafts(
       });
     return e.reading;
   }
-  function load(space: string, task: string, apply: (content: Content) => void) {
+  function load(space: string, task: string, apply: (content: Content | undefined) => void) {
     const e = get(space, task);
     const firstMount = !e.apply;
     const recovered = firstMount && e.pending;
@@ -301,8 +301,14 @@ export function studioDrafts(
   function discard() {
     for (const e of entries.values()) {
       clearTimeout(e.timer);
+      if (!e.pending) continue;
+      // A failed sign-out leaves the editor mounted. Drop the rejected edit
+      // from the live form and from inactive drafts as well as session storage.
       e.pending = undefined;
+      e.conflict = undefined;
+      if (e.version !== undefined) e.error = undefined;
       persist(e);
+      e.apply?.(e.stored);
     }
   }
   signal.addEventListener(
