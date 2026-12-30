@@ -247,10 +247,10 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await teacher.locator('#comment').fill('Light and shadow');
     await teacher.locator('#recommend').check();
     const refreshed = teacher.waitForResponse((r) =>
-      r.url().endsWith('/spaces/' + space + '/submissions'),
+      r.url().endsWith('/spaces/' + space + '/deliveries'),
     );
     await teacher.locator('dialog').getByRole('button', { name: c.refreshReviews }).click();
-    const latest = await (await refreshed).json();
+    const { submissions: latest } = await (await refreshed).json();
     expect(latest.length).toBeGreaterThan(0);
     await expect(teacher.locator('#form-status')).toHaveText(c.reviewsUpdated);
     await expect(teacher.locator('#score')).toHaveValue('93');

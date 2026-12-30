@@ -30,7 +30,9 @@ pnpm cas:preflight
 2. 运行 `pnpm dev:worker`。API 需要能读回 Worker 写入的探测对象及待交付的每份原件。启动失败时检查共享路径、读写权限和队列配置，修复后重启 Worker。
 3. 运行 `pnpm dev:web`，通过[校内入口](http://127.0.0.1:48130/)或[运维入口](http://127.0.0.1:48130/ops/login)登录。
 
-在另一个终端运行 `pnpm cas:health`，同时检查 `/health`、`/ready` 和 `/ready/worker`。队列投递失败后，须有真正成功的投递才能恢复就绪。死信和费用不明的订单保留核查记录，不要重复提交生成、手改账本或直接退款。
+在另一个终端运行 `pnpm cas:health`，同时检查 `/health`、`/ready` 和 `/ready/worker`。整批投递失败后，Worker 每 3 秒尝试用同一生成队列投递内部任务 `RELAY_PROBE`。消费端确认当前故障编号后解除投递告警。空轮询、进程重启和旧回执均不能解除告警。探针不创建订单或调用模型。就绪恢复后，仍应单独核查死信和费用不明的订单，不要重复提交生成、手改账本或直接退款。
+
+更新时 API、Worker 和 Web 应使用同一版本。新 Web 需要 API 的 `GET /api/v1/spaces/:spaceId/deliveries`，按空间读取同一事务中的生成和提交记录。原 `/runs` 和 `/submissions` 仍可单独查询。避免不同版本的 Worker 共享同一队列。
 
 ## 回归测试
 

@@ -519,9 +519,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     syncSelectors();
   }
-  async function refresh() {
+  async function refresh(reviewWall = false) {
     const version = ++refreshVersion;
-    const next = await loadCampus(user, signal, term);
+    const next = await loadCampus(user, signal, term, reviewWall);
     if (signal.aborted || version !== refreshVersion) return;
     // A delayed list cannot supersede an acknowledged grade. Only retain grades
     // for submissions still visible in this user's fresh, authorized response.
@@ -540,6 +540,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     data = next;
     term = data.semesterId;
+    // A review-only read omits policy and unrelated lists. Never use those
+    // defaults to initialize an editor or redraw the page being left.
+    if (reviewWall) return go('reviews');
     draftFor(
       data.items.some((s) => s.id === state.k) ? state.k : (data.items[0]?.id ?? ''),
       state.asgn,
@@ -1890,6 +1893,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         break;
       case 'nav':
         if ((menus[role] as readonly string[]).includes(value)) {
+          if (role === 'TEACHER' && value === 'reviews') return refresh(true);
           await refresh();
           go(value as Page);
         }
@@ -2475,8 +2479,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   function syncSelectors() {
     // Native controls update before dispatch. Keep the visible object and
     // request target together, including after a render during a pending save.
-    const selector = state.page === 'studio' ? 'select' : '#monitor, #termPick, #spacePick';
-    for (const el of main.querySelectorAll<HTMLSelectElement>(selector)) {
+    for (const el of main.querySelectorAll('select')) {
       if (busy && !el.disabled) {
         el.dataset.busyLock = 'true';
         el.disabled = true;

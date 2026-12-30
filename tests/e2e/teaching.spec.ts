@@ -28,6 +28,80 @@ const act = (p: Page, a: string, value?: string) =>
     .locator('[data-a="' + a + '"]' + (value ? '[data-v="' + value + '"]' : ''))
     .first()
     .click();
+test('every list filter stays in sync during a rejected refresh', async ({ page }) => {
+  test.setTimeout(120000);
+  const cases = [
+    ['TEACHER', 'reviews', ['filter']],
+    ['TEACHER', 'ledger', ['filterSpace', 'filterActor', 'filterEvent', 'ledgerSort']],
+    ['SCHOOL_ADMIN', 'accounts', ['accountRoleFilter', 'accountStatusFilter']],
+    ['STUDENT', 'gallery', ['gallerySpace', 'galleryType']],
+  ] as const;
+  let current = '';
+  for (const [role, view, ids] of cases) {
+    if (role !== current) {
+      await page.context().clearCookies();
+      await login(page, role);
+      current = role;
+    }
+    await act(page, 'nav', view);
+    await expect(page.locator('#main')).toHaveAttribute('data-page', view);
+    await expect(page.locator('[aria-busy="true"] #main')).toHaveCount(0);
+    const selections = () =>
+      page.locator('#main select').evaluateAll((elements) =>
+        elements.map((el) => {
+          const s = el as HTMLSelectElement;
+          return { id: s.id, disabled: s.disabled, value: s.value };
+        }),
+      );
+    const before = await selections();
+    expect(before.map((o) => o.id)).toEqual(expect.arrayContaining([...ids]));
+    const started = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    await page.route(
+      '**/api/v1/spaces',
+      async (route) => {
+        started.resolve();
+        await release.promise;
+        await route.fulfill({ status: 503, json: { code: 'REQUEST_FAILED' } });
+      },
+      { times: 1 },
+    );
+    try {
+      await act(page, 'refresh');
+      await started.promise;
+      const during = await selections();
+      const unlocked = during.filter((o) => !o.disabled).map((o) => o.id);
+      console.log('FILTER LOCK', JSON.stringify({ view, ids, unlocked }));
+      expect.soft(unlocked).toEqual([]);
+      if (unlocked.includes('filter')) await page.locator('#filter').selectOption('REVIEWED');
+    } finally {
+      release.resolve();
+    }
+    await expect(page.locator('[aria-busy="true"] #main')).toHaveCount(0);
+    expect.soft(await selections()).toEqual(before);
+  }
+});
+
+test('teacher review wall does not depend on an unrelated ledger read', async ({ page }) => {
+  await login(page, 'TEACHER');
+  const release = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route('**/api/v1/ledger', async (route) => {
+    reads++;
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await act(page, 'nav', 'reviews');
+    await expect(page.locator('#main')).toHaveAttribute('data-page', 'reviews');
+    await expect(page.locator('#filter')).toBeEnabled();
+    expect(reads).toBe(0);
+  } finally {
+    console.log('REVIEW WALL ledger requests', reads);
+    release.resolve();
+  }
+});
+
 async function setup(t: Page, s: Page, admin: Page) {
   await login(t, 'TEACHER');
   await login(s, 'STUDENT');
@@ -117,7 +191,7 @@ test.describe('Class progress, feedback and portfolio', () => {
         const peer = { score: 0, comment: 'Peer assessment', recommended: false };
         const readback = () => teachingReceipt(f.spaceId, first.submission, first.asset.id);
         const open = async (p: Page, id: string) => {
-          const listed = p.waitForResponse((r) => r.url().endsWith(f.base + '/submissions'));
+          const listed = p.waitForResponse((r) => r.url().endsWith(f.base + '/deliveries'));
           await act(p, 'nav', 'reviews');
           expect((await listed).status()).toBe(200);
           await expect(p.locator('#main')).toHaveAttribute('data-page', 'reviews');
@@ -185,7 +259,7 @@ test.describe('Class progress, feedback and portfolio', () => {
           expect(status).toBe(409);
           expect(before.review).toMatchObject(peer);
           await expect(t.locator('#review-change')).toContainText(peer.comment);
-          const refreshed = t.waitForResponse((r) => r.url().endsWith(f.base + '/submissions'));
+          const refreshed = t.waitForResponse((r) => r.url().endsWith(f.base + '/deliveries'));
           await t
             .locator('dialog')
             .getByRole('button', { name: c.refreshReviews, exact: true })
@@ -383,7 +457,7 @@ test.describe('Overlapping requests', () => {
       const requested = Promise.withResolvers<void>(),
         release = Promise.withResolvers<void>();
       await t.route(
-        '**' + f.base + '/submissions',
+        '**' + f.base + '/deliveries',
         async (route) => {
           requested.resolve();
           await release.promise;
@@ -504,10 +578,10 @@ test.describe('Overlapping requests', () => {
         { times: 1 },
       );
       const failedList = t.waitForResponse(
-        (r) => r.url().endsWith(f.base + '/submissions') && r.status() === 503,
+        (r) => r.url().endsWith(f.base + '/deliveries') && r.status() === 503,
       );
       await t.route(
-        '**' + f.base + '/submissions',
+        '**' + f.base + '/deliveries',
         (r) => r.fulfill({ status: 503, json: { code: 'REQUEST_FAILED' } }),
         { times: 1 },
       );
@@ -591,26 +665,42 @@ test.describe('Overlapping requests', () => {
       await panel.locator('#monitor').selectOption(f.assignmentId);
       const row = panel.locator('#classProgressList .row').filter({ hasText: 'S2401' });
       await expect(row).toContainText(c.notStarted);
-      // Replay only one real earlier GET. All other reads use the current server.
+      // Replay the same authentic pre-submit response across both legacy reads.
       const older = await t.request.get('/api/v1' + f.base + '/submissions');
       expect(older.status()).toBe(200);
       expect(await older.json()).toEqual([]);
       const submitted = await f.submit();
-      await t.route('**' + f.base + '/submissions', (route) => route.fulfill({ response: older }), {
-        times: 1,
-      });
+      let separateReads = 0;
+      await t.route(
+        '**' + f.base + '/submissions',
+        (route) => {
+          separateReads++;
+          return route.fulfill({ response: older });
+        },
+        {
+          times: 2,
+        },
+      );
       const arrived = t.waitForResponse(
-        (r) => r.url().endsWith(f.base + '/runs') && r.status() === 200,
+        (r) => r.url().endsWith(f.base + '/deliveries') && r.status() === 200,
       );
       await act(t, 'refresh');
-      const runs = await (await arrived).json();
+      const { runs, submissions } = await (await arrived).json();
+      expect(separateReads).toBe(0);
+      expect(submissions).toContainEqual(
+        expect.objectContaining({ id: submitted.submission, workflowRunId: submitted.runId }),
+      );
       expect(runs).toContainEqual(
-        expect.objectContaining({ id: submitted.runId, status: 'SUCCEEDED' }),
+        expect.objectContaining({ id: submitted.runId, status: 'SUCCEEDED', hasSubmission: true }),
       );
       await expect(t.locator('[aria-busy="true"] #main')).toHaveCount(0);
       const persisted = await teachingReceipt(f.spaceId, submitted.submission, submitted.asset.id);
       expect(persisted.review).toBeNull();
       const shown = await row.innerText();
+      console.log(
+        'CONCURRENT PROGRESS',
+        JSON.stringify({ shown, submission: submitted.submission }),
+      );
       await expect(row.locator('[data-a=work]')).toHaveAttribute('data-v', submitted.submission);
       await expect(panel.locator('[data-v=pending] strong')).toHaveText('1');
       await expect(panel.locator('[data-v=ready] strong')).toHaveText('0');

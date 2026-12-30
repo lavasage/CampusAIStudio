@@ -3,11 +3,10 @@ import {
   MODEL_CATALOG,
   SpaceListSchema,
   SpaceViewSchema,
-  SubmissionViewSchema,
+  DeliverySnapshotSchema,
   SemesterListSchema,
   SemesterViewSchema,
   LedgerRowsSchema,
-  CampusRunSchema,
   TeachingRosterSchema,
   TeacherOptionsSchema,
   type SessionUser,
@@ -137,7 +136,12 @@ async function loadSemesterPolicy(
   }
 }
 
-export async function loadCampus(user: SessionUser, signal: AbortSignal, termId = '') {
+export async function loadCampus(
+  user: SessionUser,
+  signal: AbortSignal,
+  termId = '',
+  reviewOnly = false,
+) {
   const admin = user.role === 'SCHOOL_ADMIN',
     teacher = user.role === 'TEACHER',
     ta = user.role === 'TA';
@@ -145,26 +149,12 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
     api(path, schema, { signal });
   async function deliveries(path: string) {
     if (!teacher && user.role !== 'STUDENT') return { runs: [], submissions: [] };
-    // Reads can straddle a submission. Never classify a student from incompatible
-    // lists. Retry the pair once, and surface a failed refresh if they still differ.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const [runs, submissions] = await Promise.all([
-        get(path + '/runs', CampusRunSchema.array()),
-        get(path + '/submissions', SubmissionViewSchema.array()),
-      ]);
-      const submitted = new Set(submissions.map((w) => w.workflowRunId).filter(Boolean));
-      const consistent = runs.every((r) => {
-        const found = submitted.delete(r.id);
-        return r.hasSubmission === undefined || r.hasSubmission === found;
-      });
-      if (consistent && !submitted.size) return { runs, submissions };
-    }
-    throw new RequestError(503, 'REQUEST_FAILED');
+    return get(path + '/deliveries', DeliverySnapshotSchema);
   }
   const [spaces, terms, ledger, teachers, accountState, health] = await Promise.all([
     get('/spaces', SpaceListSchema),
     admin || teacher ? get('/semesters', SemesterListSchema) : [],
-    ta ? [] : get('/ledger', LedgerRowsSchema),
+    ta || reviewOnly ? [] : get('/ledger', LedgerRowsSchema),
     admin ? get('/teachers', TeacherOptionsSchema) : [],
     admin
       ? loadAccounts(signal)
@@ -198,15 +188,15 @@ export async function loadCampus(user: SessionUser, signal: AbortSignal, termId 
             get(path, SpaceViewSchema),
             get(path + '/assignments', ExtendedAssignmentViewSchema.array()),
             deliveries(path),
-            user.role !== 'STUDENT'
+            user.role !== 'STUDENT' && !reviewOnly
               ? get(path + '/supplements', ExtendedSupplementViewSchema.array())
               : [],
             ta ? get(path + '/roster', TeachingRosterSchema) : [],
-            loadSpacePolicy(path, signal),
-            teacher || user.role === 'STUDENT'
+            reviewOnly ? { ...DEFAULT_SPACE_POLICY } : loadSpacePolicy(path, signal),
+            !reviewOnly && (teacher || user.role === 'STUDENT')
               ? loadSpaceGroups(path, signal)
               : Promise.resolve({ groups: [] as SpaceGroupItem[], groupsUnavailable: true }),
-            teacher && s.canManage
+            !reviewOnly && teacher && s.canManage
               ? loadSpaceAssistants(path, signal)
               : Promise.resolve({
                   assistants: [] as SpaceAssistantItem[],
