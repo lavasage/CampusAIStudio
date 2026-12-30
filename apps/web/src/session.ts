@@ -18,6 +18,7 @@ export async function restoreSession(signal: AbortSignal): Promise<SessionState>
     }
   } catch {
     // The caller can retry without discarding the server's session.
+    return { phase: 'unavailable' };
   }
   return { phase: 'unavailable' };
 }

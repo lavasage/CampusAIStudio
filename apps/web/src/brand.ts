@@ -187,26 +187,27 @@ export function saveBrandConfig(draft: BrandConfig): BrandConfig {
   const err = validateBrandDraft(draft);
   if (err) throw new Error(err);
   const next = sanitizeBrandConfig(draft);
-  try {
-    if (!isBrandCustomized(next)) localStorage.removeItem(BRAND_STORAGE_KEY);
-    else localStorage.setItem(BRAND_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    /* private browsing or quota */
-  }
-  applyBrandVisuals(next);
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent<BrandConfig>(BRAND_CHANGE_EVENT, { detail: next }));
-  }
-  return next;
+  storeBrand(isBrandCustomized(next) ? next : null);
+  return applySessionBrand(next);
 }
 
 export function resetBrandConfig(): BrandConfig {
   const next = deployedBrand();
+  storeBrand(null);
+  return applySessionBrand(next);
+}
+
+function storeBrand(config: BrandConfig | null) {
   try {
-    localStorage.removeItem(BRAND_STORAGE_KEY);
+    if (config) localStorage.setItem(BRAND_STORAGE_KEY, JSON.stringify(config));
+    else localStorage.removeItem(BRAND_STORAGE_KEY);
   } catch {
-    /* private browsing */
+    // Private browsing or quota errors leave the change session-only.
+    return;
   }
+}
+
+function applySessionBrand(next: BrandConfig): BrandConfig {
   applyBrandVisuals(next);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<BrandConfig>(BRAND_CHANGE_EVENT, { detail: next }));

@@ -64,7 +64,7 @@ export function registerOpsRoutes(
           ]);
           if (result) return reply.code(200).send({ ready: true });
         } catch {
-          // No connection strings or upstream service details in public health responses.
+          return reply.code(503).send({ ready: false }); // Keep upstream details private.
         } finally {
           clearTimeout(timer);
         }

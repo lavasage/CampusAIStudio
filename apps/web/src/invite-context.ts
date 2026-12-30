@@ -77,6 +77,7 @@ function removeInviteFromAddress() {
     history.replaceState(history.state, '', url);
   } catch {
     /* Environments without a writable browser history keep the original URL. */
+    return;
   }
 }
 export function clearPendingInvite(): void {
@@ -86,5 +87,6 @@ export function clearPendingInvite(): void {
     sessionStorage.removeItem(INVITE_STORAGE_KEY);
   } catch {
     /* private browsing */
+    return;
   }
 }

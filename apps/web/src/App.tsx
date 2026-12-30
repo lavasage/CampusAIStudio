@@ -33,6 +33,14 @@ type StudentGateState =
   | { phase: 'verified'; identity: StudentIdentityView }
   | { phase: 'gated'; identity: StudentIdentityView };
 
+function readTheme(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 export function App() {
   const path = location.pathname;
   const ops = /^\/ops(?:\/|$)/.test(path);
@@ -44,12 +52,8 @@ export function App() {
   const [identityAttempt, setIdentityAttempt] = useState(0);
   const key = ops ? 'ops_theme' : 'campus_theme';
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    try {
-      const saved = localStorage.getItem(key);
-      if (saved === 'light' || saved === 'dark') return saved;
-    } catch {
-      /* private browsing */
-    }
+    const saved = readTheme(key);
+    if (saved === 'light' || saved === 'dark') return saved;
     if (!ops && (brand.themeMode === 'light' || brand.themeMode === 'dark')) {
       return brand.themeMode;
     }
@@ -66,6 +70,7 @@ export function App() {
       localStorage.setItem(key, theme);
     } catch {
       /* session-only preference */
+      return;
     }
   }, [theme, key]);
   useLayoutEffect(() => {
