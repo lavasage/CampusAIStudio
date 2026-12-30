@@ -11,7 +11,6 @@ import {
   AllocationSchema,
   ReserveAllocationSchema,
   SupplementSchema,
-  GradeSubmissionSchema,
   SharedAssetsSchema,
   RunAcceptedSchema,
   RunViewSchema,
@@ -82,7 +81,9 @@ import {
   type BrandAccentPreset,
   type BrandThemeMode,
 } from '../brand.js';
-import { boardContent, studioDrafts, teachingSnapshots } from './studio-board.js';
+import { restoreBoard } from '../state/studioBoardMachine.js';
+import { studioDrafts, teachingSnapshots } from './studio-board.js';
+import * as reviews from '../state/reviewModalMachine.js';
 import { canvasControls } from './canvas.js';
 import {
   initialUI,
@@ -160,8 +161,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   const pausedPolls = new Set<string>();
   let formAction: (() => Promise<void>) | undefined;
   // In-memory only: keep private feedback with this signed-in workspace.
-  type ReviewEdit = { version: number; score: string; comment: string; recommended: boolean };
-  const reviewEdits = new Map<string, ReviewEdit>();
+  const reviewEdits = new Map<string, reviews.ReviewEdit>();
   let checkReview: (() => void) | undefined;
   let rosterImportSpace: Space | undefined;
   const contextKey = () => JSON.stringify([state.k, state.asgn]);
@@ -225,6 +225,15 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   ].join(' · ');
   $('tenant').textContent = '';
   $('tenant').hidden = true;
+  function applyBrandTheme(theme: 'light' | 'dark') {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('campus_theme', theme);
+    } catch {
+      // Private browsing can restrict storage. The live theme still applies.
+      return;
+    }
+  }
   function syncBrandChrome() {
     const brand = loadBrandConfig();
     const schoolTitle = brand.schoolName || user.tenantName;
@@ -496,19 +505,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
               current?.assignments.find((a) => a.id === task),
               current?.policy,
             );
-            // Replace every persisted field, including absent optional fields in older boards.
-            Object.assign(
-              target,
-              boardContent(defaults),
-              { modelGroup: defaults.modelGroup, source: defaults.source },
-              content,
-            );
-            if (current?.policy.gatewayRoutes && target.outputMode === 'all') {
-              target.outputMode = target.imgModel ? 'img' : 'vid';
-              target.referenceAssetId = '';
-            }
-            if (target.outputMode === 'img' || target.outputMode === 'vid')
-              target.modelGroup = target.outputMode;
+            Object.assign(target, restoreBoard(defaults, content, !!current?.policy.gatewayRoutes));
           }
           if (target === state && state.page === 'studio') render();
         });
@@ -523,21 +520,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const version = ++refreshVersion;
     const next = await loadCampus(user, signal, term, reviewWall);
     if (signal.aborted || version !== refreshVersion) return;
-    // A delayed list cannot supersede an acknowledged grade. Only retain grades
-    // for submissions still visible in this user's fresh, authorized response.
-    if (role === 'TEACHER' && data) {
-      const known = new Map(
-        data.items.flatMap((s) => s.submissions.map((w) => [w.id, w] as const)),
-      );
-      for (const space of next.items)
-        for (const work of space.submissions) {
-          const prior = known.get(work.id);
-          if (prior && (prior.reviewVersion ?? 0) > (work.reviewVersion ?? 0)) {
-            work.reviewVersion = prior.reviewVersion;
-            work.review = prior.review;
-          }
-        }
-    }
+    if (role === 'TEACHER' && data) next.items = reviews.mergeGrades(data.items, next.items);
     data = next;
     term = data.semesterId;
     // A review-only read omits policy and unrelated lists. Never use those
@@ -1557,25 +1540,13 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     });
     form.addEventListener('input', () => reviewEdits.set(id, inputValues()));
     function reconcile() {
-      const latest = target();
-      if (!latest) {
-        save.hidden = true;
-        choice.hidden = true;
-        message(COPY.errors.api.FORBIDDEN, true);
-        return;
-      }
-      const remote = latest.review;
-      const next = latest.reviewVersion ?? 0;
-      if (next < version) {
-        save.hidden = true;
-        choice.hidden = true;
-        message(c.savedRefreshFailed, true);
-        return;
-      }
-      const conflict = Boolean(remote && next > version);
-      save.hidden = conflict;
-      choice.hidden = !conflict;
-      if (!remote || !conflict) return;
+      const sync = reviews.syncReview(version, target());
+      save.hidden = sync.kind !== 'ready';
+      choice.hidden = sync.kind !== 'conflict';
+      if (sync.kind === 'forbidden') return message(COPY.errors.api.FORBIDDEN, true);
+      if (sync.kind === 'stale') return message(c.savedRefreshFailed, true);
+      if (sync.kind !== 'conflict') return;
+      const { remote } = sync;
       message(COPY.errors.api.REVIEW_CHANGED, true);
       choice.innerHTML =
         '<strong>' +
@@ -1591,23 +1562,23 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         '</button><button class="btn" type="button" id="keep-edit">' +
         esc(c.reviewKeepEdit) +
         '</button></div>';
-      // A decision rebases only onto the version shown here. No write until save.
-      function decide(useLatest: boolean) {
-        if (busy || !current() || !remote) return;
-        version = next;
-        if (useLatest) {
-          score.value = String(remote.score);
-          comment.value = remote.comment;
-          recommend.checked = remote.recommended;
+      const decide = (action: 'useLatest' | 'keepEdit') => {
+        if (busy || !current()) return;
+        const result = reviews.decideReview(sync, action, inputValues());
+        version = result.edit.version;
+        if (result.kind === 'clean') {
+          score.value = result.edit.score;
+          comment.value = result.edit.comment;
+          recommend.checked = result.edit.recommended;
           reviewEdits.delete(id);
-        } else reviewEdits.set(id, inputValues());
+        } else reviewEdits.set(id, result.edit);
         choice.hidden = true;
         save.hidden = false;
-        message(useLatest ? c.reviewLoaded : c.reviewNotSaved);
+        message(result.kind === 'clean' ? c.reviewLoaded : c.reviewNotSaved);
         score.focus();
-      }
-      $('use-latest').onclick = () => decide(true);
-      $('keep-edit').onclick = () => decide(false);
+      };
+      $('use-latest').onclick = () => decide('useLatest');
+      $('keep-edit').onclick = () => decide('keepEdit');
     }
     checkReview = reconcile;
     if (initial) message(c.reviewNotSaved);
@@ -1615,18 +1586,14 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     async function submitReview() {
       if (!current() || save.hidden) return;
       const row = target();
-      if (!row || (row.reviewVersion ?? 0) !== version) {
+      if (!row || reviews.syncReview(version, row).kind !== 'ready') {
         reconcile();
         return;
       }
       const sent = inputValues();
       reviewEdits.set(id, sent);
-      const body = GradeSubmissionSchema.parse({
-        score: sent.score.trim() ? Number(sent.score) : NaN,
-        comment: sent.comment,
-        recommended: sent.recommended,
-        expectedVersion: sent.version,
-      });
+      const submission = reviews.prepareReview(sent);
+      const { body } = submission;
       try {
         await api(path, IdResultSchema, { body, post: true, expectedUser: user.userId, signal });
       } catch (error) {
@@ -1635,16 +1602,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (current()) reconcile();
         return;
       }
-      // The server accepted only this snapshot. Typing is allowed during the
-      // request and during the subsequent list refresh.
-      version = sent.version + 1;
-      row.reviewVersion = version;
-      row.review = {
-        reviewerId: user.userId,
-        score: body.score,
-        comment: body.comment,
-        recommended: body.recommended,
-      };
+      const accepted = reviews.acknowledgeReview(submission, user.userId);
+      version = accepted.reviewVersion;
+      Object.assign(row, accepted);
       let refreshed = true;
       try {
         await refresh();
@@ -1654,20 +1614,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (state.page === 'detail' && !current()) main.innerHTML = retryCard();
         else render();
       }
-      const now = inputValues();
-      const changed =
-        now.score !== sent.score ||
-        now.comment !== sent.comment ||
-        now.recommended !== sent.recommended;
-      if (changed) reviewEdits.set(id, now);
+      const result = reviews.finishReview(sent, inputValues(), refreshed);
+      if (result.kind === 'dirty') reviewEdits.set(id, result.edit);
       else reviewEdits.delete(id);
       if (!current()) {
         if (!signal.aborted && !refreshed) message(c.savedRefreshFailed, true);
         return;
       }
-      if (changed) {
+      if (result.kind === 'dirty') {
         message(c.reviewLaterEdits);
-        if (refreshed) reconcile();
+        if (result.reconcile) reconcile();
         return;
       }
       dialog.close();
@@ -2099,12 +2055,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
               smsLoginEnabled: checked('brandSmsLogin'),
             });
             if (savedBrand.themeMode === 'light' || savedBrand.themeMode === 'dark') {
-              document.documentElement.dataset.theme = savedBrand.themeMode;
-              try {
-                localStorage.setItem('campus_theme', savedBrand.themeMode);
-              } catch {
-                /* private browsing */
-              }
+              applyBrandTheme(savedBrand.themeMode);
             }
             syncBrandChrome();
             render();
@@ -2117,12 +2068,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'resetBrand':
         if (role === 'SCHOOL_ADMIN') {
           resetBrandConfig();
-          document.documentElement.dataset.theme = 'light';
-          try {
-            localStorage.setItem('campus_theme', 'light');
-          } catch {
-            /* private browsing */
-          }
+          applyBrandTheme('light');
           syncBrandChrome();
           render();
           message(c.brandResetDone);

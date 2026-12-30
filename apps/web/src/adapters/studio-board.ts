@@ -1,59 +1,63 @@
 import {
   COPY,
   type SessionUser,
-  StudioBoardSchema,
   StudioRevisionSchema,
   TeachingSnapshotsSchema,
 } from '@campus-ai/shared';
 import { api, segment, RequestError } from './http.js';
+import { draftCache } from './studio-cache.js';
 import type { Draft } from './campus-data.js';
 import { escapeHtml as esc } from './campus-data.js';
+
+import {
+  boardContent,
+  initialDraft,
+  canConfirmShare,
+  canPrepareShare,
+  draftVersion,
+  reduceDraftState,
+  same,
+  type DraftEvent,
+  type PersistedBoardDoc as Content,
+} from '../state/studioBoardMachine.js';
+export { boardContent };
 
 const labels = COPY.campus.boards;
 const url = (space: string, task: string) =>
   '/spaces/' + segment(space) + '/assignments/' + segment(task) + '/board';
-export function boardContent(d: Draft) {
-  const { draft, shots, styleRef, lockStyle, camera, ratio, narration, soundtrack } = d;
-  return StudioBoardSchema.parse({
-    draft,
-    shots,
-    styleRef,
-    lockStyle,
-    camera,
-    ratio,
-    narration,
-    soundtrack,
-    outputMode: d.outputMode,
-    referenceAssetId: d.referenceAssetId,
-    imgModel: d.imgModel,
-    vidModel: d.vidModel,
-    audModel: d.audModel,
-    imgResolution: d.imgResolution,
-    vidResolution: d.vidResolution,
-    vidDuration: d.vidDuration,
-  });
-}
 
-type Content = ReturnType<typeof boardContent>;
-type Pending = { base?: number; content: Content };
-type Entry = {
-  space: string;
-  task: string;
-  path: string;
-  key: string;
-  version?: number;
-  stored?: Content;
+class Entry {
+  state = initialDraft();
   apply?: (doc: Content | undefined) => void;
-  pending?: Pending;
-  conflict?: ReturnType<typeof StudioRevisionSchema.parse>;
   reading?: Promise<void>;
   writing?: Promise<boolean>;
   timer?: ReturnType<typeof setTimeout>;
-  error?: unknown;
   volatile?: boolean;
-};
-
-const same = (a: Content, b: Content) => JSON.stringify(a) === JSON.stringify(b);
+  constructor(
+    readonly space: string,
+    readonly task: string,
+    readonly path: string,
+    readonly key: string,
+  ) {}
+  dispatch(event: DraftEvent) {
+    this.state = reduceDraftState(this.state, event);
+  }
+  get version() {
+    return draftVersion(this.state);
+  }
+  get stored() {
+    return 'remote' in this.state ? this.state.remote?.content : undefined;
+  }
+  get pending() {
+    return this.state.kind === 'clean' ? undefined : this.state.pending;
+  }
+  get conflict() {
+    return this.state.kind === 'conflict' ? this.state.remote : undefined;
+  }
+  get error() {
+    return 'error' in this.state ? this.state.error : undefined;
+  }
+}
 
 export function studioDrafts(
   signal: AbortSignal,
@@ -62,55 +66,23 @@ export function studioDrafts(
   notify: () => void,
 ) {
   const entries = new Map<string, Entry>();
-  const prefix = 'studio:private:v1:' + JSON.stringify([user.tenantId, user.userId]) + ':';
+  const cache = draftCache(user);
   const options = { signal, expectedUser: user.userId };
   function get(space: string, task: string) {
     const path = url(space, task);
     let entry = entries.get(path);
     if (!entry) {
-      entry = { space, task, path, key: prefix + JSON.stringify([space, task]) };
+      entry = new Entry(space, task, path, cache.keyFor(space, task));
       entries.set(path, entry);
     }
     return entry;
   }
 
-  // Restore only private fields and the last observed base. A cached revision
-  // never authorizes a write. The server must first confirm access and version.
-  if (user.role === 'STUDENT') {
-    try {
-      for (let i = 0; i < sessionStorage.length; i++) {
-        const key = sessionStorage.key(i);
-        if (!key?.startsWith(prefix)) continue;
-        try {
-          const [space, task] = JSON.parse(key.slice(prefix.length));
-          const { content, base } = JSON.parse(sessionStorage.getItem(key)!);
-          if (typeof space !== 'string' || typeof task !== 'string' || !space || !task) continue;
-          if (base !== undefined && (!Number.isSafeInteger(base) || base < 0)) continue;
-          const doc = StudioBoardSchema.parse(content);
-          const entry = get(space, task);
-          if (entry.key === key) entry.pending = { base, content: doc };
-        } catch {
-          /* Ignore invalid records. Never submit their raw values. */
-        }
-      }
-    } catch {
-      /* Restricted browser. Live editing still works. */
-    }
-  }
-
+  cache.restore((space, task, state) => {
+    get(space, task).state = state;
+  });
   function persist(e: Entry) {
-    try {
-      if (e.pending) sessionStorage.setItem(e.key, JSON.stringify(e.pending));
-      else sessionStorage.removeItem(e.key);
-      e.volatile = false;
-    } catch {
-      e.volatile = true;
-      try {
-        sessionStorage.removeItem(e.key);
-      } catch {
-        /* No storage access. */
-      }
-    }
+    e.volatile = !cache.persist(e.key, e.pending);
     notify();
   }
   function schedule(e: Entry) {
@@ -120,26 +92,20 @@ export function studioDrafts(
   function read(e: Entry): Promise<void> {
     if (e.reading) return e.reading;
     if (e.version !== undefined) return Promise.resolve();
+    e.dispatch({ type: 'load' });
     e.reading = api(e.path, StudioRevisionSchema.nullable(), options)
       .then((remote) => {
         if (signal.aborted) return;
-        e.version = remote?.version ?? 0;
-        e.stored = remote?.content;
-        e.error = undefined;
-        if (!e.pending) {
+        const pending = e.pending;
+        e.dispatch({ type: 'loaded', remote });
+        if (!pending) {
           if (remote) e.apply?.(remote.content);
-        } else if (remote && same(e.pending.content, remote.content)) {
-          e.pending = undefined;
-          persist(e);
-        } else if (remote && e.pending.base !== remote.version) {
-          clearTimeout(e.timer);
-          e.conflict = remote;
-        } else if (!e.writing) {
-          schedule(e);
-        }
+        } else if (!e.pending) persist(e);
+        else if (e.conflict) clearTimeout(e.timer);
+        else if (!e.writing) schedule(e);
       })
       .catch((error) => {
-        e.error = error;
+        e.dispatch({ type: 'loadFailed', error });
         throw error;
       })
       .finally(() => {
@@ -184,30 +150,27 @@ export function studioDrafts(
       )
         throw new RequestError(409, 'DRAFT_CHANGED');
       const content = share?.content ?? pending!.content;
+      e.dispatch({ type: 'save' });
       const result = await api(e.path, StudioRevisionSchema, {
         ...options,
         body: { version: e.version, content, share: !!share },
       });
       if (signal.aborted) return false;
-      e.version = result.version;
-      e.stored = result.content;
-      e.error = undefined;
-      if (e.pending && same(e.pending.content, result.content)) e.pending = undefined;
-      else if (e.pending) e.pending.base = result.version;
+      e.dispatch({ type: 'saved', remote: result });
       persist(e);
       // A share acknowledges this revision even if a newer private edit is queued.
       return !!share || !e.pending;
     }
     const request = (previous ? previous.then(send, send) : send())
       .catch(async (error) => {
-        e.error = error;
+        e.dispatch({ type: 'saveFailed', error });
         if (
           !signal.aborted &&
           !e.conflict &&
           error instanceof RequestError &&
           error.code === 'DRAFT_CHANGED'
         ) {
-          e.version = undefined;
+          e.dispatch({ type: 'invalidate' });
           await read(e);
         }
         throw error;
@@ -222,7 +185,7 @@ export function studioDrafts(
   }
   function queue(space: string, task: string, draft: Draft) {
     const e = get(space, task);
-    e.pending = { base: e.pending ? e.pending.base : e.version, content: boardContent(draft) };
+    e.dispatch({ type: 'edit', content: boardContent(draft) });
     persist(e);
     schedule(e);
   }
@@ -234,14 +197,14 @@ export function studioDrafts(
       if (e.version) return false;
     }
     if (!e.pending) {
-      e.pending = { base: e.version, content: boardContent(draft) };
+      e.dispatch({ type: 'edit', content: boardContent(draft) });
       persist(e);
     }
     return write(e);
   }
   function canShare(space: string, task: string) {
     const e = get(space, task);
-    return e.version !== undefined && !e.reading && !e.writing && !e.conflict && !e.error;
+    return canPrepareShare(e.state) && !e.reading && !e.writing;
   }
   async function prepareShare(space: string, task: string, draft: Draft) {
     const e = get(space, task);
@@ -259,12 +222,10 @@ export function studioDrafts(
     return (current: Draft) => {
       if (
         !canShare(space, task) ||
-        e.version !== version ||
-        e.pending ||
-        !same(preview, boardContent(current))
+        !canConfirmShare(e.state, version, preview, boardContent(current))
       )
         throw changed();
-      e.pending = { base: version, content };
+      e.dispatch({ type: 'edit', content });
       persist(e);
       return write(e, { version, content });
     };
@@ -273,15 +234,13 @@ export function studioDrafts(
     const e = get(space, task);
     if (!e.conflict || !e.pending) return false;
     const latest = e.conflict;
-    e.conflict = undefined;
-    e.error = undefined;
     if (local) {
-      e.pending.base = latest.version;
+      e.dispatch({ type: 'keepLocal' });
       persist(e);
       return write(e);
     }
     clearTimeout(e.timer);
-    e.pending = undefined;
+    e.dispatch({ type: 'discard' });
     persist(e);
     e.apply?.(latest.content);
     return true;
@@ -304,9 +263,7 @@ export function studioDrafts(
       if (!e.pending) continue;
       // A failed sign-out leaves the editor mounted. Drop the rejected edit
       // from the live form and from inactive drafts as well as session storage.
-      e.pending = undefined;
-      e.conflict = undefined;
-      if (e.version !== undefined) e.error = undefined;
+      e.dispatch({ type: 'discard' });
       persist(e);
       e.apply?.(e.stored);
     }

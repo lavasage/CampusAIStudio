@@ -11,7 +11,7 @@ import {
   TeacherOptionsSchema,
   type SessionUser,
 } from '@campus-ai/shared';
-import { boardContent } from './studio-board.js';
+import { boardContent, createStudioUi } from '../state/studioBoardMachine.js';
 import { api, RequestError, segment } from './http.js';
 import {
   AccountListSchema,
@@ -271,11 +271,7 @@ export function createDraft(assignment?: Assignment, policy: SpacePolicy = DEFAU
     ratio: '16:9',
     narration: '',
     soundtrack: c.ambience,
-    studioMod: 'canvas',
-    node: 'img',
-    modelGroup: (single ? primary : 'img') as Category,
-    previewStep: 0,
-    source: '',
+    ...createStudioUi((single ? primary : 'img') as Category),
     outputMode: single ? primary : 'all',
     referenceAssetId: '',
     imgModel: model('img'),
