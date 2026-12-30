@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Queue } from 'bullmq';
 import type { PrismaClient } from '@prisma/client';
-import { workerHeartbeat } from './worker-health.js';
-import type { PatrolStatus, SessionUser } from '@campus-ai/shared';
+import { storageReader, workerHeartbeat } from './worker-health.js';
+import type { PatrolStatus, SessionUser, StorageAdapter } from '@campus-ai/shared';
 import { ApiError, denied } from '../auth-edu/session.js';
 
 export const patrolQueueName = 'campus-ai-timeout-patrol';
@@ -31,17 +31,26 @@ export function manualPatrolQueue(env = process.env) {
     }));
   }
   return {
+    watchStorage(db: PrismaClient, storage: StorageAdapter) {
+      return storageReader(
+        db,
+        env.WORKER_QUEUE_PREFIX || 'campus-ai',
+        storage,
+        () => getQueue().client,
+      );
+    },
     async ping() {
       return (await getQueue().getWaitingCount()) >= 0;
     },
     async generationReady(db: PrismaClient) {
       const client = await getQueue().client;
       const { key, meta, now } = await workerHeartbeat(db, env.WORKER_QUEUE_PREFIX || 'campus-ai');
-      const [latest, paused] = await Promise.all([
+      const [latest, paused, failed] = await Promise.all([
         client.zrevrange(key, 0, 0, { WITHSCORES: true }),
         client.hexists(meta, 'paused'),
+        client.get(key + ':relay-failed'),
       ]);
-      return !paused && Number(latest[1]) > now;
+      return !failed && !paused && Number(latest[1]) > now;
     },
     async submit(actor: SessionUser, key: string) {
       const id = createHash('sha256')

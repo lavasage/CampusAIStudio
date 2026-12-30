@@ -441,6 +441,7 @@ async function finishLocked(
               'INCOMPLETE_PROVIDER_DELIVERY',
               'PROVIDER_DEADLINE_EXCEEDED',
               'STORAGE_CAPACITY',
+              'DELIVERY_STORAGE_UNREACHABLE',
               'TRANSFER_SIZE_LIMIT',
               'DISPUTED_PROVIDER_CHARGE',
             ],

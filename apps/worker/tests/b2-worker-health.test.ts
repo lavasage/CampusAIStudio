@@ -256,3 +256,191 @@ it('expires a killed process and recovers its accepted generation once without t
     await close();
   }
 }, 120_000);
+
+it('review: generation readiness must fail when every queue add fails despite connected Redis', async () => {
+  const { h, app, env, probe, close } = await setup();
+  let stop: Awaited<ReturnType<typeof startWorker>> | undefined;
+  try {
+    stop = await startWorker(env);
+    await vi.waitFor(() => probe(true), eventually);
+    // Only publishing fails. Keep the real Redis, SQL, heartbeat and HTTP handlers.
+    const add = vi
+      .spyOn(Object.getPrototypeOf(h.queue) as typeof h.queue, 'add')
+      .mockRejectedValue(new Error('Synthetic generation publisher error'));
+    try {
+      const r = await h.order();
+      const event = () => h.db.transactionalOutbox.findUniqueOrThrow({ where: { id: r.event.id } });
+      await vi.waitFor(async () => expect((await event()).attempts).toBeGreaterThan(0), eventually);
+      const sinceFirstFailure = Date.now();
+      // Leave the real 1/2/4/8-second retry schedule intact, well beyond the 5-second lease.
+      await vi.waitFor(async () => expect((await event()).status).toBe('DEAD_LETTER'), {
+        timeout: 45_000,
+        interval: 150,
+      });
+      const elapsed = Date.now() - sinceFirstFailure;
+      const outbox = await event();
+      const job = await h.queue.getJob(r.event.id);
+      const run = await h.parentRun(r.runId);
+      const base = await app.inject('/ready');
+      const health = await app.inject('/ready/worker');
+      console.log(
+        'REVIEW_RELAY',
+        JSON.stringify({
+          elapsed,
+          attempts: outbox.attempts,
+          status: outbox.status,
+          addFailures: add.mock.calls.length,
+          enqueued: !!job,
+          frozenPoints: run.frozenPoints,
+          redisReady: base.statusCode,
+          worker: health.statusCode,
+          body: health.json(),
+        }),
+      );
+      expect(elapsed).toBeGreaterThan(5000);
+      expect(add).toHaveBeenCalledTimes(5);
+      expect(outbox.attempts).toBe(5);
+      expect(job).toBeUndefined();
+      expect(base.statusCode).toBe(200);
+      expect.soft(health.statusCode).toBe(503);
+      expect.soft(health.json()).toEqual({ ready: false });
+      expect(run).toMatchObject({ settledPoints: 0, frozenPoints: 13 });
+      expect(await h.entries(r.runId)).toHaveLength(0);
+      expect(
+        await h.db.reconciliationAlert.findMany({ where: { nodeRunId: r.first.id } }),
+      ).toMatchObject([{ reason: 'DEAD_LETTER_VERIFY_UPSTREAM ' + r.event.id }]);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await probe(false);
+    } finally {
+      add.mockRestore();
+    }
+    // An idle replacement cannot prove that Redis is accepting jobs again.
+    await stop();
+    stop = await startWorker(env);
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    await probe(false);
+    const next = await h.order();
+    await vi.waitFor(
+      async () => expect((await h.parentRun(next.runId)).status).toBe('SUCCEEDED'),
+      eventually,
+    );
+    await vi.waitFor(() => probe(true), eventually);
+    expect(await h.entries(next.runId)).toMatchObject([{ eventType: 'SETTLED', deltaPoints: 13 }]);
+  } finally {
+    try {
+      await stop?.();
+    } finally {
+      await close();
+    }
+  }
+}, 120_000);
+
+it('review: refuse a split store before generation and deliver the same order after repair', async () => {
+  const { h, env, app, probe, close } = await setup();
+  let stop;
+  try {
+    const r = await h.order();
+    await expect(
+      startWorker({ ...env, STORAGE_LOCAL_DIR: h.root + '/other-store' }),
+    ).rejects.toThrow('API storage read check failed');
+    await probe(false);
+    expect(await h.parentRun(r.runId)).toMatchObject({ settledPoints: 0, frozenPoints: 13 });
+    expect(await h.entries(r.runId)).toHaveLength(0);
+    expect(await h.db.transactionalOutbox.findUnique({ where: { id: r.event.id } })).toMatchObject({
+      status: 'PENDING',
+      attempts: 0,
+    });
+    expect(await h.node(r.first.id)).toMatchObject({ upstreamTaskId: null });
+    stop = await startWorker(env);
+    await vi.waitFor(() => probe(true), eventually);
+    await vi.waitFor(async () => expect((await h.parentRun(r.runId)).status).toBe('SUCCEEDED'), {
+      timeout: 45000,
+      interval: 200,
+    });
+    const asset = await h.db.assetObject.findFirstOrThrow({ where: { nodeRunId: r.first.id } });
+    const run = await h.parentRun(r.runId);
+    const content = await h.content(r.student, asset.id);
+    const a = await app.inject('/ready');
+    // Observe the actual steady state after the first heartbeat period.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const w = await app.inject('/ready/worker');
+    console.log(
+      'REVIEW_STORE',
+      JSON.stringify({
+        status: run.status,
+        settled: run.settledPoints,
+        frozen: run.frozenPoints,
+        api: a.statusCode,
+        worker: w.statusCode,
+        download: content.status,
+      }),
+    );
+    expect(a.statusCode).toBe(200);
+    expect(run.settledPoints).toBe(13);
+    expect(w.statusCode).toBe(200);
+    expect(content.status).toBe(200);
+    expect(createHash('sha256').update(content.bytes).digest('hex')).toBe(asset.sha256);
+    expect(await h.entries(r.runId)).toMatchObject([{ eventType: 'SETTLED', deltaPoints: 13 }]);
+  } finally {
+    try {
+      await stop?.();
+    } finally {
+      await close();
+    }
+  }
+}, 90_000);
+
+it('keeps a verified transfer on hold if API storage diverges after startup and settles only once on recovery', async () => {
+  const { h, env, probe, close } = await setup();
+  let stop: Awaited<ReturnType<typeof startWorker>> | undefined;
+  try {
+    stop = await startWorker(env);
+    await vi.waitFor(() => probe(true), eventually);
+    // Simulate one bad API reader. Worker PUT and its own verification still succeed.
+    const read = h.storage.verifyObject.bind(h.storage);
+    const disconnected = vi
+      .spyOn(h.storage, 'verifyObject')
+      .mockImplementation(async (key) =>
+        key.startsWith('health/') ? { ...(await read(key)), sha256: '0'.repeat(64) } : read(key),
+      );
+    const r = await h.order();
+    const alert = () =>
+      h.db.reconciliationAlert.findMany({
+        where: { nodeRunId: r.first.id, reason: 'DELIVERY_STORAGE_UNREACHABLE' },
+      });
+    await vi.waitFor(
+      async () => expect(await alert()).toMatchObject([{ resolvedAt: null }]),
+      eventually,
+    );
+    await vi.waitFor(() => probe(false), eventually);
+    expect(await h.parentRun(r.runId)).toMatchObject({
+      status: 'TRANSFERRING',
+      frozenPoints: 13,
+      settledPoints: 0,
+      releasedPoints: 0,
+    });
+    expect(await h.entries(r.runId)).toHaveLength(0);
+    const orders = await h.keys('mock-order:*');
+    expect(orders).toHaveLength(1);
+    disconnected.mockRestore();
+    await vi.waitFor(
+      async () => expect((await h.parentRun(r.runId)).status).toBe('SUCCEEDED'),
+      eventually,
+    );
+    await vi.waitFor(() => probe(true), eventually);
+    expect(await h.keys('mock-order:*')).toEqual(orders);
+    expect(await h.entries(r.runId)).toMatchObject([{ eventType: 'SETTLED', deltaPoints: 13 }]);
+    expect(await alert()).toMatchObject([{ resolvedAt: expect.any(Date) }]);
+    const asset = await h.db.assetObject.findFirstOrThrow({ where: { nodeRunId: r.first.id } });
+    const result = await h.content(r.student, asset.id);
+    expect(result.status).toBe(200);
+    expect(createHash('sha256').update(result.bytes).digest('hex')).toBe(asset.sha256);
+  } finally {
+    vi.restoreAllMocks();
+    try {
+      await stop?.();
+    } finally {
+      await close();
+    }
+  }
+}, 90_000);

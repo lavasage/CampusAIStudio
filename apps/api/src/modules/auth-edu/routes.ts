@@ -351,6 +351,6 @@ export async function registerRoutes(
     },
   );
   registerLedgerRoutes(instance, db, policyFor, storage);
-  registerOpsRoutes(instance, db, patrolEnv);
+  registerOpsRoutes(instance, db, patrolEnv, storage);
   registerMetrics(instance, db);
 }

@@ -11,6 +11,7 @@ import {
   OpsOverviewSchema,
   TicketDetailSchema,
   PatrolStatusSchema,
+  type StorageAdapter,
 } from '@campus-ai/shared';
 import { denied, requireSession } from '../auth-edu/session.js';
 import { appendAudit } from '../observability-audit/audit.js';
@@ -31,10 +32,21 @@ export function registerOpsRoutes(
   instance: FastifyInstance,
   db: PrismaClient,
   env: NodeJS.ProcessEnv,
+  storage: StorageAdapter,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   const queue = manualPatrolQueue(env);
-  app.addHook('onClose', () => queue.close());
+  let stopReading: (() => Promise<void>) | undefined;
+  const startReading = async () => {
+    stopReading ??= queue.watchStorage(db, storage);
+  };
+  app.addHook('onListen', startReading);
+  // Embedded servers using inject() have no listening socket.
+  if (env.WORKER_QUEUE_PREFIX) app.addHook('onReady', startReading);
+  app.addHook('onClose', async () => {
+    await stopReading?.();
+    await queue.close();
+  });
   const health = z.object({ ready: z.boolean() });
   function readiness(path: string, check: () => Promise<boolean>) {
     app.get(

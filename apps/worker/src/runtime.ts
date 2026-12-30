@@ -13,7 +13,8 @@ import { RedisMockProvider } from './mock-upstream.js';
 import { transferLimits } from './transfer.js';
 import { Consumer } from './consumer.js';
 import { patrol, PatrolInterruptedError } from './patrol.js';
-import { publisher, relayOnce } from './relay.js';
+import { publisher, relayBatch } from './relay.js';
+import { checkStorage } from './storage-check.js';
 import { QUEUE_NAMES, TIMEOUT_PATROL_THRESHOLD_MS } from './queues.js';
 
 export { redisOptions };
@@ -27,6 +28,20 @@ export async function startWorker(env = process.env) {
   const prefix = env.WORKER_QUEUE_PREFIX || 'campus-ai';
   const owner = randomUUID();
   const connection = redisOptions(env.REDIS_URL ?? 'redis://127.0.0.1:48171');
+  const redis = new Redis({ ...connection, maxRetriesPerRequest: 1, commandTimeout: 5000 });
+  const report = () => console.error('[campus-ai-worker] processing failed');
+  redis.on('error', report);
+  let storageReady = false;
+  limits.checkDelivery = async () => {
+    storageReady = await checkStorage(db, redis, prefix, storage).catch(() => false);
+    if (!storageReady) console.error('[campus-ai-worker] API storage read check failed');
+    return storageReady;
+  };
+  if (!(await limits.checkDelivery())) {
+    redis.disconnect();
+    await db.$disconnect();
+    throw new Error('API storage read check failed before starting generation');
+  }
   const queue = new Queue(QUEUE_NAMES.AI_GENERATION, {
     prefix,
     connection: {
@@ -36,7 +51,6 @@ export async function startWorker(env = process.env) {
       enableOfflineQueue: false,
     },
   });
-  const redis = new Redis({ ...connection, maxRetriesPerRequest: 1 });
   const provider =
     configured.provider === 'mock' ? new RedisMockProvider(redis, prefix, env) : configured;
   const consumer = new Consumer(
@@ -57,7 +71,6 @@ export async function startWorker(env = process.env) {
       concurrency: 4,
     },
   );
-  const report = () => console.error('[campus-ai-worker] processing failed');
   const manualPatrol = new Worker<{ tenantId: string }>(
     QUEUE_NAMES.TIMEOUT_PATROL,
     async (job) => {
@@ -75,9 +88,8 @@ export async function startWorker(env = process.env) {
   manualPatrol.on('error', report);
   worker.on('error', report);
   queue.on('error', report);
-  redis.on('error', report);
   // A single local loop has at most one in-flight tick. PG leases coordinate other processes.
-  const loop = (interval: number, step: () => Promise<unknown>) => {
+  const loop = (interval: number, step: () => Promise<unknown>, immediate = true) => {
     let running: Promise<unknown> | undefined;
     const tick = () => {
       if (!running)
@@ -88,7 +100,7 @@ export async function startWorker(env = process.env) {
           });
     };
     const timer = setInterval(tick, interval);
-    tick();
+    if (immediate) tick();
     return () => {
       clearInterval(timer);
       return running;
@@ -97,9 +109,20 @@ export async function startWorker(env = process.env) {
   const send = publisher(queue);
   let lastRelay = -Infinity;
   const stopRelay = loop(500, async () => {
-    await relayOnce(db, owner, send);
+    const { claimed, delivered } = await relayBatch(db, owner, send);
+    // Empty polls during backoff or after a dead letter prove nothing.
+    if (claimed) {
+      // A healthy but idle sibling must not mask a broken publisher.
+      const { key, now } = await workerHeartbeat(db, prefix);
+      if (delivered) await redis.del(key + ':relay-failed');
+      else {
+        console.error('[campus-ai-worker] no outbox messages delivered');
+        await redis.set(key + ':relay-failed', now);
+      }
+    }
     lastRelay = performance.now();
   });
+  const stopStorage = loop(30_000, limits.checkDelivery, false);
   // The probe must not hold up the relay. Only renew after progress and
   // with both the blocking and command connections of the consumer ready.
   let connected = () => false;
@@ -109,6 +132,7 @@ export async function startWorker(env = process.env) {
     })
     .catch(report);
   const active = () =>
+    storageReady &&
     performance.now() - lastRelay <= 2000 &&
     worker.isRunning() &&
     !worker.isPaused() &&
@@ -131,7 +155,7 @@ export async function startWorker(env = process.env) {
       await patrol(db, id, owner, consumer).catch(report);
   });
   return async () => {
-    const stopped = Promise.all([stopRelay(), stopPatrol()]);
+    const stopped = Promise.all([stopRelay(), stopPatrol(), stopStorage()]);
     await stopHeartbeat();
     if (leaseKey) await redis.zrem(leaseKey, owner).catch(report);
     await stopped;

@@ -62,6 +62,7 @@ export async function planDelivery(db: PrismaClient, work: Work, result: AiPollR
   );
 }
 export type TransferLimits = {
+  checkDelivery?: () => Promise<boolean>;
   storageMaxBytes?: number;
   sourceMaxBytes: number;
   artifactHosts?: ReadonlySet<string>;
@@ -240,6 +241,18 @@ async function verifyDelivery(
     return;
   }
   const verified = objects.every((object, i) => matchesSource(object, plan[i]!));
+  if (verified && limits.checkDelivery && !(await limits.checkDelivery())) {
+    // Preserve the transfer manifest and the freeze. Recovery must not
+    // submit the provider job again or infer a refund from a missing read.
+    await deferWork(
+      db,
+      work,
+      'TRANSFERRING',
+      Math.max(retryMs, 5000),
+      'DELIVERY_STORAGE_UNREACHABLE',
+    );
+    return;
+  }
   if (!verified && work.fence.expiryProbe) {
     // Both missing and corrupt copies can be repaired while the source is available.
     const repair = await claimRepair(db, work);

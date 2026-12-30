@@ -2,6 +2,7 @@ import './environment.js';
 export { redisOptions, patrolQueueName } from './modules/ops/patrol-queue.js';
 export {
   generationQueueName,
+  probeObject,
   workerHeartbeat,
   workerLeaseMs,
 } from './modules/ops/worker-health.js';
