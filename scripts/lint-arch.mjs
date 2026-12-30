@@ -26,15 +26,15 @@ function unwrap(node) {
 
 function forbidden(file, specifier) {
   const name = specifier.replaceAll('\\', '/').split(/[?#]/)[0];
-  const target =
-    name.startsWith('.') || name.startsWith('/') || /^[A-Za-z]:\//.test(name)
-      ? fromRoot(resolve(dirname(file), name))
-      : name;
   const web = fromRoot(file).startsWith('apps/web/');
+  if (name.startsWith('.') || name.startsWith('/') || /^[A-Za-z]:/.test(name)) {
+    const target = fromRoot(resolve(dirname(file), name));
+    return !target.startsWith(web ? 'apps/web/' : 'packages/shared/');
+  }
   const blocked = web
     ? /^(?:@prisma\/client|@campus-ai\/api|apps\/api\/src)(?:\/|$)/i
     : /^(?:apps|@campus-ai\/(?:api|web|worker))(?:\/|$)/i;
-  return blocked.test(target) || blocked.test(name.replace(/^\/+/, ''));
+  return blocked.test(name);
 }
 
 const boundaries = {
