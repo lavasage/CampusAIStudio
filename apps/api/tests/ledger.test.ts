@@ -63,7 +63,7 @@ describe('PostgreSQL education, governance and audit routes', () => {
     });
     await db.user.update({
       where: { id: s.admin.userId },
-      data: { displayName: '试点校管理员', account: 'A007' },
+      data: { displayName: '试点校管理员', account: 'ADM01' },
     });
     const c = await space(db, s, 'COURSE', 100);
     await json(adjust(s.teacher, c.path, student, 'GRANT', 3));
@@ -86,13 +86,25 @@ describe('PostgreSQL education, governance and audit routes', () => {
     ]);
     for (const reader of [student, s.teacher])
       expect((await json(request(reader, '/spaces')))[0]).not.toHaveProperty('ownerUserId');
-    type Entry = { id: string; actorId: string; eventType: string; reason: string };
+    type Entry = {
+      id: string;
+      actorId: string;
+      actorAccount: string | null;
+      eventType: string;
+      reason: string;
+    };
     const all: Entry[] = await json(request(s.admin, '/ledger'));
+    expect(all.filter((row) => row.actorAccount === 'ADM01')).toHaveLength(2);
+    const personal: Entry[] = await json(request(student, '/ledger'));
+    expect(personal.length).toBeGreaterThan(0);
+    for (const row of personal) expect(row).toMatchObject({ actorId: '', actorAccount: null });
     for (const [q, actorId, eventType] of [
       ['项目负责人', s.teacher.userId, ''],
       ['t001', s.teacher.userId, ''],
       ['试点校管理员', s.admin.userId, ''],
-      ['a007', s.admin.userId, ''],
+      ['ADM01', s.admin.userId, ''],
+      ['adm01', s.admin.userId, ''],
+      ['ADM01', s.admin.userId, 'COURSE_GRANT'],
       ['EQA-Budget', '', ''],
       ['missing-keyword', '', ''],
       ['T001', s.teacher.userId, 'COURSE_GRANT'],
@@ -100,7 +112,7 @@ describe('PostgreSQL education, governance and audit routes', () => {
       const params = new URLSearchParams({
         q,
         spaceId: c.spaceId,
-        ...(eventType ? { eventType } : {}),
+        ...(eventType ? { eventType, actorId } : {}),
       });
       const expected = all
         .filter(
@@ -113,6 +125,10 @@ describe('PostgreSQL education, governance and audit routes', () => {
       for (const reader of [s.admin, s.teacher]) {
         const rows: Entry[] = await json(request(reader, '/ledger?' + params));
         expect(rows.map((row) => row.id)).toEqual(expected);
+        if (q.toLowerCase() === 'adm01') {
+          expect(rows).toHaveLength(eventType ? 1 : 2);
+          for (const row of rows) expect(row.actorAccount).toBe('ADM01');
+        }
       }
       const csv = await request(s.admin, '/ledger/export.csv?' + params);
       expect(csv.status).toBe(200);
@@ -122,6 +138,7 @@ describe('PostgreSQL education, governance and audit routes', () => {
           .slice(1)
           .map((line) => line.split('"')[1]),
       ).toEqual(expected);
+      params.delete('actorId');
       expect(await json(request(student, '/ledger?' + params))).toEqual([]);
       await json(request(student, '/ledger/export.csv?' + params), 403);
     }

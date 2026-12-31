@@ -170,6 +170,7 @@ export const LedgerRowSchema = z.object({
   spaceName: z.string().nullable(),
   semesterId: z.string().nullable(),
   actorId: z.string(),
+  actorAccount: z.string().nullable(),
   eventType: z.string(),
   deltaPoints: z.number().int(),
   signedPoints: z.number().int(),

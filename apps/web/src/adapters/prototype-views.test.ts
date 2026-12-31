@@ -258,15 +258,15 @@ it.each([
   expect(page).toContain('<span>' + c.waterStatus[level] + '</span>');
 });
 
-it('keeps event codes for filtering and export while displaying and searching business names', () => {
-  const eventTypes = [...Object.keys(c.ledgerEvents), 'FUTURE_EVENT'];
-  const ledger = eventTypes.map((eventType, index) => ({
+function ledgerEntry(eventType: string, index: number) {
+  return {
     id: String(index + 1),
     createdAt: run.enqueuedAt,
     spaceId: space.id,
     spaceName: space.name,
     semesterId: 'term',
     actorId: 'SYSTEM',
+    actorAccount: null,
     eventType,
     deltaPoints: 13,
     signedPoints: 13,
@@ -279,7 +279,43 @@ it('keeps event codes for filtering and export while displaying and searching bu
     traceId: null,
     reversalOfEntryId: null,
     operationKey: null,
-  }));
+  };
+}
+
+it('filters by authorized ledger accounts without an account directory and preserves row order', () => {
+  const viewer = { ...admin, userId: 'school-admin', account: 'ADM01', displayName: 'Morgan' };
+  const actor = { actorId: viewer.userId, actorAccount: viewer.account };
+  const ledger = [
+    { ...ledgerEntry('COURSE_GRANT', 2), ...actor },
+    { ...ledgerEntry('REGULAR_ALLOCATION', 1), ...actor },
+    { ...ledgerEntry('ROSTER_ADDED', 0), actorId: teacher.userId, actorAccount: 'T001' },
+  ];
+  const ui = state('ledger');
+  const ids = (query: string, restricted = false) => {
+    ui.query = query;
+    const rows = restricted
+      ? ledger.map((row) => ({ ...row, actorId: '', actorAccount: null }))
+      : ledger;
+    const html = presentation(restricted ? student : viewer, ui, { ...data, ledger: rows }).page();
+    const results = html.split('id="ledgerResults"')[1]!;
+    expect(results).toBeDefined();
+    return Array.from(results.matchAll(/<strong>#(\d+)<\/strong>/g), (match) => match[1]);
+  };
+  for (const q of ['ADM01', 'adm01', viewer.displayName]) expect(ids(q)).toEqual(['3', '2']);
+  expect(ids('T001')).toEqual(['1']);
+  expect(ids('', true)).toEqual(['3', '2', '1']);
+  for (const q of ['ADM01', 'adm01', 'T001', viewer.displayName, 'Chen'])
+    expect(ids(q, true)).toEqual([]);
+  ui.filterSpace = space.id;
+  ui.filterActor = viewer.userId;
+  ui.filterEvent = 'COURSE_GRANT';
+  expect(ids('ADM01')).toEqual(['3']);
+  expect(ids('T001')).toEqual([]);
+});
+
+it('keeps event codes for filtering and export while displaying and searching business names', () => {
+  const eventTypes = [...Object.keys(c.ledgerEvents), 'FUTURE_EVENT'];
+  const ledger = eventTypes.map(ledgerEntry);
   const ui = state('ledger');
   const html = () => presentation(admin, ui, { ...data, ledger }).page();
   const visible = html().replace(/<[^>]+>/g, ' ');

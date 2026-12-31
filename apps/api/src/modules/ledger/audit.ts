@@ -50,10 +50,9 @@ export async function auditRows(
   if (query.taskId) filters.push(Prisma.sql`e."taskId"=${query.taskId}`);
   if (restricted && (query.actorId || query.studentNumber)) denied();
   const reason = restricted ? Prisma.sql`''` : Prisma.sql`e.reason`;
-  const actorJoin =
-    query.q && !restricted
-      ? Prisma.sql`LEFT JOIN "User" op ON (op."tenantId",op.id)=(e."tenantId",e."actorId")`
-      : Prisma.empty;
+  const actorJoin = !restricted
+    ? Prisma.sql`LEFT JOIN "User" op ON (op."tenantId",op.id)=(e."tenantId",e."actorId")`
+    : Prisma.empty;
   if (query.q)
     filters.push(Prisma.sql`strpos(lower(concat_ws(' ',e."taskId",e."eventType",
     coalesce(${JSON.stringify(COPY.campus.ledgerEvents)}::jsonb ->> e."eventType", ${COPY.campus.otherLedgerEvent}),
@@ -68,7 +67,8 @@ export async function auditRows(
   }[query.sort ?? 'time_desc'];
   const rows = await tx.$queryRaw<(Omit<LedgerRow, 'createdAt'> & { createdAt: Date })[]>`
     SELECT e.id::text,e."createdAt",e."spaceId",s.name AS "spaceName",coalesce(e."semesterId",s."semesterId") AS "semesterId",
-      e."actorId",e."eventType",e."deltaPoints",e."taskId",e."targetStudent",coalesce(u.account,e."targetStudent") AS "studentNumber",
+      e."actorId",${restricted ? Prisma.sql`NULL::text` : Prisma.sql`op.account`} AS "actorAccount",
+      e."eventType",e."deltaPoints",e."taskId",e."targetStudent",coalesce(u.account,e."targetStudent") AS "studentNumber",
       ${reason} AS reason,e.approver,e."traceId",e."reversalOfEntryId"::text,e."operationKey",
       CASE WHEN e."eventType" IN ('FROZEN','ADDITIONAL_HOLD','SETTLED','ADMIN_FROZEN','SPACE_ARCHIVED') THEN -e."deltaPoints"
         WHEN e."eventType"='REVERSED' AND orig."eventType" IN ('FROZEN','SETTLED','ADMIN_FROZEN','SPACE_ARCHIVED') THEN -e."deltaPoints"
