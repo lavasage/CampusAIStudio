@@ -3,11 +3,7 @@ import { expect, test as base, type Page } from '@playwright/test';
 import { persistedBoards } from '../../apps/api/tests/board-storage.js';
 import copy from '../../packages/shared/src/copy/zh-CN.json';
 
-const act = (p: Page, a: string, v?: string) =>
-  p
-    .locator('[data-a="' + a + '"]' + (v ? '[data-v="' + v + '"]' : ''))
-    .first()
-    .click({ timeout: 5000 });
+import { act } from './actions.js';
 const button = (p: Page, a: string) => p.locator('[data-a="' + a + '"]');
 const prompt = (p: Page) => p.locator('#prompt');
 const loginButton = (p: Page) => p.getByRole('button', { name: copy.login.submit, exact: true });

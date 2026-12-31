@@ -1,3 +1,5 @@
+import { catalog, context, assignmentTable, available, current } from '../features/ia/spaces.js';
+import { home } from '../features/ia/home.js';
 import { reviewPanes } from './review-panes.js';
 import {
   COPY,
@@ -53,7 +55,7 @@ export const menus = {
     'brand',
   ],
   TEACHER: ['home', 'spaces', 'reviews', 'members', 'claims', 'studio', 'tasks', 'ledger'],
-  TA: ['home', 'spaces', 'members'],
+  TA: ['home', 'spaces', 'members', 'reviews'],
   STUDENT: [
     'home',
     'spaces',
@@ -90,7 +92,12 @@ export type Page = keyof typeof menuLabels;
 export function initialUI() {
   return {
     page: 'home' as Page,
-    k: '',
+    activeSpaceId: '',
+    recent: [] as string[],
+    section: 'overview',
+    spaceStatus: 'all',
+    layout: 'cards',
+    reviewAssignment: '',
     asgn: '',
     monitor: '',
     task: '',
@@ -212,7 +219,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     teacher = user.role === 'TEACHER',
     admin = user.role === 'SCHOOL_ADMIN',
     ta = user.role === 'TA';
-  const s = data.items.find((s) => s.id === ui.k),
+  const s = data.items.find((s) => s.id === ui.activeSpaceId),
     assignment = s?.assignments.find((a) => a.id === ui.asgn);
   const spaces = data.items.map((s) => [s.id, spaceProjection(s, user)] as const);
   const indexed = new Map(spaces),
@@ -230,6 +237,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         title = space.assignments.find((a) => a.id === w.assignmentId)?.title ?? c.assignment;
       return {
         id: w.id,
+        assignmentId: w.assignmentId,
         space: space.id,
         student: w.studentId,
         task: w.workflowRunId,
@@ -363,7 +371,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             : c.manager
       : menuLabels[p];
   const v = createViews({
-    ui: { ...ui, user: user.userId },
+    ui: { ...ui, k: ui.activeSpaceId, user: user.userId },
     db: { free: limits?.regularAvailPoints ?? 0, reserve: limits?.reserveAvailPoints ?? 0, tasks },
     esc,
     fmt: formatPoints,
@@ -449,7 +457,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     consumed: (l: (typeof logs)[number]) => l.consumedPoints,
   });
   const { heading, card, btn, field, sel, inp, badge, metrics, empty, row, actions } = v;
-  const spaceSelect = () => field(c.selectSpace, sel('spacePick', optionsSpace(), ui.k));
+  const spaceSelect = () =>
+    field(c.selectSpace, sel('spacePick', optionsSpace(), ui.activeSpaceId));
   const termSelect = () =>
     field(
       c.semester,
@@ -652,15 +661,15 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     }
     return (
       heading(c.members) +
+      context(v, s, user.role as CampusRole, spaceSelect(), 'members') +
       filters(
-        spaceSelect() +
-          (!ta
-            ? metrics([
-                [c.fullBudget, s.view.budgetPoints ?? '0'],
-                [c.available, s.view.poolAvailablePoints ?? s.view.unallocatedPoints ?? '0'],
-                [c.frozen, s.view.frozenPoints ?? '0'],
-              ])
-            : ''),
+        !ta
+          ? metrics([
+              [c.fullBudget, s.view.budgetPoints ?? '0'],
+              [c.available, s.view.poolAvailablePoints ?? s.view.unallocatedPoints ?? '0'],
+              [c.frozen, s.view.frozenPoints ?? '0'],
+            ])
+          : '',
       ) +
       roster +
       assistantsCard(s) +
@@ -669,7 +678,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     );
   }
   function progressFor(space: Space) {
-    const selected = space.assignments.find((a) => a.id === ui.monitor) ?? space.assignments[0];
+    const selected =
+      space.assignments.find((a) => a.id === ui.monitor) ?? current(space) ?? space.assignments[0];
     if (!selected) return;
     const submissions = new Map<string, Space['submissions'][number]>();
     const latest = new Map<string, CampusRun>();
@@ -942,111 +952,119 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       )
     );
   }
+  function resources(space: Space) {
+    return (
+      card(
+        COPY.campus.ia.resources,
+        row(c.available, formatPoints(available(space))) +
+          (ta ? '' : btn(c.ledger, 'section', 'ledger|' + space.id, 'ghost')) +
+          (admin ? btn(c.wallet, 'nav', 'wallet', 'ghost') : '') +
+          (teacher ? btn(c.spaceDaily, 'dailyLimit', space.id, 'ghost') : ''),
+      ) + (student || ta ? '' : supplements(space))
+    );
+  }
   function detail() {
     if (!s) return blank();
     const myGroup = student
       ? (s.groups.find((g) => g.userId === user.userId)?.groupName ?? null)
       : null;
     return (
-      '<div class="detail-heading">' +
-      btn('← ' + c.spaces, 'nav', 'spaces', 'ghost small') +
-      heading(
-        s.name,
-        badge(s.status === 'ACTIVE' ? c.active : c.archived) +
-          (teacher && s.canManage
-            ? btn(c.exportProgressCsv, 'exportProgress', s.id, 'ghost small')
-            : '') +
-          (s.canManage
-            ? btn(c.spaceDaily, 'dailyLimit', s.id, 'ghost small') +
-              btn(c.renameSpace, 'renameSpace', s.id, 'ghost small')
-            : '') +
-          (s.canManage ? btn(c.publish, 'publish') : ''),
-      ) +
-      '</div>' +
-      (teacher ? classProgress(s) : '') +
-      card(
-        c.assignment,
-        '<div class="asgn-list">' +
-          (s.assignments
-            .map((a) => {
-              const overdue = a.isOpen && isPastDue(a.dueAt);
-              const reqText = a.requirements?.trim() ?? '';
-              const stageText = a.stage?.trim() ?? '';
-              const limitBadges = formatAssignmentLimitBadges(a);
-              return (
-                '<div class="asgn-card"><div class="asgn-main"><h3>' +
-                esc(a.title) +
-                '</h3>' +
-                (reqText ? '<p class="asgn-req">' + esc(reqText) + '</p>' : '') +
-                '<div class="asgn-meta">' +
-                badge(c.mode[a.billingUnit]) +
-                badge(a.isOpen ? c.open : c.closed, a.isOpen ? 'good' : 'neutral') +
-                (a.manualSubmission ? badge(c.manualSubmissionBadge, 'live') : '') +
-                (a.groupWork ? badge(c.groupWorkBadge, 'live') : '') +
-                (stageText ? badge(c.stageTag + ' · ' + stageText, 'live') : '') +
-                badge(c.dueAt + ' · ' + formatDueAt(a.dueAt), overdue ? 'warn' : 'neutral') +
-                badge(
-                  formatCopy(c.allowedModelsSummary, { count: a.allowedModelIds.length }),
-                  'neutral',
-                ) +
-                limitBadges.map((label) => badge(label, 'neutral')).join('') +
-                '</div></div><div class="actions asgn-actions">' +
-                btn(c.viewAssignment, 'viewAssignment', a.id, 'ghost small') +
-                (s.canManage
-                  ? btn(c.editAssignment, 'editAssignment', a.id, 'ghost small') +
-                    btn(
-                      a.isOpen ? c.closeAssignment : c.openAssignment,
-                      'toggleAssignmentOpen',
-                      a.id,
-                      'ghost small',
-                    )
-                  : '') +
-                (!ta && !admin
-                  ? btn(
-                      student ? c.launch : c.viewStudio,
-                      'launch',
-                      a.id,
-                      'btn small',
-                      !assignmentOpen(s, a.id),
-                    )
-                  : '') +
-                '</div></div>'
-              );
-            })
-            .join('') || empty(c.noAssignment)) +
-          '</div>',
-      ) +
-      '<div class="grid equal">' +
-      card(
-        c.detail,
-        row(c.owner, s.ownerName ?? c.absent) +
-          row(c.kind, s.type === 'COURSE' ? c.course : c.project) +
-          (s.view.dailyRunLimit ? row(c.spaceDaily, String(s.view.dailyRunLimit)) : '') +
-          (student && !s.groupsUnavailable ? row(c.myGroup, myGroup || c.ungrouped) : ''),
-        badge(s.status === 'ACTIVE' ? c.active : c.archived),
-      ) +
-      card(
-        student ? c.myWallet : c.members,
-        student
-          ? metrics([
-              [c.available, s.view.myAvailablePoints ?? '0'],
-              [c.frozen, s.view.myTaskFrozenPoints ?? '0'],
-              [c.settled, s.view.mySettledPoints ?? '0'],
-              [c.adminHold, s.view.myAdminFrozenPoints ?? '0'],
-            ]) +
-              (s.type === 'PROJECT'
-                ? row(c.cap, formatPoints(s.view.myLimitPoints)) +
-                  row(c.projectBalance, formatPoints(s.view.poolAvailablePoints))
-                : '')
-          : btn(c.members, 'nav', 'members', 'ghost'),
-      ) +
-      '</div>' +
-      ((student || (teacher && s.canManage)) && s.status === 'ACTIVE'
-        ? btn(c.boards.history, 'teachingSnapshots', s.id, 'ghost small')
-        : '') +
-      (student && s.status === 'ACTIVE' ? btn(c.sharedWorks, 'sharedWorks', s.id, 'ghost') : '') +
-      (teacher && s.canManage ? '<div id="space-admission-host"></div>' : '') +
-      ((teacher && s.canManage) || student ? '<div id="space-teams-host"></div>' : '')
+      context(v, s, user.role as CampusRole, spaceSelect(), ui.section) +
+      (ui.section === 'resources'
+        ? resources(s)
+        : (!student
+            ? assignmentTable(v, s, teacher)
+            : card(
+                c.assignment,
+                '<div class="asgn-list">' +
+                  (s.assignments
+                    .map((a) => {
+                      const overdue = a.isOpen && isPastDue(a.dueAt);
+                      const reqText = a.requirements?.trim() ?? '';
+                      const stageText = a.stage?.trim() ?? '';
+                      const limitBadges = formatAssignmentLimitBadges(a);
+                      return (
+                        '<div class="asgn-card"><div class="asgn-main"><h3>' +
+                        esc(a.title) +
+                        '</h3>' +
+                        (reqText ? '<p class="asgn-req">' + esc(reqText) + '</p>' : '') +
+                        '<div class="asgn-meta">' +
+                        badge(c.mode[a.billingUnit]) +
+                        badge(a.isOpen ? c.open : c.closed, a.isOpen ? 'good' : 'neutral') +
+                        (a.manualSubmission ? badge(c.manualSubmissionBadge, 'live') : '') +
+                        (a.groupWork ? badge(c.groupWorkBadge, 'live') : '') +
+                        (stageText ? badge(c.stageTag + ' · ' + stageText, 'live') : '') +
+                        badge(
+                          c.dueAt + ' · ' + formatDueAt(a.dueAt),
+                          overdue ? 'warn' : 'neutral',
+                        ) +
+                        badge(
+                          formatCopy(c.allowedModelsSummary, { count: a.allowedModelIds.length }),
+                          'neutral',
+                        ) +
+                        limitBadges.map((label) => badge(label, 'neutral')).join('') +
+                        '</div></div><div class="actions asgn-actions">' +
+                        btn(c.viewAssignment, 'viewAssignment', a.id, 'ghost small') +
+                        (s.canManage
+                          ? btn(c.editAssignment, 'editAssignment', a.id, 'ghost small') +
+                            btn(
+                              a.isOpen ? c.closeAssignment : c.openAssignment,
+                              'toggleAssignmentOpen',
+                              a.id,
+                              'ghost small',
+                            )
+                          : '') +
+                        (!ta && !admin
+                          ? btn(
+                              student ? c.launch : c.viewStudio,
+                              'launch',
+                              a.id,
+                              'btn small',
+                              !assignmentOpen(s, a.id),
+                            )
+                          : '') +
+                        '</div></div>'
+                      );
+                    })
+                    .join('') || empty(c.noAssignment)) +
+                  '</div>',
+              )) +
+          (teacher ? classProgress(s) : '') +
+          (ui.section === 'assignments'
+            ? ''
+            : '<div class="grid equal">' +
+              card(
+                c.detail,
+                row(c.owner, s.ownerName ?? c.absent) +
+                  row(c.kind, s.type === 'COURSE' ? c.course : c.project) +
+                  (s.view.dailyRunLimit ? row(c.spaceDaily, String(s.view.dailyRunLimit)) : '') +
+                  (student && !s.groupsUnavailable ? row(c.myGroup, myGroup || c.ungrouped) : ''),
+                badge(s.status === 'ACTIVE' ? c.active : c.archived),
+              ) +
+              card(
+                student ? c.myWallet : c.members,
+                student
+                  ? metrics([
+                      [c.available, s.view.myAvailablePoints ?? '0'],
+                      [c.frozen, s.view.myTaskFrozenPoints ?? '0'],
+                      [c.settled, s.view.mySettledPoints ?? '0'],
+                      [c.adminHold, s.view.myAdminFrozenPoints ?? '0'],
+                    ]) +
+                      (s.type === 'PROJECT'
+                        ? row(c.cap, formatPoints(s.view.myLimitPoints)) +
+                          row(c.projectBalance, formatPoints(s.view.poolAvailablePoints))
+                        : '')
+                  : btn(c.members, 'nav', 'members', 'ghost'),
+              ) +
+              '</div>' +
+              ((student || (teacher && s.canManage)) && s.status === 'ACTIVE'
+                ? btn(c.boards.history, 'teachingSnapshots', s.id, 'ghost small')
+                : '') +
+              (student && s.status === 'ACTIVE'
+                ? btn(c.sharedWorks, 'sharedWorks', s.id, 'ghost')
+                : '') +
+              (teacher && s.canManage ? '<div id="space-admission-host"></div>' : '') +
+              ((teacher && s.canManage) || student ? '<div id="space-teams-host"></div>' : '')))
     );
   }
   const assets = (r: CampusRun) =>
@@ -1711,19 +1729,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
   function page() {
     switch (ui.page) {
       case 'home':
-        if (ta)
-          return (
-            heading(c.taHome) +
-            card(
-              c.spaces,
-              data.items
-                .map((x) => row(x.name, c.readonly, btn(c.enter, 'space', x.id, 'ghost small')))
-                .join('') || blank(),
-            )
-          );
-        return v.dashboard();
+        return home(v, data, ui, user.role as CampusRole);
       case 'spaces':
-        return v.spaceList(ta ? (id, title) => card(title, btn(c.enter, 'space', id)) : undefined);
+        return catalog(v, data, ui, user.role as CampusRole);
       case 'detail':
         return detail();
       case 'wallet':
@@ -1737,6 +1745,27 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       case 'ledger':
         return v.ledgerPage();
       case 'reviews':
+        if (ta)
+          return (
+            heading(c.reviews) +
+            (ui.section === 'review' && s ? context(v, s, 'TA', spaceSelect(), 'review') : '') +
+            empty(COPY.campus.ia.taScope)
+          );
+        if (ui.section === 'review' && s)
+          return (
+            context(v, s, user.role as CampusRole, spaceSelect(), 'review') +
+            reviewPanes(
+              v,
+              works.filter(
+                (w) =>
+                  w.space === s.id &&
+                  (!ui.reviewAssignment || w.assignmentId === ui.reviewAssignment),
+              ),
+              records,
+              ui,
+              nameOf,
+            )
+          );
         return reviewPanes(v, works, records, ui, nameOf);
       case 'studio':
         return studio();
@@ -1791,9 +1820,13 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           '</div>'
         );
       case 'gallery':
-        return gallery();
+        return btn(COPY.campus.ia.feedback, 'nav', 'reviews', 'ghost') + gallery();
       case 'claims':
-        return heading(c.claimsNav) + '<div id="identity-claims-host"></div>';
+        return (
+          heading(c.claimsNav) +
+          (teacher && s ? btn(c.members, 'nav', 'members', 'ghost') : '') +
+          '<div id="identity-claims-host"></div>'
+        );
       case 'invites':
         return heading(c.invitesNav) + '<div id="student-invites-host"></div>';
       case 'account':

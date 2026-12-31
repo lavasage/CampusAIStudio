@@ -1,3 +1,8 @@
+import { current as currentTask } from '../features/ia/spaces.js';
+import { withAdmission } from '../features/ia/admission.js';
+import { handleSection } from '../features/ia/sections.js';
+import { readImageAsDataUrl, applyBrandTheme, syncSelectors } from '../features/ia/controls.js';
+import { chrome, recent, lockSubmit } from '../features/ia/chrome.js';
 import { renderDraftNotice } from './draft-notice.js';
 import {
   COPY,
@@ -31,7 +36,6 @@ import {
   escapeHtml as esc,
   generationIntent,
   IntentKeys,
-  loadCampus,
   modules,
   terminal,
   type CampusData,
@@ -101,7 +105,7 @@ import {
 } from './prototype-views.js';
 
 export interface WorkspacePortalHosts {
-  navigation: { host: HTMLElement; role: CampusRole; page: Page };
+  navigation: { host: HTMLElement; role: CampusRole; page: Page; recent: Space[]; scoped: boolean };
   mark: HTMLElement | null;
   preview: HTMLElement | null;
   studio: {
@@ -182,7 +186,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   const reviewEdits = new Map<string, reviews.ReviewEdit>();
   let checkReview: (() => void) | undefined;
   let rosterImportSpace: Space | undefined;
-  const contextKey = () => JSON.stringify([state.k, state.asgn]);
+  const contextKey = () => JSON.stringify([state.activeSpaceId, state.asgn]);
   const val = (id: string) => $<HTMLInputElement>(id)?.value ?? '';
   const checked = (id: string) => $<HTMLInputElement>(id)?.checked ?? false;
   const button = (label: string, a: string) =>
@@ -211,7 +215,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       callbacks.expired();
       return;
     }
-    const entry = boards.status(state.k, state.asgn);
+    const entry = boards.status(state.activeSpaceId, state.asgn);
     if (
       !dialog.open &&
       $('draft-notice') &&
@@ -243,15 +247,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   ].join(' · ');
   $('tenant').textContent = '';
   $('tenant').hidden = true;
-  function applyBrandTheme(theme: 'light' | 'dark') {
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem('campus_theme', theme);
-    } catch {
-      // Private browsing can restrict storage. The live theme still applies.
-      return;
-    }
-  }
+
   function syncBrandChrome() {
     const brand = loadBrandConfig();
     const schoolTitle =
@@ -274,6 +270,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   refreshButton.dataset.a = 'refresh';
   refreshButton.textContent = c.refresh;
   $('identity').before(gatewayBadge, refreshButton);
+  chrome(root, user, signal);
   function themeLabel() {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     $('themeBtn').querySelector('span')!.textContent = COPY.theme[next].label;
@@ -289,29 +286,29 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   function showDraftNotice() {
     const notice = $('draft-notice');
     if (!notice || signal.aborted) return;
-    const e = boards.status(state.k, state.asgn);
+    const e = boards.status(state.activeSpaceId, state.asgn);
     const share = root.querySelector<HTMLButtonElement>('[data-a="shareBoard"]');
-    if (share) share.disabled = !boards.canShare(state.k, state.asgn);
+    if (share) share.disabled = !boards.canShare(state.activeSpaceId, state.asgn);
     renderDraftNotice(notice, e);
   }
   function queueBoard() {
     if (role === 'STUDENT' && state.page === 'studio' && state.asgn && view?.assignment?.isOpen) {
       if ($('toast').textContent === c.boards.saved) $('toast').textContent = '';
-      boards.queue(state.k, state.asgn, state);
+      boards.queue(state.activeSpaceId, state.asgn, state);
     }
   }
   function draftFor(k: string, assignmentId?: string) {
     const space = data.items.find((s) => s.id === k),
       a =
         space?.assignments.find((a) => a.id === assignmentId && a.isOpen) ??
-        space?.assignments.find((a) => a.isOpen);
-    if (k === state.k && (a?.id ?? '') === state.asgn) return;
+        (space ? currentTask(space) : undefined);
+    if (k === state.activeSpaceId && (a?.id ?? '') === state.asgn) return;
     $('toast').textContent = '';
     const prior = createDraft();
     for (const key of Object.keys(prior) as (keyof Draft)[])
       Object.assign(prior, { [key]: state[key] });
-    if (state.k) drafts.set(contextKey(), prior);
-    state.k = k;
+    if (state.activeSpaceId) drafts.set(contextKey(), prior);
+    state.activeSpaceId = k;
     state.asgn = a?.id ?? '';
     Object.assign(state, drafts.get(contextKey()) ?? createDraft(a, space?.policy));
   }
@@ -409,7 +406,13 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     const studioHost = main.querySelector<HTMLElement>('#studio-graph');
     callbacks.onPortalHosts?.({
-      navigation: { host: $('nav'), role, page: state.page },
+      navigation: {
+        host: $('nav'),
+        role,
+        page: state.page,
+        recent: state.recent.flatMap((id) => data.items.filter((x) => x.id === id)),
+        scoped: state.page === 'reviews' && state.section === 'review',
+      },
       mark,
       preview: main.querySelector<HTMLElement>('#brand-preview-mark'),
       studio: studioHost
@@ -445,7 +448,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       if (narration) narration.maxLength = 2000;
       if (role === 'STUDENT' && view.assignment?.isOpen && view.s?.status === 'ACTIVE') {
         const key = contextKey(),
-          space = state.k,
+          space = state.activeSpaceId,
           task = state.asgn;
         boards.load(space, task, (content) => {
           if (signal.aborted) return;
@@ -463,20 +466,23 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         showDraftNotice();
       }
     }
-    syncSelectors();
+    syncSelectors(main, busy);
   }
   async function refresh(reviewWall = false) {
     const version = ++refreshVersion;
-    const next = await loadCampus(user, signal, term, reviewWall);
+    const next = await withAdmission(user, signal, term, reviewWall);
     if (signal.aborted || version !== refreshVersion) return;
     if (role === 'TEACHER' && data) next.items = reviews.mergeGrades(data.items, next.items);
     data = next;
     term = data.semesterId;
+    state.recent = recent(user, data.items);
     // A review-only read omits policy and unrelated lists. Never use those
     // defaults to initialize an editor or redraw the page being left.
     if (reviewWall) return go('reviews');
     draftFor(
-      data.items.some((s) => s.id === state.k) ? state.k : (data.items[0]?.id ?? ''),
+      data.items.some((s) => s.id === state.activeSpaceId)
+        ? state.activeSpaceId
+        : (data.items[0]?.id ?? ''),
       state.asgn,
     );
     render(true);
@@ -501,7 +507,11 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   function go(page: Page, k?: string, a?: string) {
     $('toast').textContent = '';
     dialog.close();
-    if (k) draftFor(k, a);
+    if (k) {
+      draftFor(k, a === 'pending' || (!a && k === state.activeSpaceId) ? state.asgn : a);
+      state.recent = recent(user, data.items, k);
+    }
+    if (page === 'reviews' && !k) state.section = 'overview';
     if (page === 'gallery') resetGallery();
     const back = origin?.page === page ? origin : undefined;
     origin =
@@ -512,8 +522,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     state.query = back?.query ?? '';
     state.studentFilter = '';
     state.progressFilter = 'all';
-    state.filter = back?.filter ?? 'all';
-    state.filterEvent = state.filterActor = state.filterSpace = 'all';
+    state.filter = a === 'pending' ? 'PENDING' : (back?.filter ?? 'all');
+    state.filterEvent = state.filterActor = 'all';
+    state.filterSpace = page === 'ledger' && k ? k : 'all';
     state.ledgerSort = 'time_desc';
     render(true);
     main.scrollTop = back?.top ?? 0;
@@ -1320,25 +1331,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       },
     );
   }
-  function readImageAsDataUrl(file: File, maxDataLength: number): Promise<string> {
-    if (!file.type.startsWith('image/')) {
-      return Promise.reject(new Error(c.brandFileInvalid));
-    }
-    const maxBytes = Math.floor((maxDataLength * 3) / 4);
-    if (file.size > maxBytes) {
-      return Promise.reject(new Error(c.brandFileTooLarge));
-    }
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const out = typeof reader.result === 'string' ? reader.result : '';
-        if (!out || out.length > maxDataLength) reject(new Error(c.brandFileTooLarge));
-        else resolve(out);
-      };
-      reader.onerror = () => reject(new Error(c.brandFileInvalid));
-      reader.readAsDataURL(file);
-    });
-  }
+
   function openAdjustment(s: Space, id: string) {
     const admin = role === 'SCHOOL_ADMIN',
       path = spacePath(s) + '/members/' + segment(id);
@@ -1404,7 +1397,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const spaceId = s.id;
     const { assignmentId, studentId } = sub;
     const target = () => {
-      if (state.page === 'detail' && (state.k !== spaceId || val('monitor') !== assignmentId))
+      if (
+        state.page === 'detail' &&
+        (state.activeSpaceId !== spaceId || val('monitor') !== assignmentId)
+      )
         return;
       return data.items
         .find((item) => item.id === spaceId && item.canManage)
@@ -1685,7 +1681,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         pausedPolls.add(id);
         // A changed session can deny both the save and this background poll.
         // Keep the actionable alert, but still surface unrelated poll failures.
-        const draftError = boards.status(state.k, state.asgn)?.error;
+        const draftError = boards.status(state.activeSpaceId, state.asgn)?.error;
         if (
           e instanceof RequestError &&
           e.status === 403 &&
@@ -1781,10 +1777,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       pausedPolls.clear();
       if (
         state.page === 'studio' &&
-        boards.status(state.k, state.asgn)?.error &&
-        boards.status(state.k, state.asgn)?.version === undefined
+        boards.status(state.activeSpaceId, state.asgn)?.error &&
+        boards.status(state.activeSpaceId, state.asgn)?.version === undefined
       )
-        await boards.retry(state.k, state.asgn);
+        await boards.retry(state.activeSpaceId, state.asgn);
       await refresh();
       if (dialog.open && checkReview) {
         message(c.reviewsUpdated);
@@ -1799,11 +1795,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       return;
     }
     if (!view) return;
+    if (a === 'space' && state.page === 'reviews') await refresh();
+    if (handleSection(state, a, value, go, render)) return;
     const { s, v, records } = view;
     switch (a) {
-      case 'progressFilter':
-        state.progressFilter = value;
-        break;
       case 'nav':
         if ((menus[role] as readonly string[]).includes(value)) {
           if (role === 'TEACHER' && value === 'reviews') return refresh(true);
@@ -1811,14 +1806,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           go(value as Page);
         }
         return;
-      case 'space':
-        go('detail', value);
-        return;
-      case 'openStudio':
-        go('studio', value);
-        return;
       case 'launch': {
-        const [k, id] = value.includes('|') ? value.split('|') : [state.k, value];
+        const [k, id] = value.includes('|') ? value.split('|') : [state.activeSpaceId, value];
         go('studio', k, id);
         return;
       }
@@ -2176,34 +2165,41 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         canvas.fit();
         return;
       case 'savePrivate': {
-        const current = boards.status(state.k, state.asgn);
+        const current = boards.status(state.activeSpaceId, state.asgn);
         if (current?.error && !current.pending && current.version === undefined) {
-          if (await boards.retry(state.k, state.asgn)) message(c.boards.restored);
-        } else if (await boards.save(state.k, state.asgn, state)) message(c.boards.saved);
+          if (await boards.retry(state.activeSpaceId, state.asgn)) message(c.boards.restored);
+        } else if (await boards.save(state.activeSpaceId, state.asgn, state))
+          message(c.boards.saved);
         return;
       }
       case 'retryDraft': {
-        const dirty = !!boards.status(state.k, state.asgn)?.pending;
-        if (await boards.retry(state.k, state.asgn))
+        const dirty = !!boards.status(state.activeSpaceId, state.asgn)?.pending;
+        if (await boards.retry(state.activeSpaceId, state.asgn))
           message(dirty ? c.boards.saved : c.boards.restored);
         return;
       }
       case 'keepLocal':
       case 'keepRemote':
-        if (await boards.resolve(state.k, state.asgn, a === 'keepLocal'))
+        if (await boards.resolve(state.activeSpaceId, state.asgn, a === 'keepLocal'))
           message(a === 'keepLocal' ? c.boards.saved : c.boards.restored);
         return;
       case 'shareBoard': {
-        const space = state.k,
+        const space = state.activeSpaceId,
           task = state.asgn;
         const confirmShare = await boards.prepareShare(space, task, state);
-        if (signal.aborted || state.page !== 'studio' || space !== state.k || task !== state.asgn)
+        if (
+          signal.aborted ||
+          state.page !== 'studio' ||
+          space !== state.activeSpaceId ||
+          task !== state.asgn
+        )
           return;
         modal(c.boards.share, '<p>' + esc(c.boards.confirm) + '</p>', async () => {
           // Consume the confirmation once, including on a stale version or a failed request.
           formAction = undefined;
           dialog.close();
-          if (state.page !== 'studio' || space !== state.k || task !== state.asgn) return;
+          if (state.page !== 'studio' || space !== state.activeSpaceId || task !== state.asgn)
+            return;
           if (await confirmShare(state)) message(c.boards.sent);
         });
         return;
@@ -2379,43 +2375,21 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       queueBoard();
     render();
   }
-  function syncSelectors() {
-    // Native controls update before dispatch. Keep the visible object and
-    // request target together, including after a render during a pending save.
-    for (const el of main.querySelectorAll('select')) {
-      if (busy && !el.disabled) {
-        el.dataset.busyLock = 'true';
-        el.disabled = true;
-      } else if (!busy && el.dataset.busyLock) {
-        delete el.dataset.busyLock;
-        el.disabled = false;
-      }
-    }
-  }
+
   async function dispatch(fn: () => Promise<void>) {
     if (busy) return;
     busy = true;
-    syncSelectors();
+    syncSelectors(main, busy);
     root.setAttribute('aria-busy', 'true');
-    const submitBtn = dialog.open
-      ? dialog.querySelector<HTMLButtonElement>('#workspace-form button[type="submit"]')
-      : null;
-    const prevSubmitLabel = submitBtn?.textContent ?? '';
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = c.saving;
-    }
+    const release = lockSubmit(dialog, c.saving);
     try {
       await fn();
     } catch (e) {
       failure(e);
     } finally {
-      if (submitBtn && submitBtn.isConnected) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = prevSubmitLabel || c.save;
-      }
+      release();
       busy = false;
-      syncSelectors();
+      syncSelectors(main, busy);
       root.removeAttribute('aria-busy');
       if (pendingPage && !signal.aborted) {
         const page = pendingPage;
@@ -2547,6 +2521,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       }
       void dispatch(async () => {
         switch (el.id) {
+          case 'spaceStatus':
+            state.spaceStatus = el.value;
+            break;
           case 'termPick': {
             const previous = term;
             try {
@@ -2562,6 +2539,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             return;
           }
           case 'spacePick':
+            state.recent = recent(user, data.items, el.value);
+            state.reviewAssignment = state.monitor = state.reviewPick = '';
             draftFor(el.value);
             break;
           case 'outputMode':
@@ -2576,7 +2555,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             queueBoard();
             break;
           case 'assignPick':
-            draftFor(state.k, el.value);
+            draftFor(state.activeSpaceId, el.value);
             break;
           case 'monitor':
             state.monitor = el.value;

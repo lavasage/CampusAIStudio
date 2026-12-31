@@ -23,11 +23,7 @@ async function request(p: Page, path: string, data?: object, status = 200) {
   expect(res.status(), await res.text()).toBe(status);
   return res.json();
 }
-const act = (p: Page, a: string, value?: string) =>
-  p
-    .locator('[data-a="' + a + '"]' + (value ? '[data-v="' + value + '"]' : ''))
-    .first()
-    .click();
+import { act } from './actions.js';
 test('every list filter stays in sync during a rejected refresh', async ({ page }) => {
   test.setTimeout(120000);
   const cases = [

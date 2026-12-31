@@ -22,6 +22,7 @@ import './campus-layout.css';
 import './studio-layout.css';
 import './workspace-polish.css';
 import './panes.css';
+import './bfa-glass.css';
 
 const gateCopy = COPY.campus.studentGate;
 

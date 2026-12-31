@@ -108,7 +108,7 @@ const data: CampusData = {
   semesterId: 'term',
   budget,
 };
-const state = (page: Page) => ({ ...initialUI(), k: space.id, page });
+const state = (page: Page) => ({ ...initialUI(), activeSpaceId: space.id, page });
 
 it('allows a namesake successor but disables empty and archived handovers', () => {
   const owner = { id: 'current', displayName: 'Chen', account: 'T001' };
@@ -589,7 +589,7 @@ it('forbids CSV roster import on projects while preserving members and targeted 
 
   const projectMembers = presentation(
     teacher,
-    { ...initialUI(), k: projectSpace.id, page: 'members' },
+    { ...initialUI(), activeSpaceId: projectSpace.id, page: 'members' },
     mixedData,
   ).page();
   expect(projectMembers).not.toContain('data-a="import"');
@@ -599,7 +599,7 @@ it('forbids CSV roster import on projects while preserving members and targeted 
 
   const emptyProjectMembers = presentation(
     teacher,
-    { ...initialUI(), k: projectSpace.id, page: 'members' },
+    { ...initialUI(), activeSpaceId: projectSpace.id, page: 'members' },
     {
       ...mixedData,
       items: [{ ...projectSpace, view: { ...projectSpace.view, members: [] } }],
@@ -610,14 +610,14 @@ it('forbids CSV roster import on projects while preserving members and targeted 
 
   const courseMembers = presentation(
     teacher,
-    { ...initialUI(), k: courseSpace.id, page: 'members' },
+    { ...initialUI(), activeSpaceId: courseSpace.id, page: 'members' },
     mixedData,
   ).page();
   expect(courseMembers).toContain('data-a="import"');
 
   const studentHome = presentation(
     student,
-    { ...initialUI(), k: projectSpace.id, page: 'home' },
+    { ...initialUI(), activeSpaceId: projectSpace.id, page: 'home' },
     mixedData,
   ).page();
   expect(studentHome).toContain('Capstone Film');
@@ -742,7 +742,7 @@ it('keeps the first navigation group specific to the signed-in role', () => {
   expect(menus.STUDENT.slice(0, 4)).toEqual(['home', 'spaces', 'studio', 'gallery']);
   expect(menus.TEACHER.slice(0, 3)).toEqual(['home', 'spaces', 'reviews']);
   expect(menus.SCHOOL_ADMIN.slice(0, 4)).toEqual(['home', 'spaces', 'wallet', 'ledger']);
-  expect(menus.TA).toEqual(['home', 'spaces', 'members']);
+  expect(menus.TA).toEqual(['home', 'spaces', 'members', 'reviews']);
   for (const pages of Object.values(menus)) expect(new Set<string>(pages).size).toBe(pages.length);
 });
 

@@ -12,11 +12,7 @@ async function signIn(page: Page, role: 'TEACHER' | 'STUDENT' | 'SCHOOL_ADMIN' |
   await page.getByRole('button', { name: copy.login.submit, exact: true }).click();
   await expect(page.locator('#main')).toHaveAttribute('data-page', 'home');
 }
-const act = (page: Page, action: string, value?: string) =>
-  page
-    .locator('[data-a="' + action + '"]' + (value ? '[data-v="' + value + '"]' : ''))
-    .first()
-    .click();
+import { act } from './actions.js';
 const confirm = (page: Page) =>
   page.locator('dialog').getByRole('button', { name: c.save, exact: true }).click();
 test('teacher to budget to mobile generation and protected review, then archive', async ({
@@ -115,10 +111,16 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await student.screenshot({ path: info.outputPath('studio-header-390.png') });
     await student.setViewportSize({ width: 1440, height: 900 });
     await expect(student.locator('.monitor header')).toBeInViewport();
-    await expect(student.locator('.bar-nav')).toHaveCSS('background-color', 'rgb(28, 24, 21)');
+    await expect(student.locator('.bar-nav')).toHaveCSS(
+      'background-color',
+      'rgba(24, 20, 17, 0.88)',
+    );
     await act(student, 'theme');
     await expect(student.locator('html')).toHaveAttribute('data-theme', 'light');
-    await expect(student.locator('.bar-nav')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(student.locator('.bar-nav')).toHaveCSS(
+      'background-color',
+      'rgba(255, 255, 255, 0.76)',
+    );
     await student.screenshot({ path: info.outputPath('studio-desktop.png') });
     await student.setViewportSize({ width: 390, height: 844 });
     const jumps = student.locator('#studio-links button');
@@ -388,7 +390,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
       releaseRead();
     }
     await expect(student.locator('#main')).toHaveAttribute('data-page', 'reviews');
-    await expect(student.locator('#nav [aria-current=page]')).toHaveText(c.reviews);
+    await expect(student.locator('#nav [aria-current=page]')).toHaveText(c.gallery);
     await expect(student.locator('#main h1')).toHaveText(c.reviews);
     await expect(student.locator('#toast')).toBeEmpty();
     await student

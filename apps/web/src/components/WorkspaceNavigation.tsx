@@ -1,6 +1,6 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import { COPY } from '@campus-ai/shared';
-import { menuLabels, menus, type CampusRole, type Page } from '../adapters/prototype-views.js';
+import { menuLabels, type CampusRole, type Page } from '../adapters/prototype-views.js';
 
 const icons = {
   home: 'M3 3h7v8H3z M14 3h7v5h-7z M3 15h7v6H3z M14 12h7v9h-7z',
@@ -21,8 +21,8 @@ const icons = {
   account: 'M12 2l8 4v6q0 6-8 10-8-4-8-10V6z M9 12l2 2 4-5',
 };
 const breaks: Record<CampusRole, string[]> = {
-  STUDENT: ['gallery', 'invites'],
-  TEACHER: ['members', 'studio'],
+  STUDENT: [],
+  TEACHER: [],
   TA: [],
   SCHOOL_ADMIN: ['wallet', 'members', 'brand'],
 };
@@ -33,20 +33,47 @@ export function activeMenu(page: Page) {
   return page;
 }
 
+export const globalPages = {
+  TEACHER: ['home', 'spaces', 'reviews'],
+  TA: ['home', 'spaces', 'reviews'],
+  STUDENT: ['home', 'spaces', 'gallery'],
+  SCHOOL_ADMIN: ['home', 'spaces', 'accounts', 'claims', 'wallet', 'ledger', 'handover', 'brand'],
+} as const;
+function Recent({ items }: { items: { id: string; name: string }[] }) {
+  return items.length ? (
+    <div className="recent-links">
+      <small>{COPY.campus.ia.recent}</small>
+      {items.map((s) => (
+        <button key={s.id} data-a="space" data-v={s.id} title={s.name}>
+          {s.name}
+        </button>
+      ))}
+    </div>
+  ) : null;
+}
 export function WorkspaceNavigation({
   page,
   role,
   host,
+  recent,
+  scoped,
 }: {
   page: Page;
   role: CampusRole;
   host: HTMLElement;
+  recent: { id: string; name: string }[];
+  scoped: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const active = activeMenu(page);
+  const active =
+    scoped || page === 'members'
+      ? 'spaces'
+      : role === 'STUDENT' && page === 'reviews'
+        ? 'gallery'
+        : activeMenu(page);
   const list = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const items = menus[role];
+  const items = globalPages[role];
   useLayoutEffect(() => setExpanded(false), [page]);
   useActivePage(list, active, expanded);
   function close() {
@@ -75,22 +102,12 @@ export function WorkspaceNavigation({
             data-break={breaks[role].includes(item) || undefined}
             onClick={() => setExpanded(false)}
           >
-            <svg
-              className="ico"
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.65"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d={icons[item]} />
-            </svg>
+            <Icon item={item} />
             <span>{menuLabels[item]}</span>
           </button>
         ))}
       </div>
+      <Recent items={recent} />
       {items.length > 3 && (
         <button
           type="button"
@@ -129,4 +146,21 @@ function useActivePage(list: RefObject<HTMLDivElement | null>, active: Page, exp
     observer.observe(strip);
     return () => observer.disconnect();
   }, [list, active, expanded]);
+}
+
+function Icon({ item }: { item: keyof typeof icons }) {
+  return (
+    <svg
+      className="ico"
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={icons[item]} />
+    </svg>
+  );
 }
