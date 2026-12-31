@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Drawer, Projection } from '../features/members/Projection.js';
 import { QRCodeSVG } from 'qrcode.react';
 import { COPY, formatCopy } from '@campus-ai/shared';
 import { errorText, RequestError } from '../adapters/http.js';
@@ -73,7 +74,6 @@ export function TeacherAdmissionPanel({
   const [targetPhone, setTargetPhone] = useState('');
   const [identityText, setIdentityText] = useState('');
   const [description, setDescription] = useState('');
-  const [latestCode, setLatestCode] = useState('');
 
   const onExpiredRef = useRef(onExpired);
   onExpiredRef.current = onExpired;
@@ -87,7 +87,6 @@ export function TeacherAdmissionPanel({
   }
 
   useEffect(() => {
-    setLatestCode('');
     setRestoreTarget(null);
     setRestoreReason('');
     setTargetId('');
@@ -164,6 +163,7 @@ export function TeacherAdmissionPanel({
   async function handleCreateInvitation(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy || !isActive) return;
+    if (hasOpenCourseInvite && !window.confirm(COPY.screening.renew)) return;
     setError('');
     setNotice('');
 
@@ -204,7 +204,7 @@ export function TeacherAdmissionPanel({
     try {
       const desc = description.trim();
       const ident = identityText.trim();
-      const created = await createSpaceInvitation(spaceId, {
+      await createSpaceInvitation(spaceId, {
         mode: isCourse ? courseMode : 'TARGET',
         expiresAt: expiresAtIso,
         ...(parsedLimit !== undefined ? { memberLimit: parsedLimit } : {}),
@@ -213,9 +213,7 @@ export function TeacherAdmissionPanel({
         ...(desc ? { description: desc } : {}),
         ...(!isCourse && ident ? { identity: ident } : {}),
       });
-      if (isCourse) {
-        setLatestCode(created.code);
-      } else {
+      if (!isCourse) {
         setTargetId('');
         setTargetPhone('');
         setIdentityText('');
@@ -231,7 +229,7 @@ export function TeacherAdmissionPanel({
   }
 
   async function handleRevoke(invitationId: string) {
-    if (busy) return;
+    if (busy || !window.confirm(COPY.screening.revoke)) return;
     setError('');
     setNotice('');
     setBusy('revoke:' + invitationId);
@@ -269,350 +267,330 @@ export function TeacherAdmissionPanel({
 
   return (
     <div className="panel-stack space-subpanel" data-panel="teacher-admission">
-      <div className="security-head">
-        <h2>{isCourse ? admCopy.title : admCopy.projectTitle}</h2>
-      </div>
-
-      {error && (
-        <p className="sec-banner err" role="alert">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="sec-banner ok" role="status">
-          {notice}
-        </p>
-      )}
-
-      {loading ? (
-        <section className="sec-card">
-          <p className="sec-muted" role="status">
-            {admCopy.loading}
+      <Drawer>
+        <div className="member-tools">
+          <h2>{COPY.screening.invite}</h2>
+          <button
+            type="button"
+            className="ghost"
+            aria-label={COPY.screening.closeInvite}
+            onClick={(e) => e.currentTarget.closest('dialog')?.close()}
+          >
+            ×
+          </button>
+        </div>
+        {error && (
+          <p className="sec-banner err" role="alert">
+            {error}
           </p>
-        </section>
-      ) : loadError ? (
-        <section className="sec-card">
-          <div className="sec-retry">
-            <p className="sec-muted">{loadError || admCopy.loadFailed}</p>
-            <button type="button" className="sec-ghost" onClick={() => setReloadTick((n) => n + 1)}>
-              {COPY.login.session.retry}
-            </button>
-          </div>
-        </section>
-      ) : data ? (
-        <>
+        )}
+        {notice && (
+          <p className="sec-banner ok" role="status">
+            {notice}
+          </p>
+        )}
+
+        {loading ? (
           <section className="sec-card">
-            <h3>
-              {admCopy.invitationsTitle} ({data.invitations.length})
-            </h3>
-            {isActive && (
-              <form className="panel-form" onSubmit={handleCreateInvitation} noValidate>
-                <p className="sec-muted">
-                  {isCourse ? admCopy.courseCreateHint : admCopy.projectCreateHint}
-                </p>
-                {isCourse ? (
-                  <div className="panel-form-grid">
-                    <label className="sec-field">
-                      <span>{admCopy.modeLabel}</span>
-                      <select
-                        value={courseMode}
-                        disabled={Boolean(busy)}
-                        onChange={(e) => setCourseMode(e.target.value as CourseInviteMode)}
-                      >
-                        {COURSE_INVITE_MODES.map((m) => (
-                          <option key={m} value={m}>
-                            {admCopy.modes[m]}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="sec-field">
-                      <span>{admCopy.expiresAtLabel}</span>
-                      <input
-                        type="datetime-local"
-                        value={expiresAtLocal}
-                        disabled={Boolean(busy)}
-                        onChange={(e) => setExpiresAtLocal(e.target.value)}
-                      />
-                    </label>
-                    <label className="sec-field">
-                      <span>{admCopy.memberLimitLabel}</span>
-                      <input
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={memberLimit}
-                        placeholder={admCopy.memberLimitPlaceholder}
-                        disabled={Boolean(busy)}
-                        onChange={(e) => setMemberLimit(e.target.value)}
-                      />
-                    </label>
-                    <label className="sec-field">
-                      <span>{admCopy.descriptionLabel}</span>
-                      <input
-                        type="text"
-                        maxLength={500}
-                        value={description}
-                        placeholder={admCopy.descriptionPlaceholder}
-                        disabled={Boolean(busy)}
-                        onChange={(e) => setDescription(e.target.value)}
-                      />
-                    </label>
-                  </div>
-                ) : (
-                  <>
-                    <div className="panel-filter-row" role="group" aria-label={admCopy.targetLabel}>
-                      <button
-                        type="button"
-                        className={targetMode === 'campus' ? 'sec-primary' : 'sec-ghost'}
-                        disabled={Boolean(busy)}
-                        onClick={() => {
-                          setTargetMode('campus');
-                          setTargetPhone('');
-                          setError('');
-                        }}
-                      >
-                        {admCopy.targetModeCampus} ({data.candidates.length})
-                      </button>
-                      <button
-                        type="button"
-                        className={targetMode === 'phone' ? 'sec-primary' : 'sec-ghost'}
-                        disabled={Boolean(busy)}
-                        onClick={() => {
-                          setTargetMode('phone');
-                          setTargetId('');
-                          setError('');
-                        }}
-                      >
-                        {admCopy.targetModePhone}
-                      </button>
+            <p className="sec-muted" role="status">
+              {admCopy.loading}
+            </p>
+          </section>
+        ) : loadError ? (
+          <section className="sec-card">
+            <div className="sec-retry">
+              <p className="sec-muted">{loadError || admCopy.loadFailed}</p>
+              <button
+                type="button"
+                className="sec-ghost"
+                onClick={() => setReloadTick((n) => n + 1)}
+              >
+                {COPY.login.session.retry}
+              </button>
+            </div>
+          </section>
+        ) : data ? (
+          <>
+            <section className="sec-card">
+              <h3>
+                {admCopy.invitationsTitle} ({data.invitations.length})
+              </h3>
+              {isActive && (
+                <form className="panel-form" onSubmit={handleCreateInvitation} noValidate>
+                  <p className="sec-muted">
+                    {isCourse ? admCopy.courseCreateHint : admCopy.projectCreateHint}
+                  </p>
+                  {isCourse ? (
+                    <div className="panel-form-grid">
+                      <label className="sec-field">
+                        <span>{admCopy.modeLabel}</span>
+                        <select
+                          value={courseMode}
+                          disabled={Boolean(busy)}
+                          onChange={(e) => setCourseMode(e.target.value as CourseInviteMode)}
+                        >
+                          {COURSE_INVITE_MODES.map((m) => (
+                            <option key={m} value={m}>
+                              {admCopy.modes[m]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="sec-field">
+                        <span>{admCopy.expiresAtLabel}</span>
+                        <input
+                          type="datetime-local"
+                          value={expiresAtLocal}
+                          disabled={Boolean(busy)}
+                          onChange={(e) => setExpiresAtLocal(e.target.value)}
+                        />
+                      </label>
+                      <label className="sec-field">
+                        <span>{admCopy.memberLimitLabel}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={memberLimit}
+                          placeholder={admCopy.memberLimitPlaceholder}
+                          disabled={Boolean(busy)}
+                          onChange={(e) => setMemberLimit(e.target.value)}
+                        />
+                      </label>
+                      <label className="sec-field">
+                        <span>{admCopy.descriptionLabel}</span>
+                        <input
+                          type="text"
+                          maxLength={500}
+                          value={description}
+                          placeholder={admCopy.descriptionPlaceholder}
+                          disabled={Boolean(busy)}
+                          onChange={(e) => setDescription(e.target.value)}
+                        />
+                      </label>
                     </div>
-                    {targetMode === 'campus' && data.candidates.length === 0 ? (
-                      <p className="sec-muted">{admCopy.noCandidates}</p>
-                    ) : (
-                      <div className="panel-form-grid">
-                        {targetMode === 'campus' ? (
-                          <label className="sec-field">
-                            <span>{admCopy.candidateLabel}</span>
-                            <select
-                              value={targetId}
-                              disabled={Boolean(busy)}
-                              onChange={(e) => setTargetId(e.target.value)}
-                            >
-                              <option value="">{admCopy.candidatePlaceholder}</option>
-                              {data.candidates.map((cand) => (
-                                <option key={cand.id} value={cand.id}>
-                                  {cand.name} ({sanitizePublicIdentifier(cand.studentNumber, '-')})
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        ) : (
-                          <label className="sec-field">
-                            <span>{admCopy.targetPhoneLabel}</span>
-                            <input
-                              type="tel"
-                              inputMode="tel"
-                              maxLength={32}
-                              value={targetPhone}
-                              placeholder={admCopy.targetPhonePlaceholder}
-                              disabled={Boolean(busy)}
-                              onChange={(e) => setTargetPhone(e.target.value)}
-                            />
-                            <small>{admCopy.targetPhoneHint}</small>
-                          </label>
-                        )}
-                        <label className="sec-field">
-                          <span>{admCopy.expiresAtLabel}</span>
-                          <input
-                            type="datetime-local"
-                            value={expiresAtLocal}
-                            disabled={Boolean(busy)}
-                            onChange={(e) => setExpiresAtLocal(e.target.value)}
-                          />
-                        </label>
-                        <label className="sec-field">
-                          <span>{admCopy.identityLabel}</span>
-                          <input
-                            type="text"
-                            maxLength={80}
-                            value={identityText}
-                            placeholder={admCopy.identityPlaceholder}
-                            disabled={Boolean(busy)}
-                            onChange={(e) => setIdentityText(e.target.value)}
-                          />
-                        </label>
-                        <label className="sec-field">
-                          <span>{admCopy.descriptionLabel}</span>
-                          <input
-                            type="text"
-                            maxLength={600}
-                            value={description}
-                            placeholder={admCopy.descriptionPlaceholder}
-                            disabled={Boolean(busy)}
-                            onChange={(e) => setDescription(e.target.value)}
-                          />
-                        </label>
+                  ) : (
+                    <>
+                      <div
+                        className="panel-filter-row"
+                        role="group"
+                        aria-label={admCopy.targetLabel}
+                      >
+                        <button
+                          type="button"
+                          className={targetMode === 'campus' ? 'sec-primary' : 'sec-ghost'}
+                          disabled={Boolean(busy)}
+                          onClick={() => {
+                            setTargetMode('campus');
+                            setTargetPhone('');
+                            setError('');
+                          }}
+                        >
+                          {admCopy.targetModeCampus} ({data.candidates.length})
+                        </button>
+                        <button
+                          type="button"
+                          className={targetMode === 'phone' ? 'sec-primary' : 'sec-ghost'}
+                          disabled={Boolean(busy)}
+                          onClick={() => {
+                            setTargetMode('phone');
+                            setTargetId('');
+                            setError('');
+                          }}
+                        >
+                          {admCopy.targetModePhone}
+                        </button>
                       </div>
-                    )}
-                  </>
-                )}
+                      {targetMode === 'campus' && data.candidates.length === 0 ? (
+                        <p className="sec-muted">{admCopy.noCandidates}</p>
+                      ) : (
+                        <div className="panel-form-grid">
+                          {targetMode === 'campus' ? (
+                            <label className="sec-field">
+                              <span>{admCopy.candidateLabel}</span>
+                              <select
+                                value={targetId}
+                                disabled={Boolean(busy)}
+                                onChange={(e) => setTargetId(e.target.value)}
+                              >
+                                <option value="">{admCopy.candidatePlaceholder}</option>
+                                {data.candidates.map((cand) => (
+                                  <option key={cand.id} value={cand.id}>
+                                    {cand.name} ({sanitizePublicIdentifier(cand.studentNumber, '-')}
+                                    )
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          ) : (
+                            <label className="sec-field">
+                              <span>{admCopy.targetPhoneLabel}</span>
+                              <input
+                                type="tel"
+                                inputMode="tel"
+                                maxLength={32}
+                                value={targetPhone}
+                                placeholder={admCopy.targetPhonePlaceholder}
+                                disabled={Boolean(busy)}
+                                onChange={(e) => setTargetPhone(e.target.value)}
+                              />
+                              <small>{admCopy.targetPhoneHint}</small>
+                            </label>
+                          )}
+                          <label className="sec-field">
+                            <span>{admCopy.expiresAtLabel}</span>
+                            <input
+                              type="datetime-local"
+                              value={expiresAtLocal}
+                              disabled={Boolean(busy)}
+                              onChange={(e) => setExpiresAtLocal(e.target.value)}
+                            />
+                          </label>
+                          <label className="sec-field">
+                            <span>{admCopy.identityLabel}</span>
+                            <input
+                              type="text"
+                              maxLength={80}
+                              value={identityText}
+                              placeholder={admCopy.identityPlaceholder}
+                              disabled={Boolean(busy)}
+                              onChange={(e) => setIdentityText(e.target.value)}
+                            />
+                          </label>
+                          <label className="sec-field">
+                            <span>{admCopy.descriptionLabel}</span>
+                            <input
+                              type="text"
+                              maxLength={600}
+                              value={description}
+                              placeholder={admCopy.descriptionPlaceholder}
+                              disabled={Boolean(busy)}
+                              onChange={(e) => setDescription(e.target.value)}
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </>
+                  )}
 
-                {(isCourse || targetMode === 'phone' || data.candidates.length > 0) && (
-                  <div className="panel-actions">
-                    <button type="submit" className="sec-primary" disabled={Boolean(busy)}>
-                      {isCourse
-                        ? hasOpenCourseInvite
-                          ? admCopy.regenerateCourseInvite
-                          : admCopy.createCourseInvite
-                        : admCopy.createTargetInvite}
-                    </button>
-                  </div>
-                )}
-              </form>
-            )}
-
-            {isCourse &&
-              latestCode &&
-              !data.invitations.some(
-                (inv) => inv.status === 'OPEN' && inv.code?.trim() === latestCode,
-              ) && (
-                <div className="invite-qr-card" role="status">
-                  <div className="invite-qr-meta">
-                    <strong>{admCopy.codeLabel}</strong>
-                    <code className="invite-code-box">{latestCode}</code>
+                  {(isCourse || targetMode === 'phone' || data.candidates.length > 0) && (
                     <div className="panel-actions">
-                      <button
-                        type="button"
-                        className="sec-ghost"
-                        onClick={() => void copyText(latestCode, admCopy.copiedCode)}
-                      >
-                        {admCopy.copyCode}
-                      </button>
-                      <button
-                        type="button"
-                        className="sec-ghost"
-                        onClick={() =>
-                          void copyText(buildInviteLink(latestCode), admCopy.copiedLink)
-                        }
-                      >
-                        {admCopy.copyLink}
+                      <button type="submit" className="sec-primary" disabled={Boolean(busy)}>
+                        {isCourse
+                          ? hasOpenCourseInvite
+                            ? admCopy.regenerateCourseInvite
+                            : admCopy.createCourseInvite
+                          : admCopy.createTargetInvite}
                       </button>
                     </div>
-                  </div>
-                  <div className="invite-qr-box">
-                    <QRCodeSVG
-                      value={buildInviteLink(latestCode)}
-                      size={148}
-                      level="M"
-                      marginSize={2}
-                      bgColor="#ffffff"
-                      fgColor="#111111"
-                    />
-                    <small>{admCopy.qrCaption}</small>
-                  </div>
-                </div>
+                  )}
+                </form>
               )}
 
-            {data.invitations.length === 0 ? (
-              <p className="sec-muted">{admCopy.invitationsEmpty}</p>
-            ) : (
-              <div className="panel-list">
-                {data.invitations.map((inv) => {
-                  const code = inv.code?.trim() ?? '';
-                  const showCourseQr = isCourse && inv.status === 'OPEN' && Boolean(code);
-                  return (
-                    <article key={inv.id} className="panel-item">
-                      <div className="panel-item-head">
-                        <div className="panel-item-title">
-                          <strong>{admCopy.modes[inv.mode]}</strong>
-                          {inv.targetName && (
-                            <span className="sec-muted">
-                              {admCopy.targetLabel}: {inv.targetName}
-                            </span>
-                          )}
-                          {inv.memberLimit != null && (
-                            <span className="sec-pill">
-                              {formatCopy(admCopy.limitTag, { limit: inv.memberLimit })}
+              {data.invitations.length === 0 ? (
+                <p className="sec-muted">{admCopy.invitationsEmpty}</p>
+              ) : (
+                <div className="panel-list">
+                  {data.invitations.map((inv) => {
+                    const code = inv.code?.trim() ?? '';
+                    const showCourseQr = isCourse && inv.status === 'OPEN' && Boolean(code);
+                    return (
+                      <article key={inv.id} className="panel-item">
+                        <div className="panel-item-head">
+                          <div className="panel-item-title">
+                            <strong>{admCopy.modes[inv.mode]}</strong>
+                            {inv.targetName && (
+                              <span className="sec-muted">
+                                {admCopy.targetLabel}: {inv.targetName}
+                              </span>
+                            )}
+                            {inv.memberLimit != null && (
+                              <span className="sec-pill">
+                                {formatCopy(admCopy.limitTag, { limit: inv.memberLimit })}
+                              </span>
+                            )}
+                          </div>
+                          <span className={'sec-pill ' + inviteTone(inv.status)}>
+                            {admCopy.statuses[inv.status]}
+                          </span>
+                        </div>
+
+                        <div className="panel-meta-line">
+                          <span>
+                            {admCopy.expiresAtLabel}: {formatDueAt(inv.expiresAt)}
+                          </span>
+                          {inv.identity && (
+                            <span>
+                              {admCopy.identityLabel}: {inv.identity}
                             </span>
                           )}
                         </div>
-                        <span className={'sec-pill ' + inviteTone(inv.status)}>
-                          {admCopy.statuses[inv.status]}
-                        </span>
-                      </div>
+                        {inv.description && <p className="sec-muted">{inv.description}</p>}
 
-                      <div className="panel-meta-line">
-                        <span>
-                          {admCopy.expiresAtLabel}: {formatDueAt(inv.expiresAt)}
-                        </span>
-                        {inv.identity && (
-                          <span>
-                            {admCopy.identityLabel}: {inv.identity}
-                          </span>
-                        )}
-                      </div>
-                      {inv.description && <p className="sec-muted">{inv.description}</p>}
-
-                      {showCourseQr && (
-                        <div className="invite-qr-card">
-                          <div className="invite-qr-meta">
-                            <span>{admCopy.codeLabel}</span>
-                            <code className="invite-code-box">{code}</code>
-                            <div className="panel-actions">
-                              <button
-                                type="button"
-                                className="sec-ghost"
-                                onClick={() => void copyText(code, admCopy.copiedCode)}
-                              >
-                                {admCopy.copyCode}
-                              </button>
-                              <button
-                                type="button"
-                                className="sec-ghost"
-                                onClick={() =>
-                                  void copyText(buildInviteLink(code), admCopy.copiedLink)
-                                }
-                              >
-                                {admCopy.copyLink}
-                              </button>
+                        {showCourseQr && (
+                          <div className="invite-qr-card">
+                            <div className="invite-qr-meta">
+                              <span>{admCopy.codeLabel}</span>
+                              <code className="invite-code-box">{code}</code>
+                              <div className="panel-actions">
+                                <button
+                                  type="button"
+                                  className="sec-ghost"
+                                  onClick={() => void copyText(code, admCopy.copiedCode)}
+                                >
+                                  {admCopy.copyCode}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sec-ghost"
+                                  onClick={() =>
+                                    void copyText(buildInviteLink(code), admCopy.copiedLink)
+                                  }
+                                >
+                                  {admCopy.copyLink}
+                                </button>
+                              </div>
+                            </div>
+                            <div className="invite-qr-box">
+                              <QRCodeSVG
+                                value={buildInviteLink(code)}
+                                size={148}
+                                level="M"
+                                marginSize={2}
+                                bgColor="#ffffff"
+                                fgColor="#111111"
+                              />
+                              <Projection code={code} />
                             </div>
                           </div>
-                          <div className="invite-qr-box">
-                            <QRCodeSVG
-                              value={buildInviteLink(code)}
-                              size={148}
-                              level="M"
-                              marginSize={2}
-                              bgColor="#ffffff"
-                              fgColor="#111111"
-                            />
-                            <small>{admCopy.qrCaption}</small>
+                        )}
+
+                        {inv.status === 'OPEN' && isActive && (
+                          <div className="panel-actions">
+                            <button
+                              type="button"
+                              className="sec-ghost danger-outline"
+                              disabled={Boolean(busy)}
+                              onClick={() => void handleRevoke(inv.id)}
+                            >
+                              {admCopy.revoke}
+                            </button>
                           </div>
-                        </div>
-                      )}
-
-                      {inv.status === 'OPEN' && isActive && (
-                        <div className="panel-actions">
-                          <button
-                            type="button"
-                            className="sec-ghost danger-outline"
-                            disabled={Boolean(busy)}
-                            onClick={() => void handleRevoke(inv.id)}
-                          >
-                            {admCopy.revoke}
-                          </button>
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </>
+        ) : null}
+      </Drawer>
+      {data && (
+        <>
+          {error && <p role="alert">{error}</p>}
           {isCourse && (
-            <section className="sec-card">
+            <section className="sec-card member-requests">
               <h3>
                 {admCopy.requestsTitle} ({data.requests.length})
               </h3>
@@ -662,8 +640,8 @@ export function TeacherAdmissionPanel({
             </section>
           )}
 
-          {isCourse && (
-            <section className="sec-card">
+          {isCourse && data.roster.some((r) => r.status === 'EXITED') && (
+            <section className="sec-card member-restores">
               <h3>
                 {admCopy.rosterTitle} ({data.roster.length})
               </h3>
@@ -671,82 +649,87 @@ export function TeacherAdmissionPanel({
                 <p className="sec-muted">{admCopy.rosterEmpty}</p>
               ) : (
                 <div className="panel-list">
-                  {data.roster.map((row) => {
-                    const safeNum = sanitizePublicIdentifier(row.studentNumber, COPY.campus.absent);
-                    const restoring = restoreTarget === row.studentNumber;
-                    return (
-                      <article
-                        key={row.studentNumber + ':' + row.name}
-                        className="panel-item compact"
-                      >
-                        <div className="panel-item-head">
-                          <div className="panel-item-title">
-                            <strong>{row.name}</strong>
-                            <span className="spacecode">{safeNum}</span>
-                          </div>
-                          <div className="panel-actions">
-                            <span className={'sec-pill ' + rosterTone(row.status)}>
-                              {admCopy.rosterStatuses[row.status]}
-                            </span>
-                            {row.status === 'EXITED' && isActive && !restoring && (
-                              <button
-                                type="button"
-                                className="sec-ghost"
-                                disabled={Boolean(busy)}
-                                onClick={() => {
-                                  setRestoreTarget(row.studentNumber);
-                                  setRestoreReason('');
-                                  setError('');
-                                }}
-                              >
-                                {admCopy.restoreAction}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        {restoring && (
-                          <div className="panel-inline-form">
-                            <p className="sec-muted">{admCopy.restoreHint}</p>
-                            <label className="sec-field">
-                              <span>{admCopy.restoreReasonLabel}</span>
-                              <input
-                                type="text"
-                                maxLength={300}
-                                value={restoreReason}
-                                placeholder={admCopy.restoreReasonPlaceholder}
-                                disabled={Boolean(busy)}
-                                onChange={(e) => setRestoreReason(e.target.value)}
-                              />
-                            </label>
+                  {data.roster
+                    .filter((r) => r.status === 'EXITED')
+                    .map((row) => {
+                      const safeNum = sanitizePublicIdentifier(
+                        row.studentNumber,
+                        COPY.campus.absent,
+                      );
+                      const restoring = restoreTarget === row.studentNumber;
+                      return (
+                        <article
+                          key={row.studentNumber + ':' + row.name}
+                          className="panel-item compact"
+                        >
+                          <div className="panel-item-head">
+                            <div className="panel-item-title">
+                              <strong>{row.name}</strong>
+                              <span className="spacecode">{safeNum}</span>
+                            </div>
                             <div className="panel-actions">
-                              <button
-                                type="button"
-                                className="sec-primary"
-                                disabled={Boolean(busy)}
-                                onClick={() => void handleRestore(row.studentNumber)}
-                              >
-                                {admCopy.restoreConfirm}
-                              </button>
-                              <button
-                                type="button"
-                                className="sec-ghost"
-                                disabled={Boolean(busy)}
-                                onClick={() => setRestoreTarget(null)}
-                              >
-                                {COPY.campus.cancel}
-                              </button>
+                              <span className={'sec-pill ' + rosterTone(row.status)}>
+                                {admCopy.rosterStatuses[row.status]}
+                              </span>
+                              {row.status === 'EXITED' && isActive && !restoring && (
+                                <button
+                                  type="button"
+                                  className="sec-ghost"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => {
+                                    setRestoreTarget(row.studentNumber);
+                                    setRestoreReason('');
+                                    setError('');
+                                  }}
+                                >
+                                  {admCopy.restoreAction}
+                                </button>
+                              )}
                             </div>
                           </div>
-                        )}
-                      </article>
-                    );
-                  })}
+                          {restoring && (
+                            <div className="panel-inline-form">
+                              <p className="sec-muted">{admCopy.restoreHint}</p>
+                              <label className="sec-field">
+                                <span>{admCopy.restoreReasonLabel}</span>
+                                <input
+                                  type="text"
+                                  maxLength={300}
+                                  value={restoreReason}
+                                  placeholder={admCopy.restoreReasonPlaceholder}
+                                  disabled={Boolean(busy)}
+                                  onChange={(e) => setRestoreReason(e.target.value)}
+                                />
+                              </label>
+                              <div className="panel-actions">
+                                <button
+                                  type="button"
+                                  className="sec-primary"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => void handleRestore(row.studentNumber)}
+                                >
+                                  {admCopy.restoreConfirm}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sec-ghost"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => setRestoreTarget(null)}
+                                >
+                                  {COPY.campus.cancel}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
                 </div>
               )}
             </section>
           )}
         </>
-      ) : null}
+      )}
     </div>
   );
 }

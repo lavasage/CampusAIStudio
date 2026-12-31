@@ -30,6 +30,17 @@ for (const role of ['TEACHER', 'TA', 'STUDENT', 'SCHOOL_ADMIN'] as const) {
     const cards = page.locator('.ia-space');
     await expect(cards.first()).toBeVisible();
     expect((await cards.first().boundingBox())!.width).toBeLessThanOrEqual(420);
+    if (page.viewportSize()!.width >= 1200) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect
+        .poll(() =>
+          page
+            .locator('.ia-cards')
+            .first()
+            .evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length),
+        )
+        .toBe(3);
+    }
     await act(page, 'layout', 'list');
     await expect(page.locator('.ia-list')).toBeVisible();
     await cards.first().click();
@@ -48,3 +59,33 @@ for (const role of ['TEACHER', 'TA', 'STUDENT', 'SCHOOL_ADMIN'] as const) {
     await expect(pick).toHaveValue(id);
   });
 }
+
+test('stale workspace restores the new account without changing the former recent list', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/');
+  for (const name of [
+    copy.roles.TEACHER,
+    copy.login.demo.fill.replace('{role}', copy.roles.TEACHER),
+    copy.login.submit,
+  ])
+    await page.getByRole('button', { name, exact: true }).click();
+  await expect(page.locator('#main')).toHaveAttribute('data-page', 'home');
+  const { user } = await (await page.request.get('/api/v1/auth/me')).json();
+  const key = 'cas:recent:' + user.tenantId + ':' + user.userId;
+  await act(page, 'nav', 'spaces');
+  await page.locator('.ia-space').first().click();
+  await expect(page.locator('#main')).toHaveAttribute('data-page', 'detail');
+  const prior = await page.evaluate((k) => localStorage.getItem(k), key);
+  expect(prior).toBeTruthy();
+  const tab = await context.newPage();
+  const result = await tab.request.post('/api/v1/auth/login', {
+    data: { account: 'S2401', password: 'CampusDemo2026' },
+  });
+  expect(result.ok()).toBeTruthy();
+  await act(page, 'nav', 'spaces');
+  await expect(page.locator('#identity')).toContainText(copy.roles.STUDENT);
+  expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBe(prior);
+  await tab.close();
+});

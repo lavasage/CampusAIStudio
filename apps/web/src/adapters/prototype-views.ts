@@ -1,3 +1,5 @@
+import { memberPage, resourceTabs } from '../features/members/pages.js';
+import type { Pending } from '../features/ia/admission.js';
 import { catalog, context, assignmentTable, available, current } from '../features/ia/spaces.js';
 import { home } from '../features/ia/home.js';
 import { reviewPanes } from './review-panes.js';
@@ -48,6 +50,7 @@ export const menus = {
     'spaces',
     'wallet',
     'ledger',
+    'reviews',
     'members',
     'claims',
     'accounts',
@@ -101,6 +104,9 @@ export function initialUI() {
     asgn: '',
     monitor: '',
     task: '',
+    wallSpace: '',
+    wallTask: '',
+    wallSearch: '',
     reviewPick: '',
     gallerySpace: 'all',
     galleryType: 'all',
@@ -118,6 +124,9 @@ export function initialUI() {
     filterSpace: 'all',
     filterActor: 'all',
     filterEvent: 'all',
+    ledgerFrom: '',
+    ledgerUntil: '',
+    ledgerTask: '',
     ledgerSort: 'time_desc',
     ...createDraft(),
   };
@@ -135,6 +144,11 @@ export function ledgerFilters(ui: UI): LedgerQuery {
     ...(ui.filterSpace !== 'all' && { spaceId: ui.filterSpace }),
     ...(ui.filterActor !== 'all' && { actorId: ui.filterActor }),
     ...(ui.filterEvent !== 'all' && { eventType: ui.filterEvent }),
+    ...(ui.ledgerFrom && { from: new Date(ui.ledgerFrom + 'T00:00:00+08:00').toISOString() }),
+    ...(ui.ledgerUntil && {
+      until: new Date(Date.parse(ui.ledgerUntil + 'T00:00:00+08:00') + 86400000).toISOString(),
+    }),
+    ...(ui.ledgerTask.trim() && { taskId: ui.ledgerTask.trim() }),
     ...(ui.query.trim() && { q: ui.query.trim() }),
     sort: sortMap[ui.ledgerSort],
   };
@@ -306,6 +320,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     const q = ledgerFilters(ui);
     const filtered = logs.filter(
       (l) =>
+        (!q.from || Date.parse(l.time) >= Date.parse(q.from)) &&
+        (!q.until || Date.parse(l.time) < Date.parse(q.until)) &&
+        (!q.taskId || l.task === q.taskId) &&
         (!q.spaceId || l.space === q.spaceId) &&
         (!q.actorId || l.actor === q.actorId) &&
         (!q.eventType || l.eventType === q.eventType) &&
@@ -635,46 +652,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
   }
   function members() {
     if (!s) return heading(c.members) + blank();
-    let roster = ta
-      ? card(
-          c.member,
-          s.roster
-            .map((m) => row(m.displayName, m.status === 'ACTIVE' ? c.onRoster : c.exited))
-            .join('') || empty(c.emptyRoster),
-        )
-      : v.memberList(s.id);
-    if (!ta && s.type === 'PROJECT') {
-      const count = Object.keys(spaceOf(s.id)?.members ?? {}).length;
-      roster = roster
-        .replace(
-          /<button\b[^>]*data-a="import"[^>]*>[\s\S]*?<\/button>/g,
-          badge(count + ' ' + COPY.prototype['\u4eba'], 'neutral'),
-        )
-        .replace(
-          esc(
-            COPY.prototype[
-              '\u540d\u518c\u4e3a\u7a7a\u3002\u5bfc\u5165\u540e\u5373\u53ef\u4e3a\u5b66\u751f\u8bbe\u7f6e\u989d\u5ea6\u3002'
-            ],
-          ),
-          esc(c.emptyProjectMembers),
-        );
-    }
     return (
       heading(c.members) +
       context(v, s, user.role as CampusRole, spaceSelect(), 'members') +
-      filters(
-        !ta
-          ? metrics([
-              [c.fullBudget, s.view.budgetPoints ?? '0'],
-              [c.available, s.view.poolAvailablePoints ?? s.view.unallocatedPoints ?? '0'],
-              [c.frozen, s.view.frozenPoints ?? '0'],
-            ])
-          : '',
-      ) +
-      roster +
-      assistantsCard(s) +
-      supplements(s) +
-      (teacher && s.canManage ? '<div id="space-admission-host"></div>' : '')
+      memberPage(v, s, user.role as CampusRole, assistantsCard(s), (data as Pending).pendingCount)
     );
   }
   function progressFor(space: Space) {
@@ -738,7 +719,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         const status = work?.review
           ? formatCopy(c.graded, { score: work.review.score })
           : work
-            ? c.submitted
+            ? space.type === 'PROJECT'
+              ? COPY.screening.stageSubmitted
+              : c.submitted
             : run
               ? c.runStatus[run.status]
               : c.notStarted;
@@ -757,17 +740,29 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           ),
         );
       });
-    return rows.join('') || empty(progress.counts.all ? c.progressEmpty : c.emptyRoster);
+    return (
+      rows.join('') ||
+      empty(
+        progress.counts.all
+          ? space.type === 'PROJECT'
+            ? COPY.screening.emptyMembers
+            : c.progressEmpty
+          : c.emptyRoster,
+      )
+    );
   }
   function classProgress(space: Space) {
     const progress = progressFor(space);
     if (!progress) return '';
     const { selected, counts } = progress;
-    const summaryText = formatCopy(c.progressSummary, {
-      total: counts.all,
-      submitted: counts.pending + counts.graded,
-      graded: counts.graded,
-    });
+    const summaryText = formatCopy(
+      space.type === 'PROJECT' ? COPY.screening.stageCount : c.progressSummary,
+      {
+        total: counts.all,
+        submitted: counts.pending + counts.graded,
+        graded: counts.graded,
+      },
+    );
     const groups = (Object.keys(counts) as (keyof typeof counts)[])
       .map(
         (key) =>
@@ -776,17 +771,25 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           '" aria-pressed="' +
           (ui.progressFilter === key) +
           '">' +
-          esc(c.progressGroups[key]) +
+          esc(
+            space.type === 'PROJECT'
+              ? {
+                  ...c.progressGroups,
+                  pending: COPY.screening.pendingAcceptance,
+                  graded: COPY.screening.accepted,
+                }[key]
+              : c.progressGroups[key],
+          ) +
           ' <strong>' +
           counts[key] +
           '</strong></button>',
       )
       .join('');
     return card(
-      c.classProgress,
+      space.type === 'PROJECT' ? COPY.screening.progress : c.classProgress,
       filters(
         field(
-          c.selectAssignment,
+          space.type === 'PROJECT' ? COPY.screening.selectStage : c.selectAssignment,
           sel(
             'monitor',
             space.assignments.map((a) => [a.id, a.title]),
@@ -794,17 +797,21 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           ),
         ) +
           field(
-            c.filterStudent,
+            space.type === 'PROJECT' ? COPY.screening.filterMember : c.filterStudent,
             inp(
               'studentFilter',
               ui.studentFilter,
               'search',
-              'placeholder="' + esc(c.filterStudentPlaceholder) + '"',
+              'placeholder="' +
+                esc(
+                  space.type === 'PROJECT' ? COPY.screening.memberHint : c.filterStudentPlaceholder,
+                ) +
+                '"',
             ),
           ),
       ) +
         '<div class="progress-groups" role="group" aria-label="' +
-        esc(c.classProgress) +
+        esc(space.type === 'PROJECT' ? COPY.screening.progress : c.classProgress) +
         '">' +
         groups +
         '</div><p class="scope-note">' +
@@ -953,14 +960,18 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     );
   }
   function resources(space: Space) {
+    const tabs = resourceTabs(v, space, user.role as CampusRole, ui.section);
+    if (ui.section === 'supplements') return tabs + supplements(space);
     return (
+      tabs +
       card(
         COPY.campus.ia.resources,
         row(c.available, formatPoints(available(space))) +
-          (ta ? '' : btn(c.ledger, 'section', 'ledger|' + space.id, 'ghost')) +
+          row(c.fullBudget, formatPoints(space.view.budgetPoints ?? '0')) +
+          row(c.frozen, formatPoints(space.view.frozenPoints ?? '0')) +
           (admin ? btn(c.wallet, 'nav', 'wallet', 'ghost') : '') +
           (teacher ? btn(c.spaceDaily, 'dailyLimit', space.id, 'ghost') : ''),
-      ) + (student || ta ? '' : supplements(space))
+      )
     );
   }
   function detail() {
@@ -969,13 +980,19 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       ? (s.groups.find((g) => g.userId === user.userId)?.groupName ?? null)
       : null;
     return (
-      context(v, s, user.role as CampusRole, spaceSelect(), ui.section) +
-      (ui.section === 'resources'
+      context(
+        v,
+        s,
+        user.role as CampusRole,
+        spaceSelect(),
+        ui.section === 'supplements' ? 'resources' : ui.section,
+      ) +
+      (['resources', 'supplements'].includes(ui.section)
         ? resources(s)
         : (!student
             ? assignmentTable(v, s, teacher)
             : card(
-                c.assignment,
+                s.type === 'PROJECT' ? COPY.screening.stages : c.assignment,
                 '<div class="asgn-list">' +
                   (s.assignments
                     .map((a) => {
@@ -984,7 +1001,11 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                       const stageText = a.stage?.trim() ?? '';
                       const limitBadges = formatAssignmentLimitBadges(a);
                       return (
-                        '<div class="asgn-card"><div class="asgn-main"><h3>' +
+                        '<div ' +
+                        (ui.monitor === a.id
+                          ? 'class="asgn-card selected" aria-current="true"'
+                          : 'class="asgn-card"') +
+                        '><div class="asgn-main"><h3>' +
                         esc(a.title) +
                         '</h3>' +
                         (reqText ? '<p class="asgn-req">' + esc(reqText) + '</p>' : '') +
@@ -992,7 +1013,12 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                         badge(c.mode[a.billingUnit]) +
                         badge(a.isOpen ? c.open : c.closed, a.isOpen ? 'good' : 'neutral') +
                         (a.manualSubmission ? badge(c.manualSubmissionBadge, 'live') : '') +
-                        (a.groupWork ? badge(c.groupWorkBadge, 'live') : '') +
+                        (a.groupWork
+                          ? badge(
+                              s.type === 'PROJECT' ? COPY.screening.groupStage : c.groupWorkBadge,
+                              'live',
+                            )
+                          : '') +
                         (stageText ? badge(c.stageTag + ' · ' + stageText, 'live') : '') +
                         badge(
                           c.dueAt + ' · ' + formatDueAt(a.dueAt),
@@ -1026,7 +1052,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                         '</div></div>'
                       );
                     })
-                    .join('') || empty(c.noAssignment)) +
+                    .join('') ||
+                    empty(s.type === 'PROJECT' ? COPY.screening.noStage : c.noAssignment)) +
                   '</div>',
               )) +
           (teacher ? classProgress(s) : '') +
@@ -1058,12 +1085,16 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
               ) +
               '</div>' +
               ((student || (teacher && s.canManage)) && s.status === 'ACTIVE'
-                ? btn(c.boards.history, 'teachingSnapshots', s.id, 'ghost small')
+                ? btn(
+                    s.type === 'PROJECT' ? COPY.screening.snapshots : c.boards.history,
+                    'teachingSnapshots',
+                    s.id,
+                    'ghost small',
+                  )
                 : '') +
               (student && s.status === 'ACTIVE'
                 ? btn(c.sharedWorks, 'sharedWorks', s.id, 'ghost')
                 : '') +
-              (teacher && s.canManage ? '<div id="space-admission-host"></div>' : '') +
               ((teacher && s.canManage) || student ? '<div id="space-teams-host"></div>' : '')))
     );
   }
@@ -1586,7 +1617,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       esc(c.inspector) +
       '</h2></div>' +
       field(
-        c.assignment,
+        s.type === 'PROJECT' ? COPY.screening.selectStage : c.assignment,
         sel(
           'assignPick',
           s.assignments.filter((a) => a.isOpen).map((a) => [a.id, a.title]),
@@ -1596,7 +1627,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       (a
         ? '<div class="assignment-brief"><div class="asgn-meta">' +
           (a.manualSubmission ? badge(c.manualSubmissionBadge, 'live') : '') +
-          (a.groupWork ? badge(c.groupWorkBadge, 'live') : '') +
+          (a.groupWork
+            ? badge(s.type === 'PROJECT' ? COPY.screening.groupStage : c.groupWorkBadge, 'live')
+            : '') +
           stageBadge +
           badge(
             c.dueAt + ' · ' + formatDueAt(a.dueAt),
@@ -1640,7 +1673,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             : '') +
           picker +
           specSection
-        : empty(c.noAssignment)) +
+        : empty(s.type === 'PROJECT' ? COPY.screening.noStage : c.noAssignment)) +
       '</div>' +
       (a
         ? '<div class="quote"><div class="quote-line"><div><small>' +
@@ -1743,7 +1776,13 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       case 'brand':
         return brandPage();
       case 'ledger':
-        return v.ledgerPage();
+        return (
+          (ui.section === 'ledger' && s
+            ? context(v, s, user.role as CampusRole, '', 'resources') +
+              resourceTabs(v, s, user.role as CampusRole, 'ledger') +
+              btn(COPY.screening.aggregate, 'nav', 'ledger', 'ghost small')
+            : '') + v.ledgerPage()
+        );
       case 'reviews':
         if (ta)
           return (

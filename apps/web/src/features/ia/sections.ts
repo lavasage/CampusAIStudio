@@ -8,7 +8,7 @@ export function handleSection(
   render: () => void,
 ) {
   if (action === 'openStudio') {
-    go('studio', value);
+    go('studio', value, state.asgn);
     return true;
   }
   if (action === 'space') {
@@ -28,7 +28,7 @@ export function handleSection(
     go(
       section === 'review' ? 'reviews' : section === 'members' ? 'members' : 'detail',
       id,
-      task === 'pending' ? task : undefined,
+      task || undefined,
     );
     return true;
   }

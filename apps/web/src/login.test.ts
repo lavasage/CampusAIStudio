@@ -154,3 +154,13 @@ describe('login form submission', () => {
     });
   });
 });
+
+it('keeps role selection inside the sign-in panel without an empty reel', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { LoginPage } = await import('./pages/LoginPage.js');
+  const html = renderToStaticMarkup(createElement(LoginPage, { onAuthenticated: vi.fn() }));
+  expect(html.indexOf('role-grid')).toBeGreaterThan(html.indexOf('id="role-login"'));
+  expect(html.match(/class="role-tile"/g)).toHaveLength(4);
+  expect(html).not.toMatch(/role-emblem|class="reel"/);
+});

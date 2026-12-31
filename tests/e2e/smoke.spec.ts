@@ -36,22 +36,24 @@ async function expectLayout(page: Page, role: Role, size: { width: number; heigh
   );
   const picker = page.getByRole('region', { name: copy.login.chooseRole });
   const panel = page.getByRole('region', {
-    name: copy.login.title.replace('{role}', copy.roles[role]),
+    name: '登录',
+    exact: true,
   });
   const tiles = picker.locator('.role-grid button');
   await expect(tiles).toHaveCount(4);
   const [student, teacher, ta, admin] = await tiles.evaluateAll((elements) =>
     elements.map((element) => element.getBoundingClientRect().toJSON()),
   );
-  expect([student.y, ta.y, student.x, teacher.x]).toEqual([teacher.y, admin.y, ta.x, admin.x]);
+  expect([teacher.y, ta.y, admin.y]).toEqual([student.y, student.y, student.y]);
   expect(teacher.x).toBeGreaterThanOrEqual(student.right);
-  expect(ta.y).toBeGreaterThanOrEqual(student.bottom);
+  expect(ta.x).toBeGreaterThanOrEqual(teacher.right);
+  expect(admin.x).toBeGreaterThanOrEqual(ta.right);
   await expect(picker.getByText(copy.roles.PLATFORM_OPS, { exact: false })).toHaveCount(0);
   await expect(page.locator('[href^="/ops"]')).toHaveCount(0);
   const left = (await picker.boundingBox())!;
   const right = (await panel.boundingBox())!;
   if (size.width === 390) {
-    expect(right.y).toBeGreaterThanOrEqual(left.y + left.height);
+    expect(left.y).toBeGreaterThan(right.y);
     const logo = page.getByRole('img', { name: copy.brand.logoAlt });
     const box = (await logo.boundingBox())!;
     const ratio = await logo.evaluate(
@@ -63,7 +65,7 @@ async function expectLayout(page: Page, role: Role, size: { width: number; heigh
     const product = (await page.locator('.brand strong').boundingBox())!;
     expect(product.x).toBeGreaterThanOrEqual(box.x + box.width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
-  } else expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+  } else expect(left.x + left.width).toBeLessThanOrEqual(right.x + right.width);
 
   await expect(page.getByLabel(copy.login.fields.tenantCode.label)).toHaveCount(0);
   for (const control of [
@@ -81,12 +83,12 @@ async function expectLayout(page: Page, role: Role, size: { width: number; heigh
   }
 }
 
-test('covers the viewport and arranges the role matrix and form in both themes', async ({
+test('covers the viewport and arranges the role segments and form in both themes', async ({
   page,
   viewport,
 }, testInfo) => {
   await page.goto('/');
-  await expect(page.locator('.app-frame')).toHaveCSS('background-image', 'none');
+  await expect(page.locator('.app-frame')).toHaveCSS('background-image', /radial-gradient/);
   await expect(page.locator('.brand strong')).toHaveText('工程中心项目制 AI 影像创作实践平台');
   await expect(page.getByRole('button', { name: copy.login.submit, exact: true })).toBeInViewport({
     ratio: 1,
@@ -230,7 +232,7 @@ test('four campus roles switch the form, demo only fills it, and the server dete
     await expect(page.getByRole('button', { pressed: true })).toHaveCount(1);
     await expect(
       page.getByRole('heading', {
-        name: copy.login.title.replace('{role}', copy.roles[role]),
+        name: '登录',
         exact: true,
       }),
     ).toBeVisible();
@@ -270,6 +272,20 @@ test('four campus roles switch the form, demo only fills it, and the server dete
   await expect(page.getByLabel(copy.login.fields.tenantCode.label)).toHaveCount(0);
   await account.fill(' A1024 ');
   await password.fill(' another password ');
+  await page.route('**/api/v1/auth/me', (route) =>
+    route.fulfill({
+      json: {
+        user: {
+          userId: 'u2',
+          tenantId: 't2',
+          tenantName: 'Pilot Academy',
+          displayName: 'Lin He',
+          account: 'A1024',
+          role: 'STUDENT',
+        },
+      },
+    }),
+  );
   await login.click();
   await expect(page.locator('#main')).toHaveAttribute('data-page', 'home');
   await expect(page.locator('.brand-text strong')).toHaveText('Pilot Academy');
@@ -285,4 +301,43 @@ test('four campus roles switch the form, demo only fills it, and the server dete
       data: { account: 'A1024', password: ' another password ' },
     },
   ]);
+});
+
+test('public image reel scrolls and opens a navigable screening', async ({ page }) => {
+  const works = ['A', 'B', 'C', 'D'].map((id) => ({
+    id,
+    title: id,
+    authorName: 'Lin',
+    year: 2026,
+    mediaType: 'image',
+    mediaUrl: '/api/v1/public/showcase/' + id + '/media',
+  }));
+  await page.route('**/public/showcase', (route) => route.fulfill({ json: works }));
+  await page.route('**/public/showcase/*/media', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"/>',
+    }),
+  );
+  await page.goto('/');
+  const reel = page.locator('.reel');
+  await reel.hover();
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => reel.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await reel.locator('button').first().click();
+  const dialog = page.locator('dialog.screening');
+  await expect(dialog.locator('img')).toHaveAttribute('alt', 'A');
+  await dialog.getByRole('button', { name: copy.screening.next, exact: true }).click();
+  await expect(dialog.locator('img')).toHaveAttribute('alt', 'B');
+  await page.keyboard.press('ArrowLeft');
+  await expect(dialog.locator('img')).toHaveAttribute('alt', 'A');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await reel.locator('button').first().click();
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(2, 2);
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    page.viewportSize()!.width,
+  );
 });

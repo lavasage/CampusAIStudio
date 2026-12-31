@@ -2,7 +2,11 @@ import { current as currentTask } from '../features/ia/spaces.js';
 import { withAdmission } from '../features/ia/admission.js';
 import { handleSection } from '../features/ia/sections.js';
 import { readImageAsDataUrl, applyBrandTheme, syncSelectors } from '../features/ia/controls.js';
-import { chrome, recent, lockSubmit } from '../features/ia/chrome.js';
+import { publishing, wall } from '../features/review/wall.js';
+import { grading } from '../features/review/grading.js';
+import { bindMembers } from '../features/members/pages.js';
+import { bindLedger } from '../features/members/ledger.js';
+import { chrome, recent, verifySession, lockSubmit } from '../features/ia/chrome.js';
 import { renderDraftNotice } from './draft-notice.js';
 import {
   COPY,
@@ -138,6 +142,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   const role = user.role,
     controller = new AbortController(),
     { signal } = controller;
+  const pub = publishing(root, user, signal);
   const abort = () => controller.abort();
   root.innerHTML = shell;
   const mark = root.querySelector<HTMLElement>('.brand-mark')!;
@@ -348,52 +353,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     // Membership exit is a student self-service operation; the prototype's
     // per-member teacher shortcut has no corresponding authority.
     main.querySelectorAll('[data-a="exit"]').forEach((el) => el.remove());
-    if (state.page === 'members' && view.s) {
-      const currentSpace = view.s;
-      const groupByUser = new Map(currentSpace.groups.map((item) => [item.userId, item.groupName]));
-      const membersList = currentSpace.view.members ?? [];
-      for (const rowEl of main.querySelectorAll<HTMLElement>('.member-row')) {
-        const capBtn = rowEl.querySelector<HTMLElement>('[data-a="editCap"]');
-        const codeText = rowEl.querySelector<HTMLElement>('.member-id .spacecode')?.textContent;
-        const memberRecord =
-          (capBtn?.dataset.v
-            ? membersList.find((m) => m.userId === capBtn.dataset.v)
-            : undefined) ?? membersList.find((m) => (m.studentNumber ?? c.absent) === codeText);
-        if (!memberRecord) continue;
-        const groupName = groupByUser.get(memberRecord.userId);
-        if (groupName) {
-          const smallEl = rowEl.querySelector<HTMLElement>('.member-id small');
-          if (smallEl) {
-            smallEl.insertAdjacentHTML(
-              'beforeend',
-              ' <span class="pill neutral member-group-tag">' +
-                esc(c.groupTag + ' · ' + groupName) +
-                '</span>',
-            );
-          }
-        }
-        if (role === 'TEACHER' && currentSpace.canManage && memberRecord.status === 'ACTIVE') {
-          const actionBox = rowEl.querySelector<HTMLElement>('.actions');
-          if (actionBox) {
-            if (!currentSpace.groupsUnavailable) {
-              actionBox.insertAdjacentHTML(
-                'beforeend',
-                view.v.btn(c.setGroup, 'assignGroup', memberRecord.userId, 'ghost small'),
-              );
-            }
-            actionBox.insertAdjacentHTML(
-              'beforeend',
-              view.v.btn(
-                c.removeMember,
-                'removeMember',
-                memberRecord.userId,
-                'textbtn small danger-text',
-              ),
-            );
-          }
-        }
-      }
-    }
+    if (state.page === 'reviews') wall(main, view, data, user, state, pub, signal);
+    delete main.dataset.memberTab;
+    if (state.page === 'members') bindMembers(main);
+    if (state.page === 'ledger') bindLedger(main, state);
     if (user.role === 'STUDENT' && state.page === 'detail' && view.s?.status === 'ACTIVE')
       main.insertAdjacentHTML('beforeend', view.v.btn(c.exit, 'leave', '', 'ghost small'));
     const appeals =
@@ -428,8 +391,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       spaces: data.items,
       account:
         state.page === 'account' ? root.querySelector<HTMLElement>('#student-account-host') : null,
-      claims:
-        state.page === 'claims' ? root.querySelector<HTMLElement>('#identity-claims-host') : null,
+      claims: root.querySelector<HTMLElement>('#identity-claims-host'),
       invites:
         state.page === 'invites' ? root.querySelector<HTMLElement>('#student-invites-host') : null,
       admission:
@@ -471,6 +433,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   async function refresh(reviewWall = false) {
     const version = ++refreshVersion;
     const next = await withAdmission(user, signal, term, reviewWall);
+    await verifySession(user, signal);
     if (signal.aborted || version !== refreshVersion) return;
     if (role === 'TEACHER' && data) next.items = reviews.mergeGrades(data.items, next.items);
     data = next;
@@ -511,6 +474,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       draftFor(k, a === 'pending' || (!a && k === state.activeSpaceId) ? state.asgn : a);
       state.recent = recent(user, data.items, k);
     }
+    state.wallSpace = state.wallSearch = state.wallTask = '';
     if (page === 'reviews' && !k) state.section = 'overview';
     if (page === 'gallery') resetGallery();
     const back = origin?.page === page ? origin : undefined;
@@ -525,9 +489,13 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     state.filter = a === 'pending' ? 'PENDING' : (back?.filter ?? 'all');
     state.filterEvent = state.filterActor = 'all';
     state.filterSpace = page === 'ledger' && k ? k : 'all';
+    if (page === 'ledger' && !k) state.section = 'overview';
+    state.ledgerFrom = state.ledgerUntil = state.ledgerTask = '';
     state.ledgerSort = 'time_desc';
     render(true);
     main.scrollTop = back?.top ?? 0;
+    if (page === 'detail' && a)
+      main.querySelector('.asgn-card.selected')?.scrollIntoView({ block: 'nearest' });
     main.focus({ preventScroll: true });
   }
   function modal(title: string, html: string, save?: () => Promise<void>) {
@@ -1477,6 +1445,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       can ? submitReview : undefined,
     );
     if (!can) return;
+    const nextWork = grading(root, view, id, pub, openAsset);
     const form = $<HTMLFormElement>('workspace-form');
     const score = $<HTMLInputElement>('score');
     const comment = $<HTMLTextAreaElement>('comment');
@@ -1579,6 +1548,12 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (result.reconcile) reconcile();
         return;
       }
+      if (
+        refreshed &&
+        nextWork &&
+        view.works.some((w) => w.id === nextWork && w.statusCode === 'PENDING')
+      )
+        return openReview(nextWork);
       dialog.close();
       message(refreshed ? c.saved : c.savedRefreshFailed, !refreshed);
     }
@@ -1723,6 +1698,23 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     await refresh();
   }
   async function action(a: string, value: string) {
+    if (
+      [
+        'nav',
+        'space',
+        'section',
+        'openStudio',
+        'launch',
+        'task',
+        'useAgain',
+        'detailFunds',
+        'refresh',
+      ].includes(a)
+    )
+      await verifySession(user, signal);
+    return performAction(a, value);
+  }
+  async function performAction(a: string, value: string) {
     if (a === 'logout' || a === 'discardExit') {
       if (a === 'discardExit' && !dialog.querySelector('[data-a="discardExit"]')) return;
       dialog.close();
@@ -2478,8 +2470,11 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         const next = presentation(user, state, data);
         const wrapper = document.createElement('div');
         wrapper.innerHTML = next.v.ledgerPage();
+        const sort = main.querySelector('#ledgerSort');
+        if (sort) main.querySelector('.ledger-filters')?.append(sort);
         for (const id of ['ledgerResults', 'ledgerCount'])
           $(id).replaceChildren(...wrapper.querySelector('#' + id)!.childNodes);
+        bindLedger(main, state);
       }
       if (el.id === 'studentFilter' && state.page === 'detail' && view?.s) {
         state.studentFilter = el.value;
@@ -2539,6 +2534,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             return;
           }
           case 'spacePick':
+            await verifySession(user, signal);
             state.recent = recent(user, data.items, el.value);
             state.reviewAssignment = state.monitor = state.reviewPick = '';
             draftFor(el.value);
@@ -2571,6 +2567,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           case 'filterSpace':
           case 'filterActor':
           case 'filterEvent':
+          case 'ledgerFrom':
+          case 'ledgerUntil':
+          case 'ledgerTask':
           case 'ledgerSort':
           case 'soundtrack':
           case 'imgResolution':

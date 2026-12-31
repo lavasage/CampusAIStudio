@@ -29,9 +29,9 @@ export function reviewPanes(
   // workTable reverses its input, so displayed cards follow the picker order.
   let index = 0;
   const wall = v
-    .workTable(list.slice().reverse())
+    .workTable(works.slice().reverse())
     .replace(/<article class="review-card">/g, (tag) =>
-      list[index++] === w ? '<article class="review-card" aria-current="true">' : tag,
+      works[index++] === w ? '<article class="review-card" aria-current="true">' : tag,
     );
   const preview = files.at(-1)?.asset;
   const details = w

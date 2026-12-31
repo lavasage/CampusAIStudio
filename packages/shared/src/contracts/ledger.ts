@@ -153,6 +153,8 @@ export const EntryIdSchema = z
 export const LedgerQuerySchema = z
   .object({
     spaceId: IdentifierSchema.optional(),
+    from: z.string().datetime().optional(),
+    until: z.string().datetime().optional(),
     actorId: IdentifierSchema.optional(),
     eventType: IdentifierSchema.optional(),
     q: z.string().trim().min(1).max(200).optional(),

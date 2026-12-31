@@ -483,8 +483,14 @@ it('exposes TA management and progress export only to the responsible teacher, a
   expect(teacherMembers).toContain('Assistant One');
   expect(teacherMembers).toContain(`data-a="addAssistant" data-v="${space.id}"`);
   expect(teacherMembers).toContain('data-a="removeAssistant" data-v="ta-1"');
-  expect(teacherMembers).toContain(c.pendingStatus.REJECTED);
-  expect(teacherMembers).toContain('Insufficient evidence');
+  const requests = presentation(
+    teacher,
+    { ...state('detail'), section: 'supplements' },
+    richData,
+  ).page();
+  expect(teacherMembers).not.toContain('Insufficient evidence');
+  expect(requests).toContain(c.pendingStatus.REJECTED);
+  expect(requests).toContain('Insufficient evidence');
 
   const taMembers = presentation(taUser, state('members'), richData).page();
   expect(taMembers).not.toContain('addAssistant');
@@ -540,7 +546,9 @@ it('renders admission, claims, invites, teams hosts, groupWork badge, and hides 
   );
 
   const teacherDetail = presentation(teacher, state('detail'), customData).page();
-  expect(teacherDetail).toContain('id="space-admission-host"');
+  expect(presentation(teacher, state('members'), customData).page()).toContain(
+    'id="space-admission-host"',
+  );
   expect(teacherDetail).toContain('id="space-teams-host"');
   expect(teacherDetail).toContain(c.groupWorkBadge);
 

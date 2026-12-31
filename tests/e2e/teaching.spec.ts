@@ -192,6 +192,7 @@ test.describe('Class progress, feedback and portfolio', () => {
           expect((await listed).status()).toBe(200);
           await expect(p.locator('#main')).toHaveAttribute('data-page', 'reviews');
           await expect(p.locator('[aria-busy="true"] #main')).toHaveCount(0);
+          await p.getByLabel(copy.screening.spaces, { exact: true }).selectOption(f.spaceId);
           await act(p, 'work', id);
           await expect(p.locator('dialog #score')).toBeVisible();
         };
@@ -238,6 +239,12 @@ test.describe('Class progress, feedback and portfolio', () => {
         } else if (scenario === 'feedback') {
           const other = await f.submit(f.other);
           await open(t, first.submission);
+          await t.locator('.queue-toggle').click();
+          await expect(t.locator('.grade-queue')).toBeHidden();
+          await t.locator('.queue-toggle').click();
+          await t.getByRole('button', { name: copy.screening.parameters }).click();
+          await expect(t.locator('.grade-info')).toBeVisible();
+          await t.getByRole('button', { name: copy.screening.grade }).click();
           const score = t.locator('dialog #score'),
             comment = t.locator('dialog #comment');
           await score.fill('93');
@@ -308,7 +315,13 @@ test.describe('Class progress, feedback and portfolio', () => {
             comment: 'First local note',
             recommended: true,
           });
-          await save.click();
+          await t.locator('#comment').press('Control+Enter');
+          await expect(t.locator('.grade-queue [aria-current=true]')).toHaveAttribute(
+            'data-v',
+            other.submission,
+          );
+          await expect(comment).toHaveValue('');
+          await t.keyboard.press('Escape');
           await expect(t.locator('dialog')).toBeHidden();
           await t.reload();
           await open(t, first.submission);
@@ -551,6 +564,7 @@ test.describe('Overlapping requests', () => {
       await act(t, 'nav', 'reviews');
       await expect(t.locator('#main')).toHaveAttribute('data-page', 'reviews');
       await expect(t.locator('[aria-busy="true"] #main')).toHaveCount(0);
+      await t.getByLabel(copy.screening.spaces, { exact: true }).selectOption(f.spaceId);
       await act(t, 'work', first.submission);
       const dialog = t.locator('dialog');
       const score = dialog.locator('#score');
@@ -771,4 +785,28 @@ test.describe('Overlapping requests', () => {
       await admin.close();
     }
   });
+});
+
+test('dashboard keeps selected assignment through detail and studio', async ({
+  page: t,
+  browser,
+  baseURL,
+}) => {
+  const s = await browser.newPage({ baseURL }),
+    admin = await browser.newPage({ baseURL });
+  try {
+    const f = await setup(t, s, admin);
+    await s.reload();
+    const path = s.locator('[data-a=section][data-v^="overview|' + f.spaceId + '|"]').last();
+    const task = (await path.getAttribute('data-v'))!.split('|')[2]!;
+    await path.click();
+    const card = s.locator('.asgn-card[aria-current=true]');
+    await expect(card).toBeInViewport();
+    await expect(card.locator('[data-a=launch]')).toHaveAttribute('data-v', task);
+    await s.locator('.ia-context [data-a=openStudio]').click();
+    await expect(s.locator('#assignPick')).toHaveValue(task);
+  } finally {
+    await s.close();
+    await admin.close();
+  }
 });

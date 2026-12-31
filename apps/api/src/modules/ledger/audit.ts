@@ -16,6 +16,16 @@ async function requireAuditTicket(tx: Tx, actor: SessionUser, query: LedgerQuery
     denied();
 }
 
+function auditFilters(query: LedgerQuery, filters: Prisma.Sql[]) {
+  if (query.from) filters.push(Prisma.sql`e."createdAt">=${new Date(query.from)}`);
+  if (query.until) filters.push(Prisma.sql`e."createdAt"<${new Date(query.until)}`);
+  if (query.spaceId) filters.push(Prisma.sql`e."spaceId"=${query.spaceId}`);
+  if (query.actorId) filters.push(Prisma.sql`e."actorId"=${query.actorId}`);
+  if (query.eventType) filters.push(Prisma.sql`e."eventType"=${query.eventType}`);
+  if (query.studentNumber)
+    filters.push(Prisma.sql`coalesce(u.account,e."targetStudent")=${query.studentNumber}`);
+  if (query.taskId) filters.push(Prisma.sql`e."taskId"=${query.taskId}`);
+}
 export async function auditRows(
   tx: Tx,
   actor: SessionUser,
@@ -42,12 +52,7 @@ export async function auditRows(
     default:
       denied();
   }
-  if (query.spaceId) filters.push(Prisma.sql`e."spaceId"=${query.spaceId}`);
-  if (query.actorId) filters.push(Prisma.sql`e."actorId"=${query.actorId}`);
-  if (query.eventType) filters.push(Prisma.sql`e."eventType"=${query.eventType}`);
-  if (query.studentNumber)
-    filters.push(Prisma.sql`coalesce(u.account,e."targetStudent")=${query.studentNumber}`);
-  if (query.taskId) filters.push(Prisma.sql`e."taskId"=${query.taskId}`);
+  auditFilters(query, filters);
   if (restricted && (query.actorId || query.studentNumber)) denied();
   const reason = restricted ? Prisma.sql`''` : Prisma.sql`e.reason`;
   const actorJoin = !restricted

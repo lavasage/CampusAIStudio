@@ -833,3 +833,19 @@ model StudioRevision {
   member SpaceMember @relation(fields:[tenantId,spaceId,studentId],references:[tenantId,spaceId,userId])
   @@unique([tenantId,spaceId,assignmentId,studentId,slot])
 }
+
+model ShowcaseWork {
+  id            String   @id @default(cuid())
+  tenantId      String
+  submissionId  String
+  assetId       String
+  title         String
+  authorName    String
+  year          Int
+  mediaType     String
+  publishedById String
+  publishedAt   DateTime @default(now())
+  sortOrder     Int      @default(0)
+
+  @@unique([tenantId, submissionId])
+}

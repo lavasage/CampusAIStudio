@@ -201,14 +201,23 @@ export function assignmentTable(v: Views, s: Space, teacher: boolean) {
       (s.canManage
         ? v.btn(COPY.campus.ia.edit, 'editAssignment', a.id, 'ghost small') +
           v.btn(
-            a.isOpen ? c.closeAssignment : c.openAssignment,
+            project
+              ? a.isOpen
+                ? COPY.screening.closeStage
+                : COPY.screening.openStage
+              : a.isOpen
+                ? c.closeAssignment
+                : c.openAssignment,
             'toggleAssignmentOpen',
             a.id,
             'ghost small',
           )
         : '');
     return [
-      '<h3>' + esc(a.title) + '</h3>' + (a.groupWork ? v.badge(c.groupWorkBadge) : ''),
+      '<h3>' +
+        esc(a.title) +
+        '</h3>' +
+        (a.groupWork ? v.badge(project ? COPY.screening.groupStage : c.groupWorkBadge) : ''),
       v.badge(state, a.isOpen && isPastDue(a.dueAt) ? 'warn' : 'neutral'),
       teacher ? n.submitted + ' / ' + n.members : '—',
       teacher ? n.reviewed + ' / ' + n.submitted : '—',
@@ -230,7 +239,7 @@ export function assignmentTable(v: Views, s: Space, teacher: boolean) {
           COPY.campus.ia.actions,
         ],
         rows,
-        c.noAssignment,
+        project ? COPY.screening.noStage : c.noAssignment,
       ),
       s.canManage
         ? v.btn(
@@ -262,9 +271,7 @@ function tabs(v: Views, s: Space, selected: string, role: CampusRole) {
     '<div class="ia-tabs">' +
     options
       .filter(([id]) =>
-        role === 'STUDENT'
-          ? ['overview', 'review', 'resources'].includes(id)
-          : id !== 'review' || role !== 'SCHOOL_ADMIN',
+        role === 'STUDENT' ? ['overview', 'review', 'resources'].includes(id) : true,
       )
       .map(([id, label]) =>
         v.btn(label, 'section', id + '|' + s.id, selected === id ? 'selected' : 'plain'),

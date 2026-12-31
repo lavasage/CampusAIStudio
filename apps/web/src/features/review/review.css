@@ -1,0 +1,252 @@
+html .campus-workspace #main[data-page='reviews'] .review-focus {
+  display: block;
+  min-height: auto;
+}
+html .campus-workspace #main[data-page='reviews'] .review-focus > div {
+  border: 0;
+}
+html .campus-workspace #main[data-page='reviews'] .review-focus .review-matrix {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(275px, 100%), 1fr));
+  gap: 14px;
+  padding-top: 16px;
+}
+html .campus-workspace #main .review-focus .review-thumb {
+  aspect-ratio: 16/9;
+  height: auto;
+  background: #161311;
+  position: relative;
+}
+#main .review-focus .review-thumb :is(video, img) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#main .review-focus.fill .review-thumb :is(video, img),
+#dlg .grading-screen.fill #review-preview .delivery-preview {
+  object-fit: cover;
+}
+#main .review-focus .filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+#main .review-focus .filters :is(input, select) {
+  max-width: min(100%, 220px);
+}
+#main .review-focus .review-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+#main .review-focus .review-foot button {
+  font-size: 12px;
+  padding: 6px;
+}
+#main .review-focus [hidden],
+#main .review-focus .review-details {
+  display: none !important;
+}
+#main .wall-status {
+  margin-top: 12px;
+  width: fit-content;
+}
+.campus-workspace #dlg:has(.grading) {
+  width: 96vw;
+  max-width: none;
+  height: 92dvh;
+  max-height: none;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 14px;
+}
+#dlg:has(.grading) > header {
+  height: 62px;
+  overflow: auto;
+}
+#dlg:has(.grading) #dlgbody {
+  height: calc(100% - 62px);
+  padding: 0;
+  max-height: none;
+}
+#dlg #workspace-form.grading {
+  display: grid;
+  grid-template-columns: minmax(0, 20fr) minmax(0, 55fr) minmax(280px, 25fr);
+  gap: 1px;
+  background: var(--divider);
+  height: 100%;
+  margin: 0;
+}
+#dlg .grading > * {
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  overflow: auto;
+}
+#dlg .grade-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+}
+#dlg .grade-queue button {
+  text-align: left;
+  white-space: normal;
+  padding: 12px;
+  overflow-wrap: anywhere;
+  height: auto;
+  border: 0;
+}
+#dlg .grade-queue [aria-current] {
+  background: rgb(197 38 32 / 13%);
+  color: var(--red-ink);
+}
+#dlg #workspace-form.grading.collapsed {
+  grid-template-columns: minmax(0, 1fr) max(280px, 25%);
+}
+#dlg .collapsed .grade-queue {
+  display: none;
+}
+#dlg .grading-screen {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: #151515;
+  color: #eee;
+  font-variant-numeric: tabular-nums;
+}
+#dlg .grade-bar,
+#dlg .grade-actions {
+  display: flex;
+  gap: 8px;
+  padding: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+#dlg .grading-screen button {
+  background-color: #282828;
+  border: 1px solid #555;
+  color: #eee;
+}
+#dlg .grading-screen #review-preview {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  overflow: auto;
+}
+#dlg .grading-screen #review-preview .delivery-preview {
+  width: 100%;
+  height: 100%;
+  min-height: 55%;
+  max-height: none;
+  flex: 1;
+  object-fit: contain;
+}
+#dlg .grading-screen .review-choices {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow: auto;
+  padding: 12px;
+  gap: 8px;
+}
+#dlg .grading-screen .review-choices button {
+  height: 66px;
+  flex: 0 0 116px;
+  background-size: cover;
+  background-position: center;
+  font-size: 12px;
+}
+#dlg .grade-pane {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: 12px;
+}
+#dlg .grade-fields,
+#dlg .grade-info {
+  overflow: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-height: 0;
+  padding: 10px 2px;
+}
+#dlg .grade-info {
+  white-space: pre-wrap;
+}
+#dlg .grade-actions {
+  border-top: 1px solid var(--divider);
+  justify-content: space-between;
+  padding-inline: 0;
+}
+#dlg .grade-pane .field {
+  margin: 14px 0;
+}
+#dlg .grade-pane textarea {
+  min-height: 128px;
+}
+@media (max-width: 850px) {
+  #dlg #workspace-form.grading,
+  #dlg #workspace-form.grading.collapsed {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  #dlg .grading > * {
+    flex: none;
+  }
+  #dlg .grade-queue {
+    max-height: 120px;
+  }
+  #dlg .grading-screen {
+    height: 50dvh;
+  }
+  #dlg .grade-pane {
+    min-height: 510px;
+  }
+}
+
+#dlg .grade-bar .queue-toggle {
+  font: inherit;
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 6px 10px;
+}
+#dlg .grading-screen #review-preview .row {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 12px;
+  border: 0;
+  font-size: 12px;
+}
+#dlg .grading-screen #review-preview .row :is(small, strong) {
+  color: #c3c3c1;
+}
+#dlg .grading-screen #review-preview > .actions {
+  padding: 0 12px;
+}
+#dlg .grade-pane .ia-tabs .selected {
+  background: var(--red-wash);
+  color: var(--red-ink);
+}
+
+.campus-workspace #main dialog.admin-viewer {
+  width: min(94vw, 1440px);
+  max-width: 94vw;
+  background: #161311;
+  padding: 12px;
+}
+.admin-viewer .grade-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.admin-viewer :is(img, video) {
+  display: block;
+  width: 100%;
+  height: 70dvh;
+  object-fit: contain;
+}
+.admin-viewer .fill :is(img, video) {
+  object-fit: cover;
+}

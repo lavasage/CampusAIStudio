@@ -1,0 +1,221 @@
+.app-frame:has(#role-login) {
+  --paper: #f7f6f3;
+  --dot: rgb(142 106 74 / 34%);
+  --shade: rgb(142 106 74 / 12%);
+}
+html[data-theme='dark'] .app-frame:has(#role-login) {
+  --paper: #161311;
+  --dot: rgb(202 162 112 / 35%);
+  --shade: rgb(0 0 0 / 58%);
+}
+.app-frame:not(.has-bg-image):has(#role-login) {
+  background:
+    radial-gradient(ellipse at 36% 44%, transparent 10%, var(--shade) 100%),
+    radial-gradient(circle, var(--dot) 0.8px, transparent 1px) 0 0/9px 9px,
+    var(--paper);
+}
+.app-frame:has(#role-login) .app-bar {
+  border: 0;
+}
+.app-frame:has(#role-login) .theme-button {
+  border-radius: 50%;
+}
+.app-frame .login-stage:has(#role-login) {
+  grid-template-columns: minmax(0, 432px);
+  padding-block: 24px 6vh;
+}
+.app-frame .login-stage:has(.cinema) {
+  grid-template-columns: minmax(0, 1fr) minmax(400px, 432px);
+  gap: 5vw;
+}
+#role-login {
+  width: 100%;
+  border-radius: 19px;
+  padding: 30px;
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  backdrop-filter: blur(22px) saturate(112%);
+  box-shadow:
+    inset 0 1px rgb(255 255 255 / 22%),
+    0 24px 64px rgb(32 27 23 / 12%);
+}
+#role-login .role-grid {
+  grid-template-columns: 1fr 2.5fr 1fr 1.3fr;
+  gap: 2px;
+  padding: 3px;
+  background: color-mix(in srgb, #858d90 13%, transparent);
+  border-radius: 10px;
+  margin-bottom: 16px;
+}
+#role-login .role-tile {
+  background: transparent;
+  justify-content: center;
+  min-height: 36px;
+  padding: 2px;
+  border: 0;
+  color: var(--ink);
+  box-shadow: none;
+}
+#role-login .role-tile strong {
+  font-size: 13px;
+  white-space: nowrap;
+  font-weight: 550;
+}
+#role-login .role-tile[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: 0 1px 5px #201b171a;
+}
+#role-login .login-method-tabs {
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  display: flex;
+  padding: 0;
+  gap: 20px;
+}
+#role-login .login-method-tabs button {
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  padding-inline: 0;
+}
+#role-login .login-method-tabs .on {
+  border-bottom: 2px solid #c52620;
+}
+.cinema {
+  min-width: 0;
+  position: relative;
+}
+.reel {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: #161311;
+  padding: 22px 12px;
+  user-select: none;
+}
+.cinema:before,
+.cinema:after {
+  content: '';
+  position: absolute;
+  inset: 6px 10px auto;
+  height: 9px;
+  background: repeating-linear-gradient(90deg, var(--paper) 0 7px, transparent 7px 16px);
+  pointer-events: none;
+}
+.cinema:after {
+  top: auto;
+  bottom: 6px;
+}
+.reel button {
+  flex: 0 0 88%;
+  position: relative;
+  aspect-ratio: 16/9;
+  background: #201b17;
+  cursor: grab;
+  border: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.reel button:only-child {
+  flex-basis: 100%;
+}
+.reel button :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.reel button span {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 44px 15px 12px;
+  background: linear-gradient(transparent, #000b);
+  color: white;
+  font-size: 12px;
+  text-align: left;
+}
+.reel-controls {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+}
+.cinema button:not(.reel button) {
+  border: 0;
+  width: 40px;
+  height: 40px;
+  background: none;
+  font-size: 25px;
+  color: inherit;
+}
+.screening {
+  margin: auto;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  background: #000d;
+  color: white;
+  border: 0;
+  padding: 0;
+}
+.screening[open] {
+  display: grid;
+  place-items: center;
+}
+.screening figure {
+  margin: 0;
+  max-width: 92vw;
+}
+.screening :is(img, video) {
+  display: block;
+  max-width: 92vw;
+  max-height: 79dvh;
+  margin: auto;
+}
+.screening figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.screen-close {
+  position: absolute;
+  right: 2vw;
+  top: 2vh;
+}
+@media (max-width: 900px) {
+  .app-frame .login-stage:has(.cinema) {
+    grid-template-columns: minmax(0, 432px);
+    gap: 24px;
+  }
+  .cinema {
+    order: 2;
+    margin-bottom: 44px;
+  }
+  #role-login {
+    padding: 20px;
+  }
+}
+@media (max-width: 420px) {
+  #role-login .role-tile strong {
+    font-size: clamp(10px, 3vw, 12px);
+  }
+  #role-login {
+    padding: 16px;
+  }
+}
+
+.app-frame:has(#role-login) .theme-button {
+  font-size: 0;
+  gap: 0;
+  justify-content: center;
+  padding: 0;
+  width: 40px;
+  height: 40px;
+}

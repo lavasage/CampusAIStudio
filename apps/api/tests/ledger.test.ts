@@ -94,6 +94,12 @@ describe('PostgreSQL education, governance and audit routes', () => {
       reason: string;
     };
     const all: Entry[] = await json(request(s.admin, '/ledger'));
+    for (const date of ['from=2099-01-01T00:00:00.000Z', 'until=1999-01-01T00:00:00.000Z']) {
+      expect(await json(request(s.admin, '/ledger?' + date))).toEqual([]);
+      const csv = await request(s.admin, '/ledger/export.csv?' + date);
+      expect(csv.status).toBe(200);
+      expect((await csv.text()).trim().split('\r\n')).toHaveLength(1);
+    }
     expect(all.filter((row) => row.actorAccount === 'ADM01')).toHaveLength(2);
     const personal: Entry[] = await json(request(student, '/ledger'));
     expect(personal.length).toBeGreaterThan(0);

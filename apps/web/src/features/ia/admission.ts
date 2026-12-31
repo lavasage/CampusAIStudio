@@ -19,7 +19,7 @@ export async function withAdmission(
       data.items.map(async (space) => {
         if (user.role !== 'TEACHER' || !space.canManage) return space;
         const admission = await fetchSpaceAdmission(space.id, signal).catch(() => undefined);
-        return { ...space, ...pending(admission?.requests) };
+        return { ...space, admissionRoster: admission?.roster, ...pending(admission?.requests) };
       }),
     ),
   ]);

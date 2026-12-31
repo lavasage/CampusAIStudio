@@ -38,6 +38,8 @@ test('single-school registration and pending invitation survive a roster check a
     : 'r1-' + suffix + '@campus.test';
   const teacher = await browser.newPage({ baseURL, viewport: { width: 1440, height: 900 } }),
     student = page;
+  teacher.setDefaultTimeout(15000);
+  student.setDefaultTimeout(15000);
   const errors: string[] = [];
   for (const p of [teacher, student]) p.on('pageerror', (e) => errors.push(e.name));
   const course = 'Intro ' + suffix,
@@ -57,6 +59,10 @@ test('single-school registration and pending invitation survive a roster check a
     );
     await save(teacher);
     const { id } = await (await created).json();
+    await expect(teacher.locator('#main')).toHaveAttribute('data-page', 'detail');
+    await teacher.locator('.ia-tabs [data-v^="members|"]').click({ timeout: 8000 });
+    await teacher.locator('#invite-open').click({ timeout: 8000 });
+    await expect(teacher.locator('dialog.invite-drawer')).toBeVisible();
     const panel = teacher.locator('#space-admission-host');
     await panel.locator('form select').first().selectOption('ROSTER');
     const issued = teacher.waitForResponse(
@@ -67,8 +73,13 @@ test('single-school registration and pending invitation survive a roster check a
     expect(code).toMatch(/^[0-9a-f]{32}$/);
     await expect(panel.locator('.invite-code-box').first()).toHaveText(code);
     await expect(panel.locator('.invite-qr-box svg').first()).toBeVisible();
-    await act(teacher, 'nav', 'members');
-    await teacher.locator('#spacePick').selectOption(id);
+    await panel.getByRole('button', { name: '放大投影展示' }).click();
+    await expect(panel.locator('.qr-projection svg')).toBeVisible();
+    await teacher.keyboard.press('Escape');
+    await expect(panel.locator('.qr-projection[open]')).toHaveCount(0);
+    await expect(panel.locator('.invite-drawer')).toBeVisible();
+    await panel.getByRole('button', { name: '关闭邀请' }).click();
+    await expect(teacher.locator('#spacePick')).toHaveValue(id);
     await act(teacher, 'import');
     await teacher.locator('#csv').fill('studentNumber,name\n' + num + ',' + name);
     await save(teacher);
@@ -154,7 +165,7 @@ test('single-school registration and pending invitation survive a roster check a
     await reading.promise;
     try {
       await expect(teacher.locator('#toast')).not.toHaveText(c.memberRemoved);
-      await expect(teacher.locator('dialog')).toBeVisible();
+      await expect(teacher.locator('dialog[open]')).toBeVisible();
     } finally {
       gate.resolve();
     }

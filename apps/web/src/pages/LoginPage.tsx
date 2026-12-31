@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { COPY, formatCopy, type SessionUser } from '@campus-ai/shared';
 import { Icon } from '../components/Icon.js';
+import { Cinema } from '../features/login/Cinema.js';
 import { RolePicker, type CampusRole } from '../components/RolePicker.js';
 import { detectContactChannel, type SingleSchoolLoginRequest } from '../adapters/auth-contracts.js';
 import { errorText } from '../adapters/http.js';
@@ -101,6 +102,8 @@ export function LoginPage({
   function selectRole(next: CampusRole) {
     if (mode !== 'login' && mode !== 'sms-login') switchMode('login');
     if (next === role) return;
+    setAuthError('');
+    setCode('');
     setRole(next);
     setValues({ account: '', password: '' });
     setShowPassword(false);
@@ -258,7 +261,7 @@ export function LoginPage({
 
   return (
     <>
-      <RolePicker role={role} disabled={busy} onSelect={selectRole} />
+      <Cinema />
       <section className="login-panel" id="role-login" aria-labelledby="login-title">
         {pendingInvite && (
           <p className="login-notice" role="status">
@@ -266,21 +269,17 @@ export function LoginPage({
           </p>
         )}
         <div className="panel-heading" aria-live="polite" aria-atomic="true">
-          <span className="role-emblem">
-            <Icon name={isSignInMode ? role : 'STUDENT'} />
-          </span>
           <h2 id="login-title">
             {mode === 'register'
               ? COPY.login.registerTitle
               : mode === 'reset'
                 ? COPY.login.resetTitle
-                : mode === 'sms-login'
-                  ? COPY.login.smsLoginTitle
-                  : formatCopy(COPY.login.title, { role: roleName })}
+                : COPY.screening.login}
           </h2>
           {mode === 'reset' && <p className="login-intro">{COPY.login.resetIntro}</p>}
         </div>
 
+        {isSignInMode && <RolePicker role={role} disabled={busy} onSelect={selectRole} />}
         {isSignInMode && smsLoginEnabled && (
           <div className="login-method-tabs" role="tablist" aria-label={COPY.login.submit}>
             <button

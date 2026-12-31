@@ -1,3 +1,4 @@
+import { installRequestPolicy } from './request-policy.js';
 import type { PrismaClient } from '@prisma/client';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -23,6 +24,7 @@ import {
 } from '../../adapters/storage/download.js';
 import { isMissingFile } from '../../adapters/storage/local.js';
 import { appendAudit } from '../observability-audit/audit.js';
+import { registerShowcase } from '../showcase/routes.js';
 import { registerLedgerRoutes } from './ledger-routes.js';
 import { registerMetrics } from '../ops/metrics.js';
 import { registerOpsRoutes } from '../ops/routes.js';
@@ -66,32 +68,7 @@ export async function registerRoutes(
     const actor = await requireSession(db, request.headers.cookie);
     return { actor, policy: policyFor(actor.role) };
   };
-  app.addHook('onRequest', async (req, reply) => {
-    reply.header('cache-control', 'private, no-store');
-    if (
-      /^\/api\/v1\/(ops\/)?auth\//.test(req.url) &&
-      (req.headers['x-tenant-id'] !== undefined ||
-        req.headers['x-tenant-code'] !== undefined ||
-        Object.keys(req.query as object).some((key) => /^tenant(id|code)$/i.test(key)))
-    ) {
-      throw new ApiError(400, 'INVALID_REQUEST');
-    }
-  });
-  app.setErrorHandler((error, request, reply) => {
-    if (error instanceof ApiError) return reply.code(error.status).send({ code: error.code });
-    if (
-      error instanceof Error &&
-      'statusCode' in error &&
-      typeof error.statusCode === 'number' &&
-      error.statusCode >= 400 &&
-      error.statusCode < 500
-    )
-      return reply.code(error.statusCode).send({ code: 'INVALID_REQUEST' });
-    if (/^\/api\/v1\/(ops\/)?auth\//.test(request.url))
-      request.log.error('Authentication operation failed');
-    else request.log.error({ err: error }, 'request failed');
-    return reply.code(500).send({ code: 'INTERNAL_ERROR' });
-  });
+  installRequestPolicy(instance);
   await registerCallback(instance, db, callback);
   await registerAccountRoutes(instance, db);
   const fixture = !configuredTenant();
@@ -194,6 +171,7 @@ export async function registerRoutes(
     },
   );
   const downloads = downloadBudget(patrolEnv);
+  registerShowcase(instance, db, storage, downloads);
   app.get(
     '/api/v1/assets/:assetId/content',
     {

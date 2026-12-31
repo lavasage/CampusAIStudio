@@ -130,11 +130,22 @@ html[data-theme] .campus-workspace .personal > div {
     min-height: 36px;
   }
   html[data-theme] .campus-workspace #main:not([data-page='studio']) {
-    max-width: 1560px;
+    max-width: 1440px;
     margin-inline: auto;
     width: 100%;
     padding: 24px;
   }
+}
+@media (min-width: 1680px) {
+  html[data-theme] .campus-workspace #main:not([data-page='studio']) {
+    max-width: 1560px;
+  }
+}
+.campus-workspace #main .asgn-card.selected {
+  outline: 2px solid #c52620;
+  outline-offset: -2px;
+  background: var(--red-wash);
+  scroll-margin: 16px;
 }
 .ia-home {
   display: grid;
@@ -207,7 +218,7 @@ html[data-theme] .campus-workspace .personal > div {
 }
 .ia-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 420px));
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: 16px;
 }
 .campus-workspace .ia-space {

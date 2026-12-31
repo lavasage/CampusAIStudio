@@ -1,5 +1,4 @@
 import { COPY, type Role } from '@campus-ai/shared';
-import { Icon } from './Icon.js';
 
 const campusRoles = ['STUDENT', 'TEACHER', 'TA', 'SCHOOL_ADMIN'] as const satisfies readonly Role[];
 
@@ -13,8 +12,7 @@ type RolePickerProps = {
 
 export function RolePicker({ role, disabled, onSelect }: RolePickerProps) {
   return (
-    <section className="role-picker" aria-labelledby="roles-title">
-      <h1 id="roles-title">{COPY.login.chooseRole}</h1>
+    <section className="role-picker" aria-label={COPY.login.chooseRole}>
       <div className="role-grid">
         {campusRoles.map((option) => (
           <button
@@ -24,16 +22,16 @@ export function RolePicker({ role, disabled, onSelect }: RolePickerProps) {
             disabled={disabled}
             aria-pressed={role === option}
             aria-controls="role-login"
-            aria-labelledby={`name-${option}`}
+            aria-label={COPY.roles[option]}
             onClick={() => onSelect(option)}
           >
-            <Icon name={option} />
-            <strong id={`name-${option}`}>{COPY.roles[option]}</strong>
-            {role === option && (
-              <span className="selected-mark">
-                <Icon name="check" />
-              </span>
-            )}
+            <strong id={`name-${option}`}>
+              {option === 'TEACHER'
+                ? COPY.screening.teacher
+                : option === 'SCHOOL_ADMIN'
+                  ? COPY.screening.admin
+                  : COPY.roles[option]}
+            </strong>
           </button>
         ))}
       </div>

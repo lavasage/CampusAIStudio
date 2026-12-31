@@ -3,6 +3,22 @@ import type { SessionUser } from '@campus-ai/shared';
 import type { Space } from '../../adapters/campus-data.js';
 import { menuLabels, type Page } from '../../adapters/prototype-views.js';
 
+import { restoreSession } from '../../session.js';
+import { RequestError } from '../../adapters/http.js';
+export async function verifySession(user: SessionUser, signal: AbortSignal) {
+  const session = await restoreSession(signal);
+  if (signal.aborted || session.phase === 'unavailable')
+    throw new RequestError(503, 'REQUEST_FAILED');
+  if (
+    session.phase === 'authenticated' &&
+    session.user.userId === user.userId &&
+    session.user.tenantId === user.tenantId &&
+    session.user.role === user.role
+  )
+    return;
+  location.reload();
+  throw new RequestError(401, 'SESSION_REQUIRED');
+}
 export function recent(user: SessionUser, spaces: Space[], visit?: string) {
   const key = 'cas:recent:' + user.tenantId + ':' + user.userId;
   const defaults = spaces
@@ -17,10 +33,13 @@ export function recent(user: SessionUser, spaces: Space[], visit?: string) {
   } catch {
     ids = defaults;
   }
-  const list = [...new Set([...(visit ? [visit] : []), ...ids, ...defaults])].slice(
-    0,
-    Math.max(3, Math.min(5, ids.length + (visit ? 1 : 0))),
-  );
+  const list = [
+    ...new Set([
+      ...(visit && spaces.some((s) => s.id === visit) ? [visit] : []),
+      ...ids,
+      ...defaults,
+    ]),
+  ].slice(0, Math.max(3, Math.min(5, ids.length + (visit ? 1 : 0))));
   if (visit)
     try {
       localStorage.setItem(key, JSON.stringify(list));

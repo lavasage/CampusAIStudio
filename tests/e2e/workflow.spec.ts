@@ -261,6 +261,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await teacher.screenshot({ path: info.outputPath('teacher-submitted-version.png') });
     await act(teacher, 'close');
     await act(teacher, 'nav', 'reviews');
+    await teacher.getByLabel(copy.screening.spaces, { exact: true }).selectOption(space);
     const thumbnail = teacher
       .locator('.review-card')
       .filter({ hasText: assignment })
@@ -273,11 +274,27 @@ test('teacher to budget to mobile generation and protected review, then archive'
       await thumbnail.evaluate((el: HTMLImageElement) => el.decode().then(() => el.naturalWidth)),
     ).toBeGreaterThan(0);
     await teacher.screenshot({ path: info.outputPath('review-wall.png') });
+    const publish = thumbnail.locator('xpath=ancestor::article').locator('[data-publish]');
+    await publish.click();
+    await expect(publish).toHaveText(copy.screening.withdraw);
+    const visitor = await browser.newPage({ baseURL });
+    try {
+      await visitor.goto('/');
+      await visitor.locator('.reel button').first().click();
+      await expect(visitor.locator('.screening video')).toBeVisible();
+      await visitor.keyboard.press('Escape');
+      await expect(visitor.locator('.screening')).toHaveCount(0);
+    } finally {
+      await visitor.close();
+    }
     await teacher
       .locator('.review-card')
       .filter({ hasText: assignment })
       .locator('[data-a=work]')
       .click();
+    await expect(teacher.locator('.grade-bar [data-publish]')).toHaveText(copy.screening.withdraw);
+    await teacher.locator('.grade-bar [data-publish]').click();
+    await expect(publish).toHaveText(copy.screening.publish);
     await teacher.locator('#score').fill('93');
     await teacher.locator('#comment').fill('Light and shadow');
     await teacher.locator('#recommend').check();
@@ -318,7 +335,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await expect(teacher.locator('#comment')).toHaveValue('Light and shadow');
     await expect(teacher.locator('#recommend')).toBeChecked();
     await teacher.screenshot({ path: info.outputPath('review-preview.png') });
-    await confirm(teacher);
+    await teacher.locator('dialog').getByRole('button', { name: '保存并下一份' }).click();
     await expect(teacher.locator('.review-card').filter({ hasText: assignment })).toContainText(
       '93',
     );
@@ -658,6 +675,8 @@ test('TA registers a reserve request and the funded project exposes its shared b
   await act(page, 'nav', 'members');
   await page.locator('#spacePick').selectOption(project!);
   await expect(page.locator('[data-a=editCap],[data-a=import],[data-a=approve]')).toHaveCount(0);
+  await page.locator('.ia-tabs [data-v^="resources|"]').click();
+  await page.locator('.resource-tabs [data-v^="supplements|"]').click();
   await act(page, 'memo');
   await page.locator('#points').fill('300');
   await page.locator('#why').fill(evidence);
@@ -678,7 +697,7 @@ test('TA registers a reserve request and the funded project exposes its shared b
   await page.locator('#points').fill('150');
   await page.locator('#why').fill('First project session');
   await confirm(page);
-  await expect(page.locator('dialog')).not.toBeVisible();
+  await expect(page.locator('dialog:visible')).toHaveCount(0);
   await expect(page.locator('.member-avail')).toContainText('150');
   await leave();
   await signIn(page, 'STUDENT');
