@@ -1,13 +1,23 @@
 /* Keep jumps independent of editor state. A draft recovery notice always takes priority. */
 .campus-workspace #main[data-page='studio'] {
+  scroll-padding-top: 12px;
+  padding-block: 16px 32px;
+}
+html[data-theme='dark'] .campus-workspace #main[data-page='studio'] {
   --focus: #edc69c;
   --divider: color-mix(in srgb, var(--bfa-silver) 30%, var(--surface));
   --gold: #d3ab82;
   --line: var(--divider);
   --red-ink: #ff938d;
   --stage: #141210;
-  scroll-padding-top: 12px;
-  padding-block: 16px 32px;
+}
+html[data-theme='light'] .campus-workspace #main[data-page='studio'] {
+  --focus: #8e6a4a;
+  --divider: color-mix(in srgb, var(--bfa-silver) 25%, var(--surface));
+  --gold: #8e6a4a;
+  --line: var(--divider);
+  --red-ink: #b01f19;
+  --stage: #f6f4f0;
 }
 .campus-workspace #main[data-page='studio'] .pagetitle {
   margin-bottom: 6px;
@@ -70,13 +80,21 @@
 #main[data-page='studio'] .media-strip {
   min-height: 48px;
 }
-#main[data-page='studio'] .graph-panel .canvas-board {
+html[data-theme='dark'] #main[data-page='studio'] .graph-panel .canvas-board {
   background-image: radial-gradient(#504840 0.8px, transparent 1px);
   height: clamp(262px, 34vh, 430px);
 }
-#main[data-page='studio'] .flow-tile {
+html[data-theme='light'] #main[data-page='studio'] .graph-panel .canvas-board {
+  background-image: radial-gradient(#c6b7a6 1px, transparent 1px);
+  height: clamp(262px, 34vh, 430px);
+}
+html[data-theme='dark'] #main[data-page='studio'] .flow-tile {
   background: var(--elev);
   border-color: #645649;
+}
+html[data-theme='light'] #main[data-page='studio'] .flow-tile {
+  background: #ffffff;
+  border-color: #d7cfc5;
 }
 #main[data-page='studio'] .flow-tile span {
   font-size: 13px;
