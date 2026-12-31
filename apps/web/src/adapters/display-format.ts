@@ -64,6 +64,11 @@ export function ledgerRows(
   eventLabel: (code: string) => string,
 ) {
   const resolveActor = actorDirectory(data);
+  function ledgerActor(row: CampusData['ledger'][number]) {
+    const label = resolveActor(row.actorId, nameOf(row.actorId, ''));
+    const account = row.actorId && publicText(row.actorAccount ?? '');
+    return account && !label.split(' · ').includes(account) ? `${label} · ${account}` : label;
+  }
   return data.ledger.map((l) => ({
     ...l,
     seq: displayNote(l.id).replace(/^#/, ''),
@@ -73,7 +78,7 @@ export function ledgerRows(
     task: l.taskId,
     actor: l.actorId,
     event: eventLabel(l.eventType),
-    actorLabel: resolveActor(l.actorId, nameOf(l.actorId, '')),
+    actorLabel: ledgerActor(l),
     note: displayNote(
       copyLabel(ledgerReasons.get(l.eventType) ?? {}, l.reason, l.reason) ||
         eventLabel(l.eventType),

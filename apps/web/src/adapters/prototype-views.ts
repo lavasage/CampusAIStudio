@@ -303,7 +303,6 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           [
             l.task,
             l.actorLabel,
-            l.actorAccount,
             l.event,
             l.eventType,
             l.note,

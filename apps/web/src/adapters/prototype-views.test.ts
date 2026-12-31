@@ -283,7 +283,12 @@ function ledgerEntry(eventType: string, index: number) {
 }
 
 it('filters by authorized ledger accounts without an account directory and preserves row order', () => {
-  const viewer = { ...admin, userId: 'school-admin', account: 'ADM01', displayName: 'Morgan' };
+  const viewer = {
+    ...admin,
+    userId: 'school-admin',
+    account: 'ADM01',
+    displayName: '\u8bd5\u70b9\u6821\u7ba1\u7406\u5458',
+  };
   const actor = { actorId: viewer.userId, actorAccount: viewer.account };
   const ledger = [
     { ...ledgerEntry('COURSE_GRANT', 2), ...actor },
@@ -301,15 +306,18 @@ it('filters by authorized ledger accounts without an account directory and prese
     expect(results).toBeDefined();
     return Array.from(results.matchAll(/<strong>#(\d+)<\/strong>/g), (match) => match[1]);
   };
-  for (const q of ['ADM01', 'adm01', viewer.displayName]) expect(ids(q)).toEqual(['3', '2']);
+  const queries = ['ADM01', 'adm01', viewer.displayName, `${viewer.displayName} · ADM01`];
+  const withoutDot = `${viewer.displayName} ADM01`;
+  for (const q of queries) expect(ids(q)).toEqual(['3', '2']);
+  expect(ids(withoutDot)).toEqual([]);
   expect(ids('T001')).toEqual(['1']);
   expect(ids('', true)).toEqual(['3', '2', '1']);
-  for (const q of ['ADM01', 'adm01', 'T001', viewer.displayName, 'Chen'])
-    expect(ids(q, true)).toEqual([]);
+  for (const q of [...queries, withoutDot, 'T001', 'Chen']) expect(ids(q, true)).toEqual([]);
   ui.filterSpace = space.id;
   ui.filterActor = viewer.userId;
   ui.filterEvent = 'COURSE_GRANT';
-  expect(ids('ADM01')).toEqual(['3']);
+  for (const q of queries) expect(ids(q)).toEqual(['3']);
+  expect(ids(withoutDot)).toEqual([]);
   expect(ids('T001')).toEqual([]);
 });
 
