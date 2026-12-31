@@ -26,7 +26,13 @@ export function reviewPanes(
     r = w && records.find((r) => r.id === w.task);
   const files =
     r?.nodes.flatMap((n) => n.assets.map((asset) => ({ asset, model: n.modelId }))) ?? [];
-  const wall = v.workTable(list.slice().reverse());
+  // workTable reverses its input, so displayed cards follow the picker order.
+  let index = 0;
+  const wall = v
+    .workTable(list.slice().reverse())
+    .replace(/<article class="review-card">/g, (tag) =>
+      list[index++] === w ? '<article class="review-card" aria-current="true">' : tag,
+    );
   const preview = files.at(-1)?.asset;
   const details = w
     ? card(
@@ -35,7 +41,10 @@ export function reviewPanes(
           c.assignment,
           sel(
             'reviewPick',
-            list.map((item) => [item.id, item.title + ' · ' + nameOf(item.student)]),
+            list.map((item) => [
+              item.id,
+              [item.title, nameOf(item.student), shortOrder(item.task ?? item.id)].join(' · '),
+            ]),
             w.id,
           ),
         ) +

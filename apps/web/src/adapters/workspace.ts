@@ -86,7 +86,7 @@ import { restoreBoard } from '../state/studioBoardMachine.js';
 import { studioDrafts, teachingSnapshots } from './studio-board.js';
 import { filterThumbnail } from './display-format.js';
 import * as reviews from '../state/reviewModalMachine.js';
-import { restoreStudioFocus } from '../features/studio/studioFocus.js';
+import { restoreWorkspaceFocus } from '../features/studio/studioFocus.js';
 import { canvasControls } from './canvas.js';
 import {
   initialUI,
@@ -2470,7 +2470,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         return;
       }
       void dispatch(() => action(el.dataset.a!, el.dataset.v ?? '')).then(() =>
-        restoreStudioFocus(main, el),
+        restoreWorkspaceFocus(main, el),
       );
     },
     { signal },
@@ -2642,7 +2642,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             return;
         }
         render(true);
-      }).then(() => restoreStudioFocus(main, el));
+      }).then(() => restoreWorkspaceFocus(main, el));
     },
     { signal },
   );

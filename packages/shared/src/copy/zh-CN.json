@@ -1093,7 +1093,7 @@
       "invitationsTitle": "邀请码与定向邀请",
       "invitationsEmpty": "当前空间尚未生成邀请。",
       "courseCreateTitle": "发布 / 重新生成课程邀请",
-      "courseCreateHint": "32 位邀请码与二维码仅本地生成。",
+      "courseCreateHint": "系统生成 32 位邀请码，二维码在本机生成。",
       "projectCreateTitle": "发起项目站内定向邀请",
       "projectCreateHint": "项目身份和说明不改变权限。",
       "modeLabel": "准入模式",

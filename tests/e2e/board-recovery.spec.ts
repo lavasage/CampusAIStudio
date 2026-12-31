@@ -572,16 +572,28 @@ test('manual save in flight queues logout and persists subsequent typing', async
 test('Chromium renderer crash recovers pending changes in the same tab', async ({ page: p, f }) => {
   await open(p, f);
   const session = await p.context().newCDPSession(p);
-  const crash = p.waitForEvent('crash');
   // Keep the old renderer offline for this document, even if Windows
   // schedules the renderer crash after the debounce interval.
   await session.send('Network.enable');
   await session.send('Network.setBlockedURLs', { urls: ['*' + f.path] });
   await prompt(p).fill('renderer recovery');
-  void session.send('Page.crash').catch(() => {
-    /* Renderer is gone. */
-  });
-  await crash;
+  const started = Date.now();
+  const crash = p.waitForEvent('crash', { timeout: 7500 });
+  function trigger(attempt: number) {
+    console.log('Page.crash sent', attempt, Date.now() - started, 'ms');
+    void session.send('Page.crash').then(
+      (response) => console.log('Page.crash response', attempt, response),
+      (error) => console.log('Page.crash exception', attempt, error),
+    );
+  }
+  trigger(1);
+  const retries = [2, 3].map((n) => setTimeout(() => trigger(n), (n - 1) * 2500));
+  try {
+    await crash;
+    console.log('Page.crash event', Date.now() - started, 'ms');
+  } finally {
+    retries.forEach(clearTimeout);
+  }
   const prior = await read(p, f.path);
   expect(prior).toMatchObject({ version: 1, content: { draft: 'original' } });
   // Playwright permanently marks this Page as crashed. Re-enter through the

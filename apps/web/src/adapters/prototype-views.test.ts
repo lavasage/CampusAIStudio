@@ -797,3 +797,23 @@ it('keeps preview and feedback together when switching or filtering submissions'
   expect(render('REVIEWED')).toContain('data-v="work"');
   expect(render('REVIEWED')).toContain('delivery-preview');
 });
+
+it('distinguishes repeat submissions and marks only the current review card', () => {
+  const second = { ...space.submissions[0]!, id: 'second', workflowRunId: 'later-draft' };
+  const items = [{ ...space, submissions: [...space.submissions, second] }];
+  for (const reviewPick of ['work', 'second']) {
+    const html = presentation(
+      teacher,
+      { ...state('reviews'), reviewPick },
+      { ...data, items },
+    ).page();
+    const picker = html.split('id="reviewPick"')[1]!.split('</select>')[0]!;
+    expect(picker).toContain('Lighting · Alex · #ered');
+    expect(picker).toContain('Lighting · Alex · #raft');
+    const cards = html.match(/<article class="review-card"[^>]*>[\s\S]*?<\/article>/g) ?? [];
+    expect(cards).toHaveLength(2);
+    const current = cards.filter((card) => card.includes('aria-current="true"'));
+    expect(current).toHaveLength(1);
+    expect(current[0]).toContain('data-v="' + reviewPick + '"');
+  }
+});

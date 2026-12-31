@@ -1,6 +1,21 @@
 // The workspace replaces the editor DOM on discrete changes. Never steal
 // focus from draft recovery, a mode conflict, or an explicitly selected shot.
-export function restoreStudioFocus(main: HTMLElement, previous: HTMLElement) {
+export function restoreWorkspaceFocus(main: HTMLElement, previous: HTMLElement) {
+  if (main.dataset.page === 'reviews') {
+    const active = document.activeElement;
+    if (
+      main.isConnected &&
+      previous.id === 'reviewPick' &&
+      (active === document.body || !active?.isConnected) &&
+      !document.querySelector('dialog[open]')
+    )
+      main.querySelector<HTMLSelectElement>('#reviewPick')?.focus({ preventScroll: true });
+    return;
+  }
+  restoreStudioFocus(main, previous);
+}
+
+function restoreStudioFocus(main: HTMLElement, previous: HTMLElement) {
   if (
     !main.isConnected ||
     main.dataset.page !== 'studio' ||
