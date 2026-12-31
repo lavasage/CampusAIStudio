@@ -139,17 +139,30 @@ html[data-theme] .campus-workspace #main[data-page='studio'] .model-card:disable
 #main[data-page='studio'] .model-tabs button {
   min-height: 30px;
 }
-html[data-theme]
+html[data-theme='dark']
   .campus-workspace
   #main[data-page='studio']
   :is(.model-tabs, .shot-tabs, .format-tabs, .studio-toolbar > [role='group'])
   button.on,
-html[data-theme]
+html[data-theme='dark']
   .campus-workspace
   #main[data-page='studio']
   :is(.model-card.on, .flow-tile[aria-pressed='true']) {
   color: #fff;
   background: #392c21;
+  border-color: var(--gold);
+}
+html[data-theme='light']
+  .campus-workspace
+  #main[data-page='studio']
+  :is(.model-tabs, .shot-tabs, .format-tabs, .studio-toolbar > [role='group'])
+  button.on,
+html[data-theme='light']
+  .campus-workspace
+  #main[data-page='studio']
+  :is(.model-card.on, .flow-tile[aria-pressed='true']) {
+  color: #201b17;
+  background: #f5ede2;
   border-color: var(--gold);
 }
 #main[data-page='studio'] .inspector-body {

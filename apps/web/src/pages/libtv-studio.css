@@ -453,6 +453,13 @@ html[data-theme='light'] .campus-workspace #main .monitor-frame {
   background-color: #ece7df;
   color: var(--secondary);
 }
+html[data-theme='light'] .campus-workspace #main .monitor-frame .blank-message strong {
+  color: #201b17;
+}
+html[data-theme='light'] .campus-workspace #main .monitor-frame .blank-message small,
+html[data-theme='light'] .campus-workspace #main .monitor-frame .blank-message .ico {
+  color: #6f6962;
+}
 html[data-theme='dark']
   .campus-workspace
   #main[data-page='studio']
