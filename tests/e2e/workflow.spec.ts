@@ -106,12 +106,19 @@ test('teacher to budget to mobile generation and protected review, then archive'
       .locator('[data-a=launch]')
       .click();
     await expect(student.locator('.studio-toolbar [data-a=studioMod]')).toHaveCount(5);
-    await expect(student.locator('.bar-top')).toHaveCSS('background-color', 'rgb(23, 19, 16)');
+    await expect(student.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(student.locator('.bar-top')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await act(student, 'theme');
+    await expect(student.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(student.locator('.bar-top')).toHaveCSS('background-color', 'rgb(28, 24, 21)');
     expect((await student.locator('.bar-top').boundingBox())!.height).toBeLessThan(105);
     await student.screenshot({ path: info.outputPath('studio-header-390.png') });
     await student.setViewportSize({ width: 1440, height: 900 });
     await expect(student.locator('.monitor header')).toBeInViewport();
-    await expect(student.locator('.bar-nav')).toHaveCSS('background-color', 'rgb(23, 19, 16)');
+    await expect(student.locator('.bar-nav')).toHaveCSS('background-color', 'rgb(28, 24, 21)');
+    await act(student, 'theme');
+    await expect(student.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(student.locator('.bar-nav')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await student.screenshot({ path: info.outputPath('studio-desktop.png') });
     await student.setViewportSize({ width: 390, height: 844 });
     const jumps = student.locator('#studio-links button');
@@ -144,7 +151,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await expect(student.locator('#toast')).toContainText(c.boards.saved);
     await student.reload();
     await expect(student.locator('#main')).toHaveAttribute('data-page', 'home');
-    await expect(student.locator('.bar-top')).not.toHaveCSS('background-color', 'rgb(23, 19, 16)');
+    await expect(student.locator('.bar-top')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await act(student, 'nav', 'spaces');
     await act(student, 'space', space);
     await student
@@ -256,6 +263,8 @@ test('teacher to budget to mobile generation and protected review, then archive'
       .locator('.review-card')
       .filter({ hasText: assignment })
       .locator('.review-thumb img');
+    // In a long single-column queue the browser defers offscreen thumbnails.
+    await thumbnail.scrollIntoViewIfNeeded();
     await expect(thumbnail).toBeVisible();
     await expect(thumbnail).toHaveClass(/sample-thumbnail/);
     expect(

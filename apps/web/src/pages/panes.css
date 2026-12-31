@@ -1,0 +1,409 @@
+﻿/* The scrollport owns the surface. Only adjoining pane edges draw rules. */
+.campus-workspace #main[data-page] {
+  --rule: 1px solid var(--divider);
+  --inset: clamp(12px, 1.2vw, 20px);
+  padding: 0;
+  background: var(--surface);
+}
+.campus-workspace #main[data-page] .pagetitle {
+  margin: 0;
+  min-height: 0;
+}
+.campus-workspace #main .pagetitle > .actions:empty {
+  display: none;
+}
+.campus-workspace #main[data-page] .pagetitle:has(h1.sr-only):has(> .actions:empty) {
+  height: 0;
+  padding: 0;
+  border: 0;
+}
+.campus-workspace
+  #main[data-page]
+  :is(
+    .grid,
+    .space-matrix,
+    .review-matrix,
+    .works,
+    .task-feed,
+    .pane-scroll,
+    .review-focus,
+    .panel-stack,
+    .security-panel,
+    .sec-grid,
+    .student-account-view,
+    .asgn-list,
+    .member-list,
+    .panel-list
+  ) {
+  gap: 0;
+  margin: 0;
+  min-width: 0;
+}
+.campus-workspace
+  #main[data-page]
+  :is(
+    .card,
+    .stats,
+    .space-card,
+    .review-card,
+    .worktile,
+    .hero,
+    .task-item,
+    .asgn-card,
+    .member-row,
+    .sec-card,
+    .panel-item,
+    .monitor,
+    .inspector-panel,
+    .graph-panel,
+    .pipeline,
+    .tablewrap
+  ) {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  border-bottom: var(--rule);
+  border-radius: 0;
+  box-shadow: none;
+}
+.campus-workspace #main[data-page] :is(.grid, .sec-grid, .space-matrix, .works) > * {
+  min-width: 0;
+  border-inline-end: var(--rule);
+}
+.campus-workspace #main[data-page] :is(.grid, .sec-grid, .space-matrix, .works) > :last-child {
+  border-inline-end: 0;
+}
+.campus-workspace
+  #main[data-page]
+  :is(
+    .library > .cardhead,
+    .detail-heading,
+    .security-head,
+    .panel-filter-row,
+    .filters,
+    .gallery-periods,
+    .pagetitle:has(> .actions:not(:empty))
+  ) {
+  padding: 7px var(--inset);
+  margin: 0;
+  border-bottom: var(--rule);
+}
+.campus-workspace #main[data-page] .detail-heading .pagetitle {
+  padding: 0;
+  border: 0;
+}
+.campus-workspace #main[data-page] h1 {
+  font-size: 16px;
+}
+.campus-workspace #main[data-page='task'] .pagetitle {
+  justify-content: flex-start;
+}
+.campus-workspace #main[data-page='task'] .pagetitle .actions {
+  display: contents;
+}
+.campus-workspace #main[data-page='task'] .pagetitle button {
+  order: -1;
+}
+.campus-workspace #main[data-page] .filters {
+  align-items: center;
+  min-width: 0;
+}
+.campus-workspace
+  #main
+  .filters
+  > :is(.actions, [data-a='create'], [data-a='createAccount'], [data-a='createSemester']) {
+  margin-inline-start: auto;
+}
+.campus-workspace #main .filters .field {
+  min-width: 0;
+  max-width: 100%;
+}
+.campus-workspace #main .filters select {
+  min-width: 0;
+  max-width: 100%;
+}
+.campus-workspace
+  #main[data-page]
+  :is(.ledger-card, .card:has(> .works), .card:has(> #accountsTableWrap)) {
+  padding: 0;
+}
+.campus-workspace
+  #main
+  :is(.ledger-card, .card:has(> .works), .card:has(> #accountsTableWrap))
+  > .cardhead {
+  padding: 8px var(--inset);
+  margin: 0;
+}
+.campus-workspace #main .ledger-card .cardhead {
+  justify-content: flex-start;
+}
+.campus-workspace #main .ledger-card .cardhead button {
+  margin-left: auto;
+}
+.campus-workspace #main[data-page] [data-panel='teacher-admission'] > .sec-card:has(.panel-form) {
+  padding: var(--inset);
+  border-bottom: var(--rule);
+}
+.campus-workspace #main .security-head .sec-muted {
+  margin: 0;
+}
+.campus-workspace #main[data-page='members'] .filters .metricrow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  gap: 8px;
+  flex: 1 1 300px;
+}
+.campus-workspace #main[data-page='members'] .metricrow > div {
+  min-width: 0;
+  border-left: var(--rule);
+  overflow-wrap: anywhere;
+}
+.campus-workspace #main[data-page='members'] .metricrow b {
+  font-size: 16px;
+}
+.campus-workspace #main[data-page='handover'] > .card {
+  max-width: none;
+}
+.campus-workspace #main[data-page='handover'] .field {
+  width: min(100%, 520px);
+}
+.campus-workspace #main[data-page='brand'] .card > .actions:last-child {
+  border-top: var(--rule);
+  padding-top: 12px;
+  margin-top: auto;
+}
+.campus-workspace #main[data-page='reviews'] .review-focus {
+  min-height: 100%;
+  align-items: stretch;
+}
+.campus-workspace #main .review-focus > div {
+  min-width: 0;
+  border-right: var(--rule);
+}
+.campus-workspace #main .review-focus .review-matrix {
+  grid-template-columns: minmax(0, 1fr);
+}
+.campus-workspace #main .review-details .delivery-preview {
+  width: 100%;
+  max-height: 42vh;
+  object-fit: contain;
+}
+.campus-workspace #main[data-page='studio'] .studio-toolbar {
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 10px;
+  border-bottom: var(--rule);
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.campus-workspace #main[data-page='studio'] .studio-context {
+  flex: 1 1 0;
+  flex-wrap: nowrap;
+  min-width: 0;
+  gap: 4px;
+}
+.campus-workspace #main[data-page='studio'] .studio-context select {
+  flex: 1 1 140px;
+  min-height: 32px;
+  max-width: 220px;
+  width: 0;
+}
+.campus-workspace #main[data-page='studio'] .wallet-chip {
+  padding: 3px 6px;
+  flex: none;
+}
+.campus-workspace #main[data-page='studio'] .studio-toolbar > .studio-modes {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.campus-workspace #main[data-page='studio'] .studio-modes button {
+  white-space: nowrap;
+  padding-inline: 7px;
+  box-shadow: none;
+}
+.campus-workspace #main[data-page='studio'] .studio-toolbar > .ghost {
+  margin-left: auto;
+}
+.campus-workspace #main[data-page='studio'] :is(.studio-grid, .studio-work, .inspector) {
+  gap: 0;
+  margin: 0;
+  min-width: 0;
+}
+.campus-workspace #main[data-page='studio'] .studio-grid {
+  align-items: stretch;
+}
+.campus-workspace #main[data-page='studio'] .inspector-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.campus-workspace #main[data-page='studio'] .inspector {
+  position: static;
+}
+.campus-workspace #main[data-page='studio'] .studio-work > .mode-tools {
+  padding: 10px var(--inset);
+  border-bottom: var(--rule);
+}
+.campus-workspace #main[data-page='studio'] .monitor {
+  flex: 1;
+}
+@media (min-width: 1001px) {
+  .campus-workspace #main #studio-links {
+    display: none;
+  }
+  .campus-workspace #main[data-page='studio'] .studio-grid {
+    grid-template-columns: minmax(0, 1fr) clamp(320px, 27vw, 396px);
+    min-height: calc(100% - 44px);
+  }
+  .campus-workspace #main[data-page='studio'] .inspector {
+    border-left: var(--rule);
+  }
+  .campus-workspace #main[data-page='studio'] .studio-toolbar {
+    flex-wrap: nowrap;
+  }
+  .campus-workspace #main[data-page='studio'] .studio-toolbar > .ghost {
+    flex: none;
+  }
+  .campus-workspace #main[data-page='studio'] .studio-modes {
+    margin-right: auto;
+  }
+  .campus-workspace #main[data-page='studio'] .studio-context {
+    max-width: 34%;
+  }
+}
+@media (min-width: 801px) {
+  .campus-workspace #main .filters:not(.ledger-filters) .field {
+    flex-direction: row;
+    align-items: center;
+    white-space: nowrap;
+    max-width: min(360px, 36vw);
+  }
+  .campus-workspace #main .filters:not(.ledger-filters) .field :is(input, select) {
+    width: auto;
+    flex: 1;
+  }
+  .campus-workspace #main[data-page='reviews'] .review-focus {
+    grid-template-columns: minmax(300px, 38%) minmax(0, 1fr);
+  }
+  .campus-workspace #main .review-details {
+    align-self: start;
+    position: sticky;
+    top: 0;
+  }
+}
+@media (max-width: 1280px) {
+  .campus-workspace #main[data-page='studio'] .studio-toolbar .ico {
+    display: none;
+  }
+  .campus-workspace #main[data-page='studio'] .studio-modes button {
+    padding-inline: 4px;
+  }
+}
+@media (max-width: 1150px) {
+  .campus-workspace #main .studio-toolbar [data-a='studioMod'] span:last-child {
+    display: block;
+  }
+  .campus-workspace #main .studio-toolbar [data-a='studioMod'] span:first-of-type {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .campus-workspace #main[data-page='studio'] .studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .campus-workspace #main[data-page='studio'] .studio-toolbar > .studio-modes {
+    order: 2;
+    flex-basis: 100%;
+  }
+  .campus-workspace #main[data-page='studio'] .studio-context select {
+    max-width: none;
+  }
+  .campus-workspace #main[data-page='studio'] .studio-toolbar > .pill {
+    order: 3;
+  }
+  .campus-workspace #main[data-page='studio'] .studio-toolbar [data-a='studioMod'] {
+    min-height: 36px;
+  }
+  .campus-workspace #main #studio-links {
+    background: var(--surface);
+    border-bottom: var(--rule);
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 800px) {
+  .campus-workspace #main[data-page] :is(.grid, .sec-grid, .space-matrix, .works, .review-focus) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .campus-workspace
+    #main[data-page]
+    :is(.grid, .sec-grid, .space-matrix, .works, .review-focus)
+    > * {
+    border-right: 0;
+  }
+  .campus-workspace #main .filters > .field {
+    flex: 1 1 130px;
+  }
+  .campus-workspace #main .ledger-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .campus-workspace #main .filters > .actions {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .campus-workspace #main .library .cardhead {
+    gap: 6px;
+  }
+  .campus-workspace #main .library .actions {
+    flex-wrap: wrap;
+  }
+}
+
+.campus-workspace #main .review-focus > div:only-child {
+  grid-column: 1/-1;
+  border-right: 0;
+}
+.campus-workspace #main .appeals-drawer {
+  margin: 0;
+  padding: var(--inset);
+  border-bottom: var(--rule);
+}
+.campus-workspace #main[data-page='studio'] .inspector-body {
+  flex: 1;
+}
+.campus-workspace #main[data-page='studio'] .quote {
+  border-top: var(--rule);
+}
+.campus-workspace #main[data-page='studio'] .wallet-chip {
+  max-width: 60%;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1001px) {
+  .campus-workspace #main [data-panel='identity-claims']:has(.panel-filter-row) {
+    grid-template-columns: 1fr auto;
+  }
+  .campus-workspace #main [data-panel='identity-claims'] > :not(.security-head, .panel-filter-row) {
+    grid-column: 1/-1;
+  }
+}
+
+/* A failed sign-out stays readable without covering the last row of controls. */
+#root:has(> .portal-error ~ .campus-workspace) {
+  display: grid;
+  height: 100dvh;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+#root > .portal-error:has(~ .campus-workspace) {
+  position: static;
+  grid-row: 2;
+  margin: 0;
+}
+#root > .portal-error ~ .campus-workspace,
+#root > .portal-error ~ .campus-workspace #frame {
+  height: 100%;
+  min-height: 0;
+}

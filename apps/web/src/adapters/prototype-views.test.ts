@@ -761,3 +761,39 @@ it('offers a single pending assignment on home and all assignments before space 
       .match(/data-a="create"/g),
   ).toHaveLength(1);
 });
+
+it('retains a screen-reader heading for each navigation destination and visible detail titles', () => {
+  for (const user of [student, teacher, admin, { ...teacher, role: 'TA' as const }]) {
+    for (const page of menus[user.role as keyof typeof menus]) {
+      expect(presentation(user, state(page), data).page(), page).toMatch(
+        /<h1 class="sr-only">[^<]+<\/h1>/,
+      );
+    }
+  }
+  expect(presentation(teacher, state('detail'), data).page()).toContain('<h1>Course</h1>');
+  expect(presentation(student, { ...state('task'), task: run.id }, data).page()).toContain(
+    '<h1>' + c.task + '</h1>',
+  );
+});
+
+it('places creation, export and studio actions next to their controls', () => {
+  const render = (page: Page, user = teacher) => presentation(user, state(page), data).page();
+  expect(render('home')).toMatch(/class="library".*?data-a="create".*?data-v="spaces"/);
+  expect(render('spaces')).toMatch(/catalog-filters.*?data-a="search".*?data-a="create"/);
+  expect(render('ledger', admin)).toMatch(/ledger-filters.*?data-v="filtered"/);
+  expect(render('studio')).toMatch(
+    /studio-toolbar.*?spacePick.*?wallet-chip.*?studio-modes.*?data-a="space".*?studio-grid/,
+  );
+});
+
+it('keeps preview and feedback together when switching or filtering submissions', () => {
+  const other = { ...space.submissions[0]!, id: 'second', workflowRunId: null, review: null };
+  const items = [{ ...space, submissions: [...space.submissions, other] }];
+  const render = (filter: string) =>
+    presentation(teacher, { ...state('reviews'), reviewPick: 'second', filter }, { ...data, items })
+      .page()
+      .split('review-details')[1];
+  expect(render('all')).toContain('data-v="second"');
+  expect(render('REVIEWED')).toContain('data-v="work"');
+  expect(render('REVIEWED')).toContain('delivery-preview');
+});

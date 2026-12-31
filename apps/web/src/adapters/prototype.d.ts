@@ -21,10 +21,10 @@ declare module 'virtual:campus-prototype' {
     stats(...parts: string[]): string;
     memberList(k: string): string;
     dashboard(): string;
-    spaceList(): string;
+    spaceList(item?: (id: string, title: string) => string): string;
     workTable(works: unknown[]): string;
     ledgerPage(): string;
-    studioToolbar(id: string): string;
+    studioToolbar(id: string, end?: string): string;
     monitorView(id: string): string;
     pipeline(id: string, costs: number[]): string;
     workspaceTools(id: string, assignment: unknown): string;

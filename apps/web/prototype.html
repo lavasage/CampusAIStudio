@@ -405,7 +405,7 @@ const actions=(...x)=>'<div class="actions">'+x.join('')+'</div>';
 
 const card=(title,body,extra='',cls='')=>'<section class="card '+cls+'"><div class="cardhead"><h2>'+esc(title)+'</h2>'+extra+'</div>'+body+'</section>';
 
-const heading=(l,extra='')=>'<div class="pagetitle"><h1>'+esc(l)+'</h1><div class="actions">'+extra+'</div></div>';
+const heading=(l,extra='')=>'<div class="pagetitle"><h1'+(['detail','task'].includes(ui.page)?'':' class="sr-only"')+'>'+esc(l)+'</h1><div class="actions">'+extra+'</div></div>';
 
 const stat=(icon,l,n,sub)=>'<div class="stat"><div class="statlabel">'+ic(icon)+esc(l)+'</div><b>'+fmt(n)+'</b><small>'+esc(sub)+'</small></div>';
 
@@ -445,16 +445,16 @@ function spaceTable(list){
  }).join('')+'</div>';
 }
 
-function spaceList(){
+function spaceList(item){
  const q=ui.query.toLowerCase(),list=spaces().filter(([k,sp])=>(ui.filter==='all'||ui.filter===sp.kind)&&(sp.title+' '+spaceCode(k)+' '+sp.owner).toLowerCase().includes(q));
- return heading('创作空间',mayCreate()?btn('＋ 新建创作空间','create'):'')+'<div class="filters catalog-filters">'+field('空间类型',sel('filter',[['all','全部类型'],['project','创作项目'],['course','教学班']],ui.filter))+field('名称、编号或教师',inp('searchText',ui.query,'search'))+btn('查询','search','','ghost')+badge(list.length+' 个空间','neutral')+'</div>'+spaceTable(list);
+ return heading('创作空间')+'<div class="filters catalog-filters">'+field('空间类型',sel('filter',[['all','全部类型'],['project','创作项目'],['course','教学班']],ui.filter))+field('名称、编号或教师',inp('searchText',ui.query,'search'))+btn('查询','search','','ghost')+badge(list.length+' 个空间','neutral')+(mayCreate()?btn('＋ 新建创作空间','create'):'')+'</div>'+(item&&list.length?'<div class="space-matrix">'+list.map(([id,sp])=>item(id,sp.title)).join('')+'</div>':spaceTable(list));
 }
 
 function dashboard(){
  if(isOps())return opsHome();
  const list=spaces(),pair=list.find(([k])=>k===ui.k)||list[0],works=pendingWorks(),ts=mineTasks(),assignments=pendingAssignments();
  const members=new Set(list.flatMap(([,sp])=>Object.keys(sp.members).filter(id=>['在册','待退出'].includes(sp.members[id].status)))).size;
- const h=heading(titlePage('home'),(isAdmin()?gatewayBadge():'')+(mayCreate()?btn('＋ 新建创作空间','create'):''));
+ const h=heading(titlePage('home'));
  const nums=isAdmin()?stats(stat('school','创作空间',list.length,''),stat('wallet','可分配预算',db.free,'普通拨款'),stat('layers','机动储备',db.reserve,''),stat('activity','在途预扣',total(ts.map(held)),'')):
  isStudent()?stats(stat('wallet','本空间个人可用点数',pair?available(pair[0],ui.user):0,pair?pair[1].title:'尚未加入空间'),stat('task','待完成作业',assignments.length,''),stat('gallery','已交付作品',total(ts.map(t=>t.assets.filter(Boolean).length)),''),stat('activity','我的在途预扣',total(ts.map(held)),'')):
  stats(stat('space','创作空间',list.length,list.filter(([k])=>project(k)).length+' 个项目 · '+list.filter(([k])=>!project(k)).length+' 个教学班'),stat('people','名册学生',members,''),stat('gallery','待验收成果',works.length,''),stat('activity','在途创作任务',ts.filter(t=>held(t)>0).length,''));
@@ -474,7 +474,7 @@ function dashboard(){
   inbox+=todo('gallery','我的阶段提交',visibleWorks().length+' 件成果',btn('查看','nav','reviews','ghost small'));
  }else inbox=(works.length?todo('gallery',works[0].title,'待验收 · '+nameOf(works[0].student),btn('去评分','work',works[0].id,'ghost small')):todo('gallery','阶段成果','当前没有待评分成果',btn('查看','nav','reviews','ghost small')))+todo('people','成员与额度',list.length+' 个授权空间',btn('查看','nav','members','ghost small'));
  return h+'<div class="grid home-pair">'+feature+card('待办与快捷入口',inbox,'','inbox')+'</div>'+nums+
-  '<section class="library"><div class="cardhead"><h2>'+(isAdmin()?'本学期创作空间':'我的创作空间')+' <small>'+list.length+'</small></h2>'+btn('查看全部 →','nav','spaces','ghost small')+'</div>'+spaceTable(list.slice(0,5))+'</section>';
+  '<section class="library"><div class="cardhead"><h2>'+(isAdmin()?'本学期创作空间':'我的创作空间')+' <small>'+list.length+'</small></h2>'+actions(isAdmin()?gatewayBadge():'',mayCreate()?btn('＋ 新建创作空间','create'):'',btn('查看全部 →','nav','spaces','ghost small'))+'</div>'+spaceTable(list.slice(0,5))+'</section>';
 }
 
 function memberList(k){
@@ -516,18 +516,18 @@ function ledgerPage(){
  const actors=[['all','全部操作人'],...[...new Set(base.map(l=>l.actor))].map(id=>[id,base.find(row=>row.actor===id).actorLabel])];
  const events=[['all','全部事项'],...[...new Set(base.map(l=>l.event))].map(ev=>[ev,ev])];
  const sorts=[['time_desc','最近发生'],['qty_desc','消耗点数 ↓ 降序'],['qty_asc','消耗点数 ↑ 升序'],['amount_desc','事项点数 ↓ 降序'],['amount_asc','事项点数 ↑ 升序']];
- return heading(titlePage('ledger'),(isAdmin()?btn('全量审计 CSV','export','','ghost small'):''))+
+ return heading(titlePage('ledger'))+
   '<section class="card ledger-card"><div class="filters ledger-filters">'+field('所属空间',sel('filterSpace',optionsSpace(true),ui.filterSpace))+
   field('操作人',sel('filterActor',actors,ui.filterActor))+field('事项',sel('filterEvent',events,ui.filterEvent))+field('点数排序',sel('ledgerSort',sorts,ui.ledgerSort))+
   field('关键词',inp('searchText',ui.query,'search','placeholder="任务号 / 事项 / 关键词"'))+(isAdmin()?btn('导出筛选 CSV','export','filtered','ghost'):'')+'</div>'+
-  '<div class="cardhead"><h2>流水明细</h2><span class="muted" id="ledgerCount">'+rows.length+' 笔</span></div><div id="ledgerResults">'+logTable(rows,false,true)+'</div></section>';
+  '<div class="cardhead"><h2>流水明细</h2><span class="muted" id="ledgerCount">'+rows.length+' 笔</span>'+(isAdmin()?btn('全量审计 CSV','export','','ghost small'):'')+'</div><div id="ledgerResults">'+logTable(rows,false,true)+'</div></section>';
 }
 
-function studioToolbar(k){
+function studioToolbar(k,end=''){
  const buttons=STUDIO_MODS.map(([id,label,,icon,short])=>'<button type="button" aria-pressed="'+(ui.studioMod===id)+'" class="'+(ui.studioMod===id?'on':'')+'" aria-label="'+esc(label)+'" data-a="studioMod" data-v="'+id+'">'+ic(icon)+'<span>'+esc(label)+'</span><span aria-hidden="true">'+esc(short)+'</span></button>').join('');
  const amount=isStudent()?available(k,ui.user):pool(k);
  const shared=isStudent()&&project(k)?'共享池 <b>'+fmt(pool(k))+'</b> · ':'';
- return '<div class="studio-toolbar"><div class="studio-modes" role="group" aria-label="创作工作区">'+buttons+'</div><div class="studio-context"><label for="spacePick">'+ic('space')+'<span class="sr-only">当前创作空间</span></label>'+sel('spacePick',optionsSpace(),k)+'<div class="wallet-chip">'+ic('wallet')+'<span>'+shared+(isStudent()?'个人可用':'空间可用')+' <b>'+fmt(amount)+'</b> 点</span></div></div></div>';
+ return '<div class="studio-toolbar"><div class="studio-context"><label for="spacePick">'+ic('space')+'<span class="sr-only">当前创作空间</span></label>'+sel('spacePick',optionsSpace(),k)+'<div class="wallet-chip">'+ic('wallet')+'<span>'+shared+(isStudent()?'个人可用':'空间可用')+' <b>'+fmt(amount)+'</b> 点</span></div></div><div class="studio-modes" role="group" aria-label="创作工作区">'+buttons+'</div>'+end+'</div>';
 }
 
 function monitorView(k){

@@ -405,7 +405,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         : null;
     if (appeals) {
       appeals.id = 'billing-appeals';
-      main.querySelector('.pagetitle')?.after(appeals);
+      main.append(appeals);
     }
     const studioHost = main.querySelector<HTMLElement>('#studio-graph');
     callbacks.onPortalHosts?.({
@@ -2584,6 +2584,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             state.progressFilter = 'all';
             break;
           case 'filter':
+          case 'reviewPick':
           case 'gallerySpace':
           case 'galleryType':
           case 'accountRoleFilter':

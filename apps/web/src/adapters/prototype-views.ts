@@ -1,3 +1,4 @@
+import { reviewPanes } from './review-panes.js';
 import {
   COPY,
   MODEL_CATALOG,
@@ -93,6 +94,7 @@ export function initialUI() {
     asgn: '',
     monitor: '',
     task: '',
+    reviewPick: '',
     gallerySpace: 'all',
     galleryType: 'all',
     galleryExpiry: 'all',
@@ -540,13 +542,13 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       : blank();
     const policyEditable = Boolean(data.semesterPolicy && !data.semesterPolicyUnavailable);
     return (
-      heading(
-        c.wallet,
-        btn(c.newSemester, 'createSemester') +
+      heading(c.wallet) +
+      filters(
+        termSelect() +
+          btn(c.newSemester, 'createSemester') +
           (policyEditable ? btn(c.editSemesterPolicy, 'editPolicy', '', 'ghost') : '') +
           btn(c.export, 'export', '', 'ghost'),
       ) +
-      filters(termSelect()) +
       v.stats(
         v.stat('school', c.budgetTotal, limits.totalPoolPoints, limits.termCode),
         v.stat('wallet', c.budgetFree, limits.regularAvailPoints, c.regular),
@@ -649,17 +651,17 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         );
     }
     return (
-      heading(c.members, spaceSelect()) +
-      (!ta
-        ? metrics([
-            [c.fullBudget, s.view.budgetPoints ?? '0'],
-            [c.available, s.view.poolAvailablePoints ?? s.view.unallocatedPoints ?? '0'],
-            [c.frozen, s.view.frozenPoints ?? '0'],
-          ])
-        : '') +
-      (teacher && s.canManage && !s.groupsUnavailable
-        ? '<p class="scope-note">' + esc(c.groupNoSeparateWallet) + '</p>'
-        : '') +
+      heading(c.members) +
+      filters(
+        spaceSelect() +
+          (!ta
+            ? metrics([
+                [c.fullBudget, s.view.budgetPoints ?? '0'],
+                [c.available, s.view.poolAvailablePoints ?? s.view.unallocatedPoints ?? '0'],
+                [c.frozen, s.view.frozenPoints ?? '0'],
+              ])
+            : ''),
+      ) +
       roster +
       assistantsCard(s) +
       supplements(s) +
@@ -861,6 +863,16 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           field(
             g.media,
             sel('galleryType', [['all', c.all], ...Object.entries(kinds)], ui.galleryType),
+          ) +
+          actions(
+            btn(
+              ui.gallerySelected ? g.back : g.selected + ' (' + selected.length + ')',
+              'gallerySelected',
+              '',
+              'btn small',
+              !selected.length && !ui.gallerySelected,
+            ),
+            selected.length ? btn(g.clear, 'galleryClear', '', 'ghost small') : '',
           ),
       ) +
       '<div class="gallery-periods" role="group" aria-label="' +
@@ -920,19 +932,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       })
       .join('');
     return (
-      heading(
-        c.gallery,
-        actions(
-          btn(
-            ui.gallerySelected ? g.back : g.selected + ' (' + selected.length + ')',
-            'gallerySelected',
-            '',
-            'btn small',
-            !selected.length && !ui.gallerySelected,
-          ),
-          selected.length ? btn(g.clear, 'galleryClear', '', 'ghost small') : '',
-        ),
-      ) +
+      heading(c.gallery) +
       card(
         ui.gallerySelected ? g.selected : c.artifacts,
         toolbar +
@@ -952,9 +952,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       btn('← ' + c.spaces, 'nav', 'spaces', 'ghost small') +
       heading(
         s.name,
-        (teacher && s.canManage
-          ? btn(c.exportProgressCsv, 'exportProgress', s.id, 'ghost small')
-          : '') +
+        badge(s.status === 'ACTIVE' ? c.active : c.archived) +
+          (teacher && s.canManage
+            ? btn(c.exportProgressCsv, 'exportProgress', s.id, 'ghost small')
+            : '') +
           (s.canManage
             ? btn(c.spaceDaily, 'dailyLimit', s.id, 'ghost small') +
               btn(c.renameSpace, 'renameSpace', s.id, 'ghost small')
@@ -1089,7 +1090,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       )
       .join('');
     return (
-      heading(c.task, btn('← ' + c.tasks, 'nav', 'tasks', 'ghost')) +
+      heading(c.task, btn('← ' + c.tasks, 'nav', 'tasks', 'ghost') + badge(c.runStatus[r.status])) +
       '<div class="grid equal">' +
       card(
         spaceTitle(r.space),
@@ -1215,7 +1216,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     const disabledCount = data.accounts.length - activeCount;
     const tableState = accountsTable();
     return (
-      heading(c.accounts, btn(c.createAccount, 'createAccount')) +
+      heading(c.accounts) +
       v.stats(
         v.stat('people', c.accountsTotal, data.accounts.length, c.school),
         v.stat('check', c.accountsActiveCount, activeCount, c.accountActive),
@@ -1259,7 +1260,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                 'search',
                 'placeholder="' + esc(c.accountSearchPlaceholder) + '"',
               ),
-            ),
+            ) +
+            btn(c.createAccount, 'createAccount'),
         ) +
           '<div id="accountsTableWrap">' +
           tableState.html +
@@ -1280,13 +1282,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         '\')"></div>'
       : '<div class="brand-bg-preview default-bg"></div>';
     return (
-      heading(
-        c.brandPage,
-        badge(
-          customized ? c.brandCustomized : c.brandDefaultState,
-          customized ? 'live' : 'neutral',
-        ),
-      ) +
+      heading(c.brandPage) +
       '<div class="grid equal">' +
       card(
         c.brandPreview,
@@ -1309,6 +1305,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           '<p class="scope-note">' +
           esc(c.brandScopeHint) +
           '</p>',
+        badge(
+          customized ? c.brandCustomized : c.brandDefaultState,
+          customized ? 'live' : 'neutral',
+        ),
       ) +
       card(
         c.brandSettings,
@@ -1660,16 +1660,15 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         media(preview, c.preview),
       );
     return (
-      heading(
-        c.studio,
+      heading(c.studio) +
+      '<div id="studio-links"></div>' +
+      v.studioToolbar(
+        s.id,
         (policy.version !== 0 && policy.version !== 'baseline'
           ? badge(formatCopy(c.policyVersionTag, { version: policy.version }), 'neutral')
-          : '') +
-          '<div id="studio-links"></div>' +
-          btn('← ' + c.detail, 'space', s.id, 'ghost small'),
+          : '') + btn('← ' + c.detail, 'space', s.id, 'ghost small'),
       ) +
       (student && a ? '<div id="draft-notice" role="status" hidden></div>' : '') +
-      v.studioToolbar(s.id) +
       '<div class="studio-grid"><div class="studio-work">' +
       (tools ? '<div class="mode-tools">' + tools + '</div>' : '') +
       '<div id="studio-graph"></div>' +
@@ -1724,10 +1723,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           );
         return v.dashboard();
       case 'spaces':
-        return ta
-          ? heading(c.spaces) +
-              data.items.map((x) => card(x.name, btn(c.enter, 'space', x.id))).join('')
-          : v.spaceList();
+        return v.spaceList(ta ? (id, title) => card(title, btn(c.enter, 'space', id)) : undefined);
       case 'detail':
         return detail();
       case 'wallet':
@@ -1740,51 +1736,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         return brandPage();
       case 'ledger':
         return v.ledgerPage();
-      case 'reviews': {
-        const list = works.filter((w) => ui.filter === 'all' || w.statusCode === ui.filter),
-          w = list[0],
-          r = w && records.find((r) => r.id === w.task);
-        const wall = v.workTable(list.slice().reverse());
-        const details =
-          list.length === 1 && r
-            ? card(
-                c.artifacts,
-                '<div class="review-files">' +
-                  assets(r)
-                    .map(({ asset, model }) =>
-                      row(
-                        modelName(model),
-                        formatPoints(asset.byteLength) + ' B',
-                        btn(c.preview, 'asset', asset.id, 'ghost small'),
-                      ),
-                    )
-                    .join('') +
-                  '</div>' +
-                  row(c.prompt, r.prompt) +
-                  row(c.task, display.shortOrder(r.id)),
-                badge(c.ready, 'good'),
-                'review-details',
-              )
-            : '';
-        return (
-          heading(c.reviews, badge(String(list.length), 'neutral')) +
-          filters(
-            field(
-              c.status,
-              sel(
-                'filter',
-                [
-                  ['all', c.all],
-                  ['PENDING', c.pending],
-                  ['REVIEWED', c.reviewed],
-                ],
-                ui.filter,
-              ),
-            ),
-          ) +
-          (details ? '<div class="review-focus">' + wall + details + '</div>' : wall)
-        );
-      }
+      case 'reviews':
+        return reviewPanes(v, works, records, ui, nameOf);
       case 'studio':
         return studio();
       case 'task': {
@@ -1794,8 +1747,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       case 'tasks':
         return (
           heading(c.tasks) +
+          filters(field(c.selectSpace, sel('filter', optionsSpace(true), ui.filter))) +
           '<div class="task-feed">' +
           (records
+            .filter((r) => ui.filter === 'all' || r.space === ui.filter)
             .map((r) => {
               const sp = data.items.find((item) => item.id === r.space);
               const asgn = sp?.assignments.find((item) => item.id === r.assignmentId);
