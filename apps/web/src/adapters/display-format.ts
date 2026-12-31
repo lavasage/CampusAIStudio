@@ -81,9 +81,12 @@ export function ledgerRows(
   }));
 }
 
-export function successorOptions(data: CampusData, owner?: string | null): [string, string][] {
+export function successorOptions(
+  data: CampusData,
+  ownerUserId?: string | null,
+): [string, string][] {
   return data.teachers
-    .filter((item) => item.displayName !== owner)
+    .filter((item) => item.id !== ownerUserId)
     .map((item) => [
       item.id,
       [item.displayName, publicText(item.account)].filter(Boolean).join(' · '),

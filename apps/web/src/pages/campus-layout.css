@@ -95,11 +95,6 @@ html[data-theme] .campus-workspace #nav button[aria-current='page'] {
   color: var(--red-ink);
   font-weight: 650;
 }
-.campus-workspace #nav button.on:after {
-  inset: 10px auto 10px 0;
-  width: 3px;
-  height: auto;
-}
 .campus-workspace #nav .nav-toggle {
   display: none;
 }
@@ -149,11 +144,6 @@ html[data-theme] .campus-workspace #nav button[aria-current='page'] {
     padding: 0 12px;
     justify-content: center;
     border-radius: 0;
-  }
-  .campus-workspace #nav button.on:after {
-    inset: auto 10px 0;
-    height: 3px;
-    width: auto;
   }
   .campus-workspace #nav .nav-toggle {
     display: flex;
@@ -381,6 +371,8 @@ html[data-theme] .campus-workspace #nav button[aria-current='page'] {
   margin-top: 12px;
 }
 .campus-workspace #main .space-card-foot {
+  flex-wrap: wrap;
+  gap: 8px;
   display: flex;
   align-items: center;
   flex-direction: row;
@@ -389,7 +381,14 @@ html[data-theme] .campus-workspace #nav button[aria-current='page'] {
   padding: 10px 16px;
   margin: 0;
 }
+.campus-workspace #main .space-card-foot > button {
+  flex: none;
+  white-space: nowrap;
+}
 .campus-workspace #main .space-card-foot > span {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -420,49 +419,14 @@ html[data-theme] .campus-workspace #nav button[aria-current='page'] {
 .campus-workspace #main .stats .stat small {
   color: var(--muted);
 }
-.campus-workspace #main .space-card:only-child:has(img) {
-  grid-column: auto;
+.campus-workspace #main .space-card:only-child:not(:has(img)) {
+  grid-column: 1 / -1;
 }
-@media (min-width: 651px) and (max-width: 849px) {
-  .campus-workspace #main .space-card:only-child:not(:has(img)) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-  }
-  .campus-workspace #main .space-card:only-child .space-card-foot {
-    gap: 12px;
-    border: 0;
-  }
+.campus-workspace #main .space-card:only-child .space-media:empty {
+  display: none;
 }
 .campus-workspace #main[data-page='accounts'] td button {
   margin: 3px;
-}
-@media (min-width: 850px) {
-  .campus-workspace #main .space-card:only-child:not(:has(img)) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-  }
-  .campus-workspace #main .space-card:only-child .space-card-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    column-gap: 26px;
-  }
-  .campus-workspace #main .space-card:only-child .space-card-body > * {
-    grid-column: 1;
-  }
-  .campus-workspace #main .space-card:only-child .pbar-wrap {
-    grid-area: 1/2/4;
-    align-self: center;
-    margin: 0;
-  }
-  .campus-workspace #main .space-card:only-child .space-card-body p {
-    margin: 0;
-  }
-  .campus-workspace #main .space-card:only-child .space-card-foot {
-    border: 0;
-    gap: 24px;
-  }
 }
 @media (max-width: 800px) {
   .campus-workspace #main {

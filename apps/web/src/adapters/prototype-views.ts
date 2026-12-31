@@ -1844,7 +1844,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       case 'account':
         return heading(c.studentAccountNav) + '<div id="student-account-host"></div>';
       case 'handover': {
-        const candidates = display.successorOptions(data, s?.ownerName);
+        const candidates = display.successorOptions(data, s?.ownerUserId);
         return (
           heading(c.handover) +
           (!s

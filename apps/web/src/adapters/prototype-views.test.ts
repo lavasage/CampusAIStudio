@@ -110,6 +110,26 @@ const data: CampusData = {
 };
 const state = (page: Page) => ({ ...initialUI(), k: space.id, page });
 
+it('allows a namesake successor but disables empty and archived handovers', () => {
+  const owner = { id: 'current', displayName: 'Chen', account: 'T001' };
+  const twin = { ...owner, id: 'successor', account: 'T002' };
+  function render(teachers: CampusData['teachers'], status: Space['status'] = 'ACTIVE') {
+    return presentation(admin, state('handover'), {
+      ...data,
+      teachers,
+      items: [{ ...space, status, ownerName: owner.displayName, ownerUserId: owner.id }],
+    }).page();
+  }
+  const disabled = /<button(?=[^>]*data-a="swap")[^>]*disabled/;
+  expect(render([owner])).toMatch(disabled);
+  const html = render([owner, twin]);
+  expect(html).not.toContain('value="current"');
+  expect(html).toContain('value="successor"');
+  expect(html).toContain('Chen · T002');
+  expect(html).not.toMatch(disabled);
+  expect(render([owner, twin], 'ARCHIVED')).toMatch(disabled);
+});
+
 it('keeps order IDs in action values, not task titles or review captions', () => {
   const id = 'cmyawc9s1000nv5i0s0jso888';
   const item = {

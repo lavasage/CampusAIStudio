@@ -137,11 +137,6 @@ html[data-theme='dark']:not([data-brand-accent]):not([data-brand-custom-accent])
     min-height: 40px;
     padding: 0 10px;
   }
-  .campus-workspace #nav button.on:after {
-    inset: 8px auto 8px 0;
-    width: 3px;
-    height: auto;
-  }
   .campus-workspace .navsep {
     width: auto;
     height: 1px;

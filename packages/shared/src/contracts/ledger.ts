@@ -40,6 +40,7 @@ export const SpaceListSchema = z.array(
   z.object({
     id: IdentifierSchema,
     semesterId: IdentifierSchema,
+    ownerUserId: IdentifierSchema.nullable().optional(),
     ownerName: z.string().nullable().optional(),
     canManage: z.boolean().optional(),
     type: SpaceTypeSchema,

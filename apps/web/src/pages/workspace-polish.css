@@ -186,8 +186,7 @@ html[data-theme] .campus-workspace #main img.sample-thumbnail {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.campus-workspace #main[data-page='handover'] > .card,
-.campus-workspace #main .assistant-card {
+.campus-workspace #main[data-page='handover'] > .card {
   max-width: 560px;
 }
 .campus-workspace #main :is([data-a='swap'], [data-a='addAssistant']) {

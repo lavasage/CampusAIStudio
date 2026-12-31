@@ -54,6 +54,78 @@ afterAll(async () => {
 });
 
 describe('PostgreSQL education, governance and audit routes', () => {
+  it('matches actor keywords by ledger ID in JSON and CSV only for authorized readers', async () => {
+    const s = await school(db, 'ACTOR', 1);
+    const student = s.students[0]!;
+    await db.user.update({
+      where: { id: s.teacher.userId },
+      data: { displayName: '项目负责人', account: 'T001' },
+    });
+    await db.user.update({
+      where: { id: s.admin.userId },
+      data: { displayName: '试点校管理员', account: 'A007' },
+    });
+    const c = await space(db, s, 'COURSE', 100);
+    await json(adjust(s.teacher, c.path, student, 'GRANT', 3));
+    await json(
+      request(
+        s.admin,
+        memberPath(c.path, student) + '/interventions',
+        {
+          action: 'GRANT',
+          points: 2,
+          reason: 'EQA-Budget',
+          approver: 'Office',
+        },
+        'POST',
+        { 'idempotency-key': 'actor-test' },
+      ),
+    );
+    expect(await json(request(s.admin, '/spaces'))).toMatchObject([
+      { ownerUserId: s.teacher.userId },
+    ]);
+    for (const reader of [student, s.teacher])
+      expect((await json(request(reader, '/spaces')))[0]).not.toHaveProperty('ownerUserId');
+    type Entry = { id: string; actorId: string; eventType: string; reason: string };
+    const all: Entry[] = await json(request(s.admin, '/ledger'));
+    for (const [q, actorId, eventType] of [
+      ['项目负责人', s.teacher.userId, ''],
+      ['t001', s.teacher.userId, ''],
+      ['试点校管理员', s.admin.userId, ''],
+      ['a007', s.admin.userId, ''],
+      ['EQA-Budget', '', ''],
+      ['missing-keyword', '', ''],
+      ['T001', s.teacher.userId, 'COURSE_GRANT'],
+    ] as const) {
+      const params = new URLSearchParams({
+        q,
+        spaceId: c.spaceId,
+        ...(eventType ? { eventType } : {}),
+      });
+      const expected = all
+        .filter(
+          (row) =>
+            (actorId ? row.actorId === actorId : row.reason === q) &&
+            (!eventType || row.eventType === eventType),
+        )
+        .map((row) => row.id);
+      if (q !== 'missing-keyword') expect(expected.length).toBeGreaterThan(0);
+      for (const reader of [s.admin, s.teacher]) {
+        const rows: Entry[] = await json(request(reader, '/ledger?' + params));
+        expect(rows.map((row) => row.id)).toEqual(expected);
+      }
+      const csv = await request(s.admin, '/ledger/export.csv?' + params);
+      expect(csv.status).toBe(200);
+      expect(
+        (await csv.text())
+          .split('\r\n')
+          .slice(1)
+          .map((line) => line.split('"')[1]),
+      ).toEqual(expected);
+      expect(await json(request(student, '/ledger?' + params))).toEqual([]);
+      await json(request(student, '/ledger/export.csv?' + params), 403);
+    }
+  });
   it('posts the campus funding intent once across simultaneous retries and rejects changed terms', async () => {
     const s = await school(db, 'WEB-FUND', 1),
       course = await space(db, s, 'COURSE', 0);

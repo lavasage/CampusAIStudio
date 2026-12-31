@@ -50,11 +50,15 @@ export async function auditRows(
   if (query.taskId) filters.push(Prisma.sql`e."taskId"=${query.taskId}`);
   if (restricted && (query.actorId || query.studentNumber)) denied();
   const reason = restricted ? Prisma.sql`''` : Prisma.sql`e.reason`;
+  const actorJoin =
+    query.q && !restricted
+      ? Prisma.sql`LEFT JOIN "User" op ON (op."tenantId",op.id)=(e."tenantId",e."actorId")`
+      : Prisma.empty;
   if (query.q)
     filters.push(Prisma.sql`strpos(lower(concat_ws(' ',e."taskId",e."eventType",
     coalesce(${JSON.stringify(COPY.campus.ledgerEvents)}::jsonb ->> e."eventType", ${COPY.campus.otherLedgerEvent}),
     ${JSON.stringify(COPY.campus.ledgerReasons)}::jsonb -> e."eventType" ->> ${reason}, ${reason},s.name,
-    ${restricted ? Prisma.sql`''` : Prisma.sql`concat_ws(' ',e."actorId",u.account,e.approver)`})),lower(${query.q}))>0`);
+    ${restricted ? Prisma.sql`''` : Prisma.sql`concat_ws(' ',e."actorId",u.account,e.approver,concat_ws(' · ',op."displayName",op.account))`})),lower(${query.q}))>0`);
   const order = {
     time_desc: Prisma.sql`e."createdAt" DESC, e.id DESC`,
     amount_asc: Prisma.sql`"signedPoints" ASC,e.id DESC`,
@@ -73,6 +77,7 @@ export async function auditRows(
         THEN e."deltaPoints" ELSE 0 END AS "consumedPoints"
     FROM "WalletLedgerEntry" e LEFT JOIN "Space" s ON (s."tenantId",s.id)=(e."tenantId",e."spaceId")
     LEFT JOIN "User" u ON (u."tenantId",u.id)=(e."tenantId",e."targetStudent")
+    ${actorJoin}
     LEFT JOIN "WalletLedgerEntry" orig ON (orig."tenantId",orig.id)=(e."tenantId",e."reversalOfEntryId")
     WHERE ${Prisma.join(filters, ' AND ')} ORDER BY ${order}`;
   return rows.map((row) => ({

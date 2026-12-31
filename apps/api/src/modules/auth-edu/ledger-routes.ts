@@ -1,5 +1,5 @@
 import { retentionDates } from './media.js';
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -173,7 +173,7 @@ export function registerLedgerRoutes(
       (tx, actor) =>
         tx.$queryRaw<
           z.infer<typeof SpaceListSchema>
-        >`SELECT s.id,s."semesterId",s.type,s.name,s.status,u."displayName" AS "ownerName",
+        >`SELECT s.id,s."semesterId",s.type,s.name,s.status,u."displayName" AS "ownerName", ${actor.role === 'SCHOOL_ADMIN' ? Prisma.sql`s."ownerId" AS "ownerUserId",` : Prisma.empty}
           coalesce(s."ownerId"=${actor.userId} AND s.status='ACTIVE',false) AS "canManage"
           FROM "Space" s LEFT JOIN "User" u ON (u."tenantId",u.id)=(s."tenantId",s."ownerId")
         WHERE s."tenantId"=${actor.tenantId} AND ${spaceReadScope(actor)} ORDER BY s."createdAt",s.id`,
