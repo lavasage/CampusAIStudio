@@ -17,6 +17,57 @@ html[data-theme='light'] .ops-portal {
   --op-focus: #136655;
   color-scheme: light;
 }
+html[data-theme] .ops-portal:has(.ops-login) {
+  background: var(--stage, #171310);
+  color: var(--ink);
+  --op-surface: #211c18;
+  --op-border: #504239;
+  --op-focus: #e3b78e;
+}
+html[data-theme='light'] .ops-portal:has(.ops-login) {
+  background: #f7f5f2;
+  color: #201b17;
+  --op-surface: white;
+  --op-border: #dcd4cb;
+  --op-focus: #b3201c;
+}
+.ops-portal:has(.ops-login) .theme-button {
+  border-radius: 999px;
+  color: var(--op-focus);
+}
+.ops-portal .ops-login .ops-primary {
+  background: #b5221c;
+  border-color: transparent;
+  color: white;
+}
+.ops-portal .ops-login .ops-primary:hover {
+  background: #971e1a;
+}
+.ops-login :is(input, button):focus-visible {
+  outline: 2px solid var(--op-focus);
+  outline-offset: 2px;
+}
+.ops-password {
+  display: grid;
+  gap: 0.4rem;
+  position: relative;
+}
+.ops-login input {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+}
+.ops-login .ops-password input {
+  padding-right: 4.5rem;
+}
+.ops-login .ops-password button {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  min-height: 38px;
+  border: 0;
+  color: var(--op-focus);
+}
 .ops-portal button,
 .ops-portal input,
 .ops-portal select {

@@ -41,6 +41,7 @@ const run: CampusRun = {
     },
   ],
 };
+import { actorDirectory } from './display-format.js';
 import { DEFAULT_SPACE_POLICY } from './contracts.js';
 const space: Space = {
   policy: DEFAULT_SPACE_POLICY,
@@ -108,6 +109,33 @@ const data: CampusData = {
   budget,
 };
 const state = (page: Page) => ({ ...initialUI(), k: space.id, page });
+
+it('keeps order IDs in action values, not task titles or review captions', () => {
+  const id = 'cmyawc9s1000nv5i0s0jso888';
+  const item = {
+    ...space,
+    runs: [{ ...run, id }],
+    submissions: space.submissions.map((work) => ({ ...work, workflowRunId: id })),
+  };
+  for (const page of ['tasks', 'reviews'] as const) {
+    const html = presentation(student, state(page), { ...data, items: [item] }).page();
+    expect(html).toContain(assignment.title);
+    expect(html.replace(/<[^>]*>/g, '')).not.toContain(id);
+    if (page === 'tasks') {
+      expect(html).toContain(id);
+      expect(html).toContain('#o888');
+    }
+  }
+});
+
+it('resolves permitted actor names and respects withheld identities', () => {
+  const actor = actorDirectory(data);
+  const id = 'cmyawc9n50001v5g838u5lbab';
+  expect(actor(student.userId, '')).toBe('Alex · S2401');
+  expect(actor(id, id)).toBe(c.systemActor);
+  expect(actor(id, `Owner · ${id}`)).toBe('Owner');
+  expect(actor('', '')).toBe(c.hiddenActor);
+});
 
 it('only promises a delivery while the task is actually in flight', () => {
   function detail(status: CampusRun['status']) {

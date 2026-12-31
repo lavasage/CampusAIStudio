@@ -14,9 +14,13 @@ import {
   submitReplaceContact,
 } from '../auth-actions.js';
 
+import { ContactSummary } from './ContactSummary.js';
 const secCopy = COPY.campus.security;
 const loginCopy = COPY.login;
 
+const isForbidden = (error: unknown) => error instanceof RequestError && error.status === 403;
+export const canManageContacts = (view: AuthSecurityView) =>
+  view.channels.sms || view.channels.email;
 function useCooldown() {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
@@ -66,6 +70,7 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
       onRevokedRef.current();
       return;
     }
+    if (isForbidden(err)) return setLoadError(COPY.campus.securityUnavailable);
     setError(errorText(err));
   }
 
@@ -90,7 +95,7 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
           onRevokedRef.current();
           return;
         }
-        setLoadError(errorText(err));
+        setLoadError(isForbidden(err) ? COPY.campus.securityUnavailable : errorText(err));
       });
     return () => controller.abort();
   }, [reloadTick]);
@@ -235,6 +240,18 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
   const newChannel = detectContactChannel(newContact);
   const pwdChannel = detectContactChannel(pwdContact);
 
+  if (loading || loadError || !security)
+    return (
+      <section className="security-panel sec-card">
+        <h2>{secCopy.title}</h2>
+        <p role="status">{loading ? secCopy.loading : loadError || secCopy.loadFailed}</p>
+        {!loading && (
+          <button type="button" className="sec-ghost" onClick={() => setReloadTick((n) => n + 1)}>
+            {COPY.login.session.retry}
+          </button>
+        )}
+      </section>
+    );
   return (
     <div className="security-panel">
       <div className="security-head">
@@ -242,19 +259,18 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
         <button
           type="button"
           className="sec-ghost"
-          disabled={loading || Boolean(busyAction)}
+          disabled={Boolean(busyAction)}
           onClick={() => setReloadTick((n) => n + 1)}
         >
           {secCopy.refresh}
         </button>
       </div>
 
-      {security?.simulated && (
+      {security.simulated && (
         <p className="sec-banner warn" role="status">
           {secCopy.simulatedBanner}
         </p>
       )}
-      <p className="sec-muted">{loginCopy.purposeHint}</p>
       {error && (
         <p className="sec-banner err" role="alert">
           {error}
@@ -266,267 +282,228 @@ export function AccountSecurityPanel({ onSessionRevoked }: { onSessionRevoked: (
         </p>
       )}
 
-      <section className="sec-card">
-        <h3>{secCopy.contactsTitle}</h3>
-        {loading ? (
-          <p className="sec-muted" role="status">
-            {secCopy.loading}
-          </p>
-        ) : loadError ? (
-          <div className="sec-retry">
-            <p className="sec-muted">{loadError || secCopy.loadFailed}</p>
-            <button type="button" className="sec-ghost" onClick={() => setReloadTick((n) => n + 1)}>
-              {COPY.login.session.retry}
-            </button>
-          </div>
-        ) : (
-          <>
-            {security && security.contacts.length > 0 ? (
-              <ul className="sec-contact-list">
-                {security.contacts.map((item) => (
-                  <li key={item.channel + ':' + item.masked}>
-                    <span className="sec-pill">{secCopy.channelLabels[item.channel]}</span>
-                    <strong>{item.masked}</strong>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="sec-muted">{secCopy.noContacts}</p>
-            )}
-            {security && (
-              <div className="sec-channels">
-                <span>{secCopy.channelsStatusTitle}</span>
-                <span className={'sec-pill ' + (security.channels.sms ? 'good' : 'muted')}>
-                  {secCopy.channelLabels.SMS} ·{' '}
-                  {security.channels.sms ? secCopy.channelAvailable : secCopy.channelUnavailable}
-                </span>
-                <span className={'sec-pill ' + (security.channels.email ? 'good' : 'muted')}>
-                  {secCopy.channelLabels.EMAIL} ·{' '}
-                  {security.channels.email ? secCopy.channelAvailable : secCopy.channelUnavailable}
-                </span>
-              </div>
-            )}
-          </>
-        )}
-      </section>
+      <ContactSummary security={security} />
+      {canManageContacts(security) ? (
+        <div className="sec-grid">
+          <section className="sec-card">
+            <h3>{secCopy.addContactTitle}</h3>
+            <p className="sec-muted">{secCopy.addContactHint}</p>
+            <form onSubmit={onAddSubmit} noValidate>
+              <label className="sec-field">
+                <span>{loginCopy.contactLabel}</span>
+                <input
+                  type="text"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={addContact}
+                  placeholder={loginCopy.contactPlaceholder}
+                  disabled={Boolean(busyAction)}
+                  onChange={(e) => setAddContact(e.target.value)}
+                />
+                {addChannel && <small>{loginCopy.channelDetected[addChannel]}</small>}
+              </label>
+              <label className="sec-field">
+                <span>{loginCopy.codeLabel}</span>
+                <div className="code-input-row">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={addCode}
+                    placeholder={loginCopy.codePlaceholder}
+                    disabled={Boolean(busyAction)}
+                    onChange={(e) => setAddCode(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="sec-ghost"
+                    disabled={Boolean(busyAction) || addCooldown.seconds > 0}
+                    onClick={() =>
+                      void sendOtp(addContact, 'ADD_CONTACT', 'otp-add', addCooldown.start)
+                    }
+                  >
+                    {busyAction === 'otp-add'
+                      ? loginCopy.sendingCode
+                      : addCooldown.seconds > 0
+                        ? formatCopy(loginCopy.resendWait, { seconds: addCooldown.seconds })
+                        : loginCopy.sendCode}
+                  </button>
+                </div>
+              </label>
+              <button type="submit" className="sec-primary" disabled={Boolean(busyAction)}>
+                {busyAction === 'add' ? secCopy.submitting : secCopy.addContactSubmit}
+              </button>
+            </form>
+          </section>
 
-      <div className="sec-grid">
-        <section className="sec-card">
-          <h3>{secCopy.addContactTitle}</h3>
-          <p className="sec-muted">{secCopy.addContactHint}</p>
-          <form onSubmit={onAddSubmit} noValidate>
-            <label className="sec-field">
-              <span>{loginCopy.contactLabel}</span>
-              <input
-                type="text"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={addContact}
-                placeholder={loginCopy.contactPlaceholder}
-                disabled={Boolean(busyAction)}
-                onChange={(e) => setAddContact(e.target.value)}
-              />
-              {addChannel && <small>{loginCopy.channelDetected[addChannel]}</small>}
-            </label>
-            <label className="sec-field">
-              <span>{loginCopy.codeLabel}</span>
-              <div className="code-input-row">
+          <section className="sec-card">
+            <h3>{secCopy.replaceContactTitle}</h3>
+            <p className="sec-muted">{secCopy.replaceContactHint}</p>
+            <form onSubmit={onReplaceSubmit} noValidate>
+              <label className="sec-field">
+                <span>{secCopy.oldContactLabel}</span>
                 <input
                   type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  value={addCode}
-                  placeholder={loginCopy.codePlaceholder}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={oldContact}
+                  placeholder={secCopy.oldContactPlaceholder}
                   disabled={Boolean(busyAction)}
-                  onChange={(e) => setAddCode(e.target.value)}
+                  onChange={(e) => setOldContact(e.target.value)}
                 />
-                <button
-                  type="button"
-                  className="sec-ghost"
-                  disabled={Boolean(busyAction) || addCooldown.seconds > 0}
-                  onClick={() =>
-                    void sendOtp(addContact, 'ADD_CONTACT', 'otp-add', addCooldown.start)
-                  }
-                >
-                  {busyAction === 'otp-add'
-                    ? loginCopy.sendingCode
-                    : addCooldown.seconds > 0
-                      ? formatCopy(loginCopy.resendWait, { seconds: addCooldown.seconds })
-                      : loginCopy.sendCode}
-                </button>
-              </div>
-            </label>
-            <button type="submit" className="sec-primary" disabled={Boolean(busyAction)}>
-              {busyAction === 'add' ? secCopy.submitting : secCopy.addContactSubmit}
-            </button>
-          </form>
-        </section>
+                {oldChannel && <small>{loginCopy.channelDetected[oldChannel]}</small>}
+              </label>
+              <label className="sec-field">
+                <span>{secCopy.oldCodeLabel}</span>
+                <div className="code-input-row">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={oldCode}
+                    placeholder={loginCopy.codePlaceholder}
+                    disabled={Boolean(busyAction)}
+                    onChange={(e) => setOldCode(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="sec-ghost"
+                    disabled={Boolean(busyAction) || oldCooldown.seconds > 0}
+                    onClick={() =>
+                      void sendOtp(oldContact, 'CHANGE_OLD', 'otp-old', oldCooldown.start)
+                    }
+                  >
+                    {busyAction === 'otp-old'
+                      ? loginCopy.sendingCode
+                      : oldCooldown.seconds > 0
+                        ? formatCopy(loginCopy.resendWait, { seconds: oldCooldown.seconds })
+                        : loginCopy.sendCode}
+                  </button>
+                </div>
+              </label>
+              <label className="sec-field">
+                <span>{secCopy.newContactLabel}</span>
+                <input
+                  type="text"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={newContact}
+                  placeholder={secCopy.newContactPlaceholder}
+                  disabled={Boolean(busyAction)}
+                  onChange={(e) => setNewContact(e.target.value)}
+                />
+                {newChannel && <small>{loginCopy.channelDetected[newChannel]}</small>}
+              </label>
+              <label className="sec-field">
+                <span>{secCopy.newCodeLabel}</span>
+                <div className="code-input-row">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={newCode}
+                    placeholder={loginCopy.codePlaceholder}
+                    disabled={Boolean(busyAction)}
+                    onChange={(e) => setNewCode(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="sec-ghost"
+                    disabled={Boolean(busyAction) || newCooldown.seconds > 0}
+                    onClick={() =>
+                      void sendOtp(newContact, 'CHANGE_NEW', 'otp-new', newCooldown.start)
+                    }
+                  >
+                    {busyAction === 'otp-new'
+                      ? loginCopy.sendingCode
+                      : newCooldown.seconds > 0
+                        ? formatCopy(loginCopy.resendWait, { seconds: newCooldown.seconds })
+                        : loginCopy.sendCode}
+                  </button>
+                </div>
+              </label>
+              <button type="submit" className="sec-primary" disabled={Boolean(busyAction)}>
+                {busyAction === 'replace' ? secCopy.submitting : secCopy.replaceContactSubmit}
+              </button>
+            </form>
+          </section>
 
-        <section className="sec-card">
-          <h3>{secCopy.replaceContactTitle}</h3>
-          <p className="sec-muted">{secCopy.replaceContactHint}</p>
-          <form onSubmit={onReplaceSubmit} noValidate>
-            <label className="sec-field">
-              <span>{secCopy.oldContactLabel}</span>
-              <input
-                type="text"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={oldContact}
-                placeholder={secCopy.oldContactPlaceholder}
-                disabled={Boolean(busyAction)}
-                onChange={(e) => setOldContact(e.target.value)}
-              />
-              {oldChannel && <small>{loginCopy.channelDetected[oldChannel]}</small>}
-            </label>
-            <label className="sec-field">
-              <span>{secCopy.oldCodeLabel}</span>
-              <div className="code-input-row">
+          <section className="sec-card">
+            <h3>{secCopy.changePasswordTitle}</h3>
+            <p className="sec-muted">{secCopy.changePasswordHint}</p>
+            <form onSubmit={onPasswordSubmit} noValidate>
+              <label className="sec-field">
+                <span>{secCopy.changePasswordContactLabel}</span>
                 <input
                   type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  value={oldCode}
-                  placeholder={loginCopy.codePlaceholder}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={pwdContact}
+                  placeholder={loginCopy.contactPlaceholder}
                   disabled={Boolean(busyAction)}
-                  onChange={(e) => setOldCode(e.target.value)}
+                  onChange={(e) => setPwdContact(e.target.value)}
                 />
-                <button
-                  type="button"
-                  className="sec-ghost"
-                  disabled={Boolean(busyAction) || oldCooldown.seconds > 0}
-                  onClick={() =>
-                    void sendOtp(oldContact, 'CHANGE_OLD', 'otp-old', oldCooldown.start)
-                  }
-                >
-                  {busyAction === 'otp-old'
-                    ? loginCopy.sendingCode
-                    : oldCooldown.seconds > 0
-                      ? formatCopy(loginCopy.resendWait, { seconds: oldCooldown.seconds })
-                      : loginCopy.sendCode}
-                </button>
-              </div>
-            </label>
-            <label className="sec-field">
-              <span>{secCopy.newContactLabel}</span>
-              <input
-                type="text"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={newContact}
-                placeholder={secCopy.newContactPlaceholder}
-                disabled={Boolean(busyAction)}
-                onChange={(e) => setNewContact(e.target.value)}
-              />
-              {newChannel && <small>{loginCopy.channelDetected[newChannel]}</small>}
-            </label>
-            <label className="sec-field">
-              <span>{secCopy.newCodeLabel}</span>
-              <div className="code-input-row">
+                {pwdChannel && <small>{loginCopy.channelDetected[pwdChannel]}</small>}
+              </label>
+              <label className="sec-field">
+                <span>{loginCopy.codeLabel}</span>
+                <div className="code-input-row">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={pwdCode}
+                    placeholder={loginCopy.codePlaceholder}
+                    disabled={Boolean(busyAction)}
+                    onChange={(e) => setPwdCode(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="sec-ghost"
+                    disabled={Boolean(busyAction) || pwdCooldown.seconds > 0}
+                    onClick={() =>
+                      void sendOtp(pwdContact, 'CHANGE_PASSWORD', 'otp-pwd', pwdCooldown.start)
+                    }
+                  >
+                    {busyAction === 'otp-pwd'
+                      ? loginCopy.sendingCode
+                      : pwdCooldown.seconds > 0
+                        ? formatCopy(loginCopy.resendWait, { seconds: pwdCooldown.seconds })
+                        : loginCopy.sendCode}
+                  </button>
+                </div>
+              </label>
+              <label className="sec-field">
+                <span>{loginCopy.newPasswordLabel}</span>
                 <input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  value={newCode}
-                  placeholder={loginCopy.codePlaceholder}
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  placeholder={loginCopy.newPasswordPlaceholder}
                   disabled={Boolean(busyAction)}
-                  onChange={(e) => setNewCode(e.target.value)}
+                  onChange={(e) => setNewPassword(e.target.value)}
                 />
-                <button
-                  type="button"
-                  className="sec-ghost"
-                  disabled={Boolean(busyAction) || newCooldown.seconds > 0}
-                  onClick={() =>
-                    void sendOtp(newContact, 'CHANGE_NEW', 'otp-new', newCooldown.start)
-                  }
-                >
-                  {busyAction === 'otp-new'
-                    ? loginCopy.sendingCode
-                    : newCooldown.seconds > 0
-                      ? formatCopy(loginCopy.resendWait, { seconds: newCooldown.seconds })
-                      : loginCopy.sendCode}
-                </button>
-              </div>
-            </label>
-            <button type="submit" className="sec-primary" disabled={Boolean(busyAction)}>
-              {busyAction === 'replace' ? secCopy.submitting : secCopy.replaceContactSubmit}
-            </button>
-          </form>
-        </section>
-
-        <section className="sec-card">
-          <h3>{secCopy.changePasswordTitle}</h3>
-          <p className="sec-muted">{secCopy.changePasswordHint}</p>
-          <form onSubmit={onPasswordSubmit} noValidate>
-            <label className="sec-field">
-              <span>{secCopy.changePasswordContactLabel}</span>
-              <input
-                type="text"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={pwdContact}
-                placeholder={loginCopy.contactPlaceholder}
-                disabled={Boolean(busyAction)}
-                onChange={(e) => setPwdContact(e.target.value)}
-              />
-              {pwdChannel && <small>{loginCopy.channelDetected[pwdChannel]}</small>}
-            </label>
-            <label className="sec-field">
-              <span>{loginCopy.codeLabel}</span>
-              <div className="code-input-row">
+              </label>
+              <label className="sec-field">
+                <span>{loginCopy.confirmPasswordLabel}</span>
                 <input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  value={pwdCode}
-                  placeholder={loginCopy.codePlaceholder}
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  placeholder={loginCopy.confirmPasswordPlaceholder}
                   disabled={Boolean(busyAction)}
-                  onChange={(e) => setPwdCode(e.target.value)}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
                 />
-                <button
-                  type="button"
-                  className="sec-ghost"
-                  disabled={Boolean(busyAction) || pwdCooldown.seconds > 0}
-                  onClick={() =>
-                    void sendOtp(pwdContact, 'CHANGE_PASSWORD', 'otp-pwd', pwdCooldown.start)
-                  }
-                >
-                  {busyAction === 'otp-pwd'
-                    ? loginCopy.sendingCode
-                    : pwdCooldown.seconds > 0
-                      ? formatCopy(loginCopy.resendWait, { seconds: pwdCooldown.seconds })
-                      : loginCopy.sendCode}
-                </button>
-              </div>
-            </label>
-            <label className="sec-field">
-              <span>{loginCopy.newPasswordLabel}</span>
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={newPassword}
-                placeholder={loginCopy.newPasswordPlaceholder}
-                disabled={Boolean(busyAction)}
-                onChange={(e) => setNewPassword(e.target.value)}
-              />
-            </label>
-            <label className="sec-field">
-              <span>{loginCopy.confirmPasswordLabel}</span>
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={confirmPassword}
-                placeholder={loginCopy.confirmPasswordPlaceholder}
-                disabled={Boolean(busyAction)}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-              />
-            </label>
-            <button type="submit" className="sec-primary" disabled={Boolean(busyAction)}>
-              {busyAction === 'password' ? secCopy.submitting : secCopy.changePasswordSubmit}
-            </button>
-          </form>
-        </section>
-      </div>
+              </label>
+              <button type="submit" className="sec-primary" disabled={Boolean(busyAction)}>
+                {busyAction === 'password' ? secCopy.submitting : secCopy.changePasswordSubmit}
+              </button>
+            </form>
+          </section>
+        </div>
+      ) : (
+        <p role="status">{COPY.campus.securityUnavailable}</p>
+      )}
     </div>
   );
 }

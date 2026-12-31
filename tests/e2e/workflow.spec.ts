@@ -64,6 +64,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await expect(teacher.locator('.member-row')).toHaveCount(2);
     await expect(teacher.locator('.member-id .spacecode')).toHaveText(['S2401', 'S2402']);
     const author = teacher.locator('.member-row').filter({ hasText: 'S2401' });
+    await expect(author.locator('.avatar')).toHaveText('S');
     await author.locator('[data-a=assignGroup]').click();
     await teacher.locator('#groupName').fill('Camera');
     await confirm(teacher);
@@ -104,7 +105,15 @@ test('teacher to budget to mobile generation and protected review, then archive'
       .filter({ hasText: assignment })
       .locator('[data-a=launch]')
       .click();
-    await expect(student.locator('.libtv-bar button')).toHaveCount(5);
+    await expect(student.locator('.studio-toolbar [data-a=studioMod]')).toHaveCount(5);
+    await expect(student.locator('.bar-top')).toHaveCSS('background-color', 'rgb(23, 19, 16)');
+    expect((await student.locator('.bar-top').boundingBox())!.height).toBeLessThan(105);
+    await student.screenshot({ path: info.outputPath('studio-header-390.png') });
+    await student.setViewportSize({ width: 1440, height: 900 });
+    await expect(student.locator('.monitor header')).toBeInViewport();
+    await expect(student.locator('.bar-nav')).toHaveCSS('background-color', 'rgb(23, 19, 16)');
+    await student.screenshot({ path: info.outputPath('studio-desktop.png') });
+    await student.setViewportSize({ width: 390, height: 844 });
     const jumps = student.locator('#studio-links button');
     for (const [index, target] of [
       [1, '.inspector-panel'],
@@ -135,6 +144,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await expect(student.locator('#toast')).toContainText(c.boards.saved);
     await student.reload();
     await expect(student.locator('#main')).toHaveAttribute('data-page', 'home');
+    await expect(student.locator('.bar-top')).not.toHaveCSS('background-color', 'rgb(23, 19, 16)');
     await act(student, 'nav', 'spaces');
     await act(student, 'space', space);
     await student
@@ -247,6 +257,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
       .filter({ hasText: assignment })
       .locator('.review-thumb img');
     await expect(thumbnail).toBeVisible();
+    await expect(thumbnail).toHaveClass(/sample-thumbnail/);
     expect(
       await thumbnail.evaluate((el: HTMLImageElement) => el.decode().then(() => el.naturalWidth)),
     ).toBeGreaterThan(0);
@@ -368,6 +379,9 @@ test('teacher to budget to mobile generation and protected review, then archive'
       releaseRead();
     }
     await expect(student.locator('#main')).toHaveAttribute('data-page', 'reviews');
+    await expect(student.locator('#nav [aria-current=page]')).toHaveText(c.reviews);
+    await expect(student.locator('#main h1')).toHaveText(c.reviews);
+    await expect(student.locator('#toast')).toBeEmpty();
     await student
       .locator('.review-card')
       .filter({ hasText: assignment })
@@ -663,6 +677,25 @@ test('TA registers a reserve request and the funded project exposes its shared b
   await expect(page.locator('.row').filter({ hasText: c.cap })).toContainText('150');
 });
 
+test('unsupported account security hides all binding forms and can retry', async ({ page }) => {
+  await signIn(page, 'STUDENT');
+  await page.route('**/api/v1/auth/security', (route) => route.fulfill({ status: 403, json: {} }), {
+    times: 1,
+  });
+  await act(page, 'nav', 'account');
+  const panel = page.locator('.security-panel');
+  await expect(panel).toContainText(c.securityUnavailable);
+  await expect(panel.locator('form')).toHaveCount(0);
+  await page.route('**/api/v1/auth/security', (route) =>
+    route.fulfill({
+      json: { contacts: [], simulated: false, channels: { sms: false, email: false } },
+    }),
+  );
+  await panel.getByRole('button', { name: copy.login.session.retry }).click();
+  await expect(panel).toContainText(c.security.contactsTitle);
+  await expect(panel.locator('form')).toHaveCount(0);
+});
+
 test('independent ops route, school guard and leased manual patrol through the worker', async ({
   page,
 }, info) => {
@@ -671,7 +704,13 @@ test('independent ops route, school guard and leased manual patrol through the w
   await expect(page).toHaveURL(/\/ops\/login$/);
   await expect(page.locator('#nav,.role-picker')).toHaveCount(0);
   await page.getByLabel(copy.ops.account, { exact: true }).fill('OPS01');
-  await page.getByLabel(copy.ops.password, { exact: true }).fill('CampusDemo2026');
+  const password = page.getByLabel(copy.ops.password, { exact: true });
+  await expect(password).toHaveAttribute('placeholder', copy.login.fields.password.placeholder);
+  await page.getByRole('button', { name: copy.login.passwordVisibility.show.ariaLabel }).click();
+  await expect(password).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: copy.login.passwordVisibility.hide.ariaLabel }).click();
+  await expect(password).toHaveAttribute('type', 'password');
+  await password.fill('CampusDemo2026');
   await page.getByRole('button', { name: copy.login.submit, exact: true }).click();
   await expect(page).toHaveURL(/\/ops$/);
   await expect(page.getByRole('heading', { name: copy.ops.alerts })).toBeVisible();

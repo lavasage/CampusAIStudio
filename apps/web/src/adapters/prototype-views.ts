@@ -7,8 +7,10 @@ import {
   type SessionUser,
   type CampusRun,
   type LedgerQuery,
-  type Deliverable,
 } from '@campus-ai/shared';
+import { media, mediaKind, gallerySlot, deliveryImages } from './delivery-media.js';
+export { media, mediaKind };
+import * as display from './display-format.js';
 import { createViews } from 'virtual:campus-prototype';
 import {
   assetUrl,
@@ -64,9 +66,6 @@ export const menus = {
   ],
 } as const;
 export type CampusRole = keyof typeof menus;
-const ledgerReasons = new Map<string, Readonly<Record<string, string>>>(
-  Object.entries(c.ledgerReasons),
-);
 export const menuLabels = {
   home: c.home,
   spaces: c.spaces,
@@ -132,29 +131,6 @@ export function ledgerFilters(ui: UI): LedgerQuery {
   };
 }
 export const spacePath = (s: Space) => '/spaces/' + encodeURIComponent(s.id);
-export const mediaKind = (asset: Deliverable) =>
-  /^(image\/(png|jpeg|gif|avif|webp)|video\/(webm|mp4)|audio\/(mpeg|ogg|wav))$/.test(
-    asset.contentType,
-  )
-    ? asset.contentType.split('/')[0]
-    : '';
-export function media(asset: Deliverable, label: string) {
-  const kind = mediaKind(asset),
-    url = esc(assetUrl(asset.id, true));
-  if (kind === 'image')
-    return '<img class="delivery-preview" alt="' + esc(label) + '" src="' + url + '">';
-  if (kind === 'video' || kind === 'audio')
-    return (
-      '<' +
-      kind +
-      ' class="delivery-preview" controls preload="metadata" src="' +
-      url +
-      '"></' +
-      kind +
-      '>'
-    );
-  return '<p>' + esc(c.noPreview) + '</p>';
-}
 function member(
   status: string,
   name: string,
@@ -167,6 +143,7 @@ function member(
 ) {
   return {
     name,
+    initial: display.initial(name),
     studentNumber,
     statusCode: status,
     status:
@@ -265,15 +242,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       };
     }),
   );
-  const images = Object.fromEntries(
-    tasks.flatMap((task) => {
-      const cover = task.assets.find((asset) => mediaKind(asset) === 'image');
-      return task.assets.flatMap((asset) => {
-        const thumbnail = mediaKind(asset) === 'image' ? asset : cover;
-        return thumbnail ? [[asset.id, assetUrl(thumbnail.id, true)]] : [];
-      });
-    }),
-  );
+  const images = deliveryImages(tasks);
   const project = (k: string) => spaceOf(k)?.kind === 'project';
   const money = (
     k: string,
@@ -298,12 +267,12 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       (sp.kind === 'project' ? c.project : c.course) + ' · ' + (sp.closed ? c.archived : c.active),
     );
   };
-  const nameOf = (id: string) =>
+  const nameOf = (id: string, fallback = display.displayNote(id)) =>
     id === 'SYSTEM'
       ? c.systemActor
       : id === user.userId
         ? user.displayName
-        : (spaces.find(([, sp]) => sp.members[id])?.[1].members[id]?.name ?? id);
+        : (spaces.find(([, sp]) => sp.members[id])?.[1].members[id]?.name ?? fallback);
   const pending = spaces
     .filter(([, sp]) => !sp.closed)
     .flatMap(([k, sp]) =>
@@ -322,20 +291,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     ...spaces.map(([k, sp]): [string, string] => [k, sp.title]),
   ];
   const eventLabel = (code: string) => copyLabel(c.ledgerEvents, code, c.otherLedgerEvent);
-  const logs = data.ledger.map((l) => ({
-    ...l,
-    seq: l.id,
-    time: l.createdAt,
-    space: l.spaceId,
-    task: l.taskId,
-    actor: l.actorId,
-    event: eventLabel(l.eventType),
-    actorLabel:
-      l.actorId === 'SYSTEM' || student || nameOf(l.actorId) === l.actorId
-        ? nameOf(l.actorId)
-        : nameOf(l.actorId) + ' · ' + l.actorId,
-    note: copyLabel(ledgerReasons.get(l.eventType) ?? {}, l.reason, l.reason),
-  }));
+  const logs = display.ledgerRows(data, nameOf, eventLabel);
   const filtered = () => {
     const q = ledgerFilters(ui);
     const filtered = logs.filter(
@@ -344,7 +300,17 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         (!q.actorId || l.actor === q.actorId) &&
         (!q.eventType || l.eventType === q.eventType) &&
         (!q.q ||
-          [l.task, l.event, l.eventType, l.note, l.reason, l.studentNumber, l.spaceName, l.actor]
+          [
+            l.task,
+            l.actorLabel,
+            l.event,
+            l.eventType,
+            l.note,
+            l.reason,
+            l.studentNumber,
+            l.spaceName,
+            l.actor,
+          ]
             .join(' ')
             .toLowerCase()
             .includes(q.q.toLowerCase())),
@@ -592,13 +558,12 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         c.water,
         meter +
           row(c.hard, c.fundHelp) +
-          actions(
-            btn(limits.isPausedByAdmin ? c.resume : c.pause, 'gateway', '', 'ghost'),
-            policyEditable ? btn(c.editSemesterPolicy, 'editPolicy', '', 'ghost') : '',
-          ),
+          btn(limits.isPausedByAdmin ? c.resume : c.pause, 'gateway', '', 'ghost'),
         policyEditable && data.semesterPolicy
           ? badge(
-              formatCopy(c.policyVersionTag, { version: data.semesterPolicy.version }),
+              data.semesterPolicy.version === 'baseline'
+                ? c.baselinePolicy
+                : formatCopy(c.policyVersionTag, { version: data.semesterPolicy.version }),
               'neutral',
             )
           : '',
@@ -654,6 +619,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         )
         .join('') || empty(c.emptyAssistants),
       btn(c.addAssistant, 'addAssistant', space.id, 'ghost small'),
+      'assistant-card',
     );
   }
   function members() {
@@ -915,7 +881,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           '<article class="worktile" data-asset="' +
           esc(asset.id) +
           '">' +
-          (kind === 'image' ? media(asset, label) : '') +
+          gallerySlot(images[asset.id], label, kinds[kind] ?? c.delivery) +
           '<div>' +
           v.textCell(label, [spaceTitle(r.space), task?.title].filter(Boolean).join(' · ')) +
           '<div class="gallery-metadata">' +
@@ -982,6 +948,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       ? (s.groups.find((g) => g.userId === user.userId)?.groupName ?? null)
       : null;
     return (
+      '<div class="detail-heading">' +
+      btn('← ' + c.spaces, 'nav', 'spaces', 'ghost small') +
       heading(
         s.name,
         (teacher && s.canManage
@@ -991,9 +959,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             ? btn(c.spaceDaily, 'dailyLimit', s.id, 'ghost small') +
               btn(c.renameSpace, 'renameSpace', s.id, 'ghost small')
             : '') +
-          btn('← ' + c.spaces, 'nav', 'spaces', 'ghost') +
           (s.canManage ? btn(c.publish, 'publish') : ''),
       ) +
+      '</div>' +
       (teacher ? classProgress(s) : '') +
       card(
         c.assignment,
@@ -1126,7 +1094,11 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       card(
         spaceTitle(r.space),
         row(c.assignment, asgnTitle) +
-          row(COPY.csvColumns.taskId, r.id) +
+          '<details><summary>' +
+          esc(COPY.csvColumns.taskId + ' · ' + display.shortOrder(r.id)) +
+          '</summary>' +
+          esc(r.id) +
+          '</details>' +
           (teacher ? row(c.studentLabel, nameOf(r.studentId)) : '') +
           row(
             c.createdAt,
@@ -1313,7 +1285,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         badge(
           customized ? c.brandCustomized : c.brandDefaultState,
           customized ? 'live' : 'neutral',
-        ) + btn(c.brandReset, 'resetBrand', '', 'ghost'),
+        ),
       ) +
       '<div class="grid equal">' +
       card(
@@ -1672,7 +1644,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                 'btn submit-btn',
                 !a.isOpen || !price.points || Boolean(price.error),
               )
-            : badge(c.viewStudio)) +
+            : badge(c.viewStudio, 'teaching-preview')) +
           '</div>'
         : '') +
       '</section></aside>';
@@ -1692,9 +1664,10 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         c.studio,
         (policy.version !== 0 && policy.version !== 'baseline'
           ? badge(formatCopy(c.policyVersionTag, { version: policy.version }), 'neutral')
-          : '') + btn('← ' + c.detail, 'space', s.id, 'ghost small'),
+          : '') +
+          '<div id="studio-links"></div>' +
+          btn('← ' + c.detail, 'space', s.id, 'ghost small'),
       ) +
-      '<div id="studio-links"></div>' +
       (student && a ? '<div id="draft-notice" role="status" hidden></div>' : '') +
       v.studioToolbar(s.id) +
       '<div class="studio-grid"><div class="studio-work">' +
@@ -1710,8 +1683,11 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
           .slice(0, 4)
           .map((r) =>
             row(
-              r.id,
-              c.runStatus[r.status],
+              display.taskTitle(
+                r,
+                s.assignments.find((item) => item.id === r.assignmentId)?.title ?? s.name,
+              ),
+              c.runStatus[r.status] + ' · ' + display.shortOrder(r.id),
               actions(
                 runSubmitted(s, r.id) ? badge(c.submittedWorkBadge, 'good') : '',
                 canSubmitManual(s, r)
@@ -1777,7 +1753,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                   assets(r)
                     .map(({ asset, model }) =>
                       row(
-                        model,
+                        modelName(model),
                         formatPoints(asset.byteLength) + ' B',
                         btn(c.preview, 'asset', asset.id, 'ghost small'),
                       ),
@@ -1785,13 +1761,13 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                     .join('') +
                   '</div>' +
                   row(c.prompt, r.prompt) +
-                  row(c.task, r.id),
+                  row(c.task, display.shortOrder(r.id)),
                 badge(c.ready, 'good'),
                 'review-details',
               )
             : '';
         return (
-          heading(student ? c.stageReview : c.titleReview, badge(String(list.length), 'neutral')) +
+          heading(c.reviews, badge(String(list.length), 'neutral')) +
           filters(
             field(
               c.status,
@@ -1825,7 +1801,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
               const asgn = sp?.assignments.find((item) => item.id === r.assignmentId);
               const subText = [
                 spaceTitle(r.space),
-                asgn?.title,
+                display.shortOrder(r.id),
                 new Date(r.enqueuedAt).toLocaleString('zh-CN', { timeZone: CAMPUS_TIME_ZONE }),
               ]
                 .filter(Boolean)
@@ -1834,12 +1810,12 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
               const canManual = canSubmitManual(sp, r);
               return (
                 '<article class="task-item"><div class="task-info">' +
-                v.textCell(r.id, subText) +
+                v.textCell(display.taskTitle(r, asgn?.title ?? sp?.name ?? c.task), subText) +
                 (r.prompt
                   ? '<p class="task-prompt-excerpt">' + esc(r.prompt.slice(0, 120)) + '</p>'
                   : '') +
                 '<div class="asgn-meta">' +
-                badge(c.runStatus[r.status]) +
+                badge(c.runStatus[r.status], display.taskTone(r.status)) +
                 (isSubmitted ? badge(c.submittedWorkBadge, 'good') : '') +
                 '</div>' +
                 '</div><div class="task-side">' +
@@ -1867,7 +1843,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         return heading(c.invitesNav) + '<div id="student-invites-host"></div>';
       case 'account':
         return heading(c.studentAccountNav) + '<div id="student-account-host"></div>';
-      case 'handover':
+      case 'handover': {
+        const candidates = display.successorOptions(data, s?.ownerName);
         return (
           heading(c.handover) +
           (!s
@@ -1876,17 +1853,17 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                 c.owner,
                 spaceSelect() +
                   row(c.owner, s.ownerName ?? c.absent) +
-                  field(
-                    c.handoverTo,
-                    sel(
-                      'toTeacher',
-                      data.teachers.map((t) => [t.id, t.displayName + ' · ' + t.account]),
-                      '',
-                    ),
-                  ) +
-                  btn(c.handoverSave, 'swap', s.id, 'btn', s.status === 'ARCHIVED'),
+                  field(c.handoverTo, sel('toTeacher', candidates, '')) +
+                  btn(
+                    c.handoverSave,
+                    'swap',
+                    s.id,
+                    'btn',
+                    s.status === 'ARCHIVED' || !candidates.length,
+                  ),
               ))
         );
+      }
     }
   }
   return {

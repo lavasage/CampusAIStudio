@@ -84,6 +84,7 @@ import {
 } from '../brand.js';
 import { restoreBoard } from '../state/studioBoardMachine.js';
 import { studioDrafts, teachingSnapshots } from './studio-board.js';
+import { filterThumbnail } from './display-format.js';
 import * as reviews from '../state/reviewModalMachine.js';
 import { restoreStudioFocus } from '../features/studio/studioFocus.js';
 import { canvasControls } from './canvas.js';
@@ -141,6 +142,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>('#' + id)!;
   const dialog = $<HTMLDialogElement>('dlg'),
     main = $('main');
+  for (const event of ['load', 'error'])
+    main.addEventListener(event, filterThumbnail, { capture: true, signal });
   dialog.addEventListener(
     'close',
     () => {
@@ -251,10 +254,11 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   }
   function syncBrandChrome() {
     const brand = loadBrandConfig();
-    const schoolTitle = brand.schoolName || user.tenantName;
+    const schoolTitle =
+      brand.schoolName || (user.tenantName === COPY.brand.school ? '' : user.tenantName);
     const productTitle = brand.productName || COPY.brand.product;
-    root.querySelector('.brand-text strong')!.textContent = schoolTitle;
-    root.querySelector('.brand-text span')!.textContent = productTitle;
+    root.querySelector('.brand-text strong')!.textContent = schoolTitle || productTitle;
+    root.querySelector('.brand-text span')!.textContent = schoolTitle ? productTitle : '';
     applyBrandVisuals(brand);
     document.title = resolveBrandTitle(brand);
   }
@@ -302,6 +306,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         space?.assignments.find((a) => a.id === assignmentId && a.isOpen) ??
         space?.assignments.find((a) => a.isOpen);
     if (k === state.k && (a?.id ?? '') === state.asgn) return;
+    $('toast').textContent = '';
     const prior = createDraft();
     for (const key of Object.keys(prior) as (keyof Draft)[])
       Object.assign(prior, { [key]: state[key] });
@@ -400,7 +405,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         : null;
     if (appeals) {
       appeals.id = 'billing-appeals';
-      main.prepend(appeals);
+      main.querySelector('.pagetitle')?.after(appeals);
     }
     const studioHost = main.querySelector<HTMLElement>('#studio-graph');
     callbacks.onPortalHosts?.({
@@ -494,6 +499,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   // Keep the list position only for a direct return, never across accounts or terms.
   let origin: { page: Page; top: number; query: string; filter: string } | undefined;
   function go(page: Page, k?: string, a?: string) {
+    $('toast').textContent = '';
     dialog.close();
     if (k) draftFor(k, a);
     if (page === 'gallery') resetGallery();

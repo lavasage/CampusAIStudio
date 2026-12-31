@@ -27,6 +27,12 @@ const breaks: Record<CampusRole, string[]> = {
   SCHOOL_ADMIN: ['wallet', 'members', 'brand'],
 };
 
+export function activeMenu(page: Page) {
+  if (page === 'detail') return 'spaces';
+  if (page === 'task') return 'tasks';
+  return page;
+}
+
 export function WorkspaceNavigation({
   page,
   role,
@@ -37,7 +43,7 @@ export function WorkspaceNavigation({
   host: HTMLElement;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const active = page === 'detail' ? 'spaces' : page === 'task' ? 'tasks' : page;
+  const active = activeMenu(page);
   const list = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const items = menus[role];

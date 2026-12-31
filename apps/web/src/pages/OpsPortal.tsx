@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   COPY,
   copyLabel,
   formatCopy,
-  LoginResponseSchema,
   OpenTicketSchema,
   OpsOverviewSchema,
   OpsMetricsSchema,
@@ -17,64 +16,12 @@ import {
   type PatrolStatus,
   type TicketDetail,
 } from '@campus-ai/shared';
-import { SingleSchoolLoginSchema } from '../adapters/auth-contracts.js';
 import { api, errorText, RequestError, segment } from '../adapters/http.js';
 import './ops.css';
 const c = COPY.ops;
 const nodeLabels = { ...COPY.campus.runStatus, ...c.nodeStatus };
 
-export function OpsLogin({ onAuthenticated }: { onAuthenticated: (user: SessionUser) => void }) {
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy) return;
-    const data = new FormData(e.currentTarget);
-    const request = SingleSchoolLoginSchema.safeParse({
-      account: String(data.get('account') ?? '').trim(),
-      password: data.get('password'),
-    });
-    if (!request.success) {
-      setError(COPY.errors.login.invalidRequest);
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const { user } = await api('/ops/auth/login', LoginResponseSchema, { body: request.data });
-      onAuthenticated(user);
-    } catch (err) {
-      setError(
-        err instanceof RequestError && err.code === 'CAMPUS_CHANNEL_REQUIRED'
-          ? COPY.errors.login.campusRequired
-          : err instanceof RequestError && err.status === 401
-            ? COPY.errors.login.invalidCredentials
-            : errorText(err),
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <main className="ops-login">
-      <form onSubmit={submit}>
-        <h1>{c.login}</h1>
-        <label>
-          {c.account}
-          <input autoComplete="username" name="account" placeholder={c.accountHint} required />
-        </label>
-        <label>
-          {c.password}
-          <input type="password" name="password" autoComplete="current-password" required />
-        </label>
-        {error && <p role="alert">{error}</p>}
-        <button className="ops-primary" disabled={busy}>
-          {busy ? COPY.login.submitting : COPY.login.submit}
-        </button>
-      </form>
-    </main>
-  );
-}
+export { OpsLogin } from './OpsLogin.js';
 export function OpsConsole({ user, onExpired }: { user: SessionUser; onExpired: () => void }) {
   const [data, setData] = useState<OpsOverview>(),
     [metrics, setMetrics] = useState<OpsMetrics>(),

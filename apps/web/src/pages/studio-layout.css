@@ -6,7 +6,7 @@
   --line: var(--divider);
   --red-ink: #ff938d;
   --stage: #141210;
-  scroll-padding-top: 54px;
+  scroll-padding-top: 12px;
   padding-block: 16px 32px;
 }
 .campus-workspace #main[data-page='studio'] .pagetitle {
@@ -14,15 +14,8 @@
 }
 #studio-links {
   background: var(--stage);
-  position: sticky;
-  top: -16px;
-  z-index: 3;
-  padding: 4px 0;
-  margin: 0 0 12px;
-  border-bottom: 1px solid var(--line);
-}
-#main:has(#draft-notice:not([hidden])) #studio-links {
-  position: static;
+  min-width: 0;
+  margin: 0 0 6px;
 }
 #studio-links nav {
   display: flex;
@@ -79,7 +72,7 @@
 }
 #main[data-page='studio'] .graph-panel .canvas-board {
   background-image: radial-gradient(#504840 0.8px, transparent 1px);
-  height: clamp(322px, 37vh, 460px);
+  height: clamp(262px, 34vh, 430px);
 }
 #main[data-page='studio'] .flow-tile {
   background: var(--elev);
@@ -109,8 +102,10 @@
   min-height: 38px;
   overflow-wrap: anywhere;
 }
-#main[data-page='studio'] .model-card:disabled {
-  opacity: 0.72;
+html[data-theme] .campus-workspace #main[data-page='studio'] .model-card:disabled {
+  opacity: 0.62;
+  border-style: dashed;
+  cursor: not-allowed;
 }
 #main[data-page='studio'] .assignment-brief {
   /* Contain the screen-reader description so jumping to the inspector
@@ -168,7 +163,7 @@ html[data-theme] .campus-workspace #main[data-page='studio'] .quote-line strong 
 @media (min-width: 1001px) {
   #main[data-page='studio'] .inspector {
     position: sticky;
-    top: 46px;
+    top: 0;
   }
 }
 @media (max-width: 1000px) {

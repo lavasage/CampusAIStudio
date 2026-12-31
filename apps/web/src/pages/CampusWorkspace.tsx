@@ -20,6 +20,7 @@ import './student-gate.css';
 import { WorkspaceNavigation } from '../components/WorkspaceNavigation.js';
 import './campus-layout.css';
 import './studio-layout.css';
+import './workspace-polish.css';
 
 const gateCopy = COPY.campus.studentGate;
 

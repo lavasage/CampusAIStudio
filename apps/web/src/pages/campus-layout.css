@@ -1,5 +1,3 @@
-/* Campus chrome stays in the selected theme. The canvas keeps a fixed
-   viewing surround so switching the shell never changes media contrast. */
 .campus-workspace {
   --bfa-black: #201b17;
   --bfa-silver: #858d90;
@@ -92,7 +90,7 @@ html[data-theme] .campus-workspace #identity {
   width: 17px;
   height: 17px;
 }
-html[data-theme] .campus-workspace #nav button.on {
+html[data-theme] .campus-workspace #nav button[aria-current='page'] {
   background: var(--red-wash);
   color: var(--red-ink);
   font-weight: 650;
@@ -401,9 +399,6 @@ html[data-theme] .campus-workspace #nav button.on {
 }
 .campus-workspace #main .space-media:after {
   display: none;
-}
-.campus-workspace #main .space-card:only-child:not(:has(img)) {
-  grid-column: 1/-1;
 }
 .campus-workspace #main[data-page='detail'] > .card {
   margin-bottom: 16px;

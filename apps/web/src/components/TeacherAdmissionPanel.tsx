@@ -271,14 +271,6 @@ export function TeacherAdmissionPanel({
     <div className="panel-stack space-subpanel" data-panel="teacher-admission">
       <div className="security-head">
         <h2>{isCourse ? admCopy.title : admCopy.projectTitle}</h2>
-        <button
-          type="button"
-          className="sec-ghost"
-          disabled={loading || Boolean(busy)}
-          onClick={() => setReloadTick((n) => n + 1)}
-        >
-          {COPY.campus.refresh}
-        </button>
       </div>
 
       {error && (

@@ -22,6 +22,7 @@ import {
 } from '../admission-actions.js';
 
 const teamCopy = COPY.campus.teams;
+const limitLabel = (value: number) => (value === 10000 ? COPY.campus.unlimited : value);
 
 export interface TeamMemberOption {
   userId: string;
@@ -106,8 +107,8 @@ export function TeamsPanel({
         if (!controller.signal.aborted) {
           setView(res);
           setMinSize(String(res.rules.minSize));
-          setMaxSize(String(res.rules.maxSize));
-          setMaxGroups(String(res.rules.maxGroups));
+          setMaxSize(res.rules.maxSize === 10000 ? '' : String(res.rules.maxSize));
+          setMaxGroups(res.rules.maxGroups === 10000 ? '' : String(res.rules.maxGroups));
           setAllowCreate(res.rules.allowCreate);
           setAllowJoin(res.rules.allowJoin);
           setLocked(res.rules.locked);
@@ -147,8 +148,8 @@ export function TeamsPanel({
     setError('');
     setNotice('');
     const minN = Number(minSize);
-    const maxN = Number(maxSize);
-    const maxG = Number(maxGroups);
+    const maxN = Number(maxSize || 10000);
+    const maxG = Number(maxGroups || 10000);
     if (
       !Number.isInteger(minN) ||
       !Number.isInteger(maxN) ||
@@ -351,14 +352,6 @@ export function TeamsPanel({
     <div className="panel-stack space-subpanel" data-panel="space-teams">
       <div className="security-head">
         <h2>{teamCopy.title}</h2>
-        <button
-          type="button"
-          className="sec-ghost"
-          disabled={loading || Boolean(busy)}
-          onClick={() => setReloadTick((n) => n + 1)}
-        >
-          {COPY.campus.refresh}
-        </button>
       </div>
 
       <p className="sec-banner info">
@@ -416,6 +409,7 @@ export function TeamsPanel({
                         type="number"
                         min={1}
                         max={10000}
+                        placeholder={COPY.campus.unlimited}
                         value={maxSize}
                         disabled={Boolean(busy)}
                         onChange={(e) => setMaxSize(e.target.value)}
@@ -427,6 +421,7 @@ export function TeamsPanel({
                         type="number"
                         min={1}
                         max={10000}
+                        placeholder={COPY.campus.unlimited}
                         value={maxGroups}
                         disabled={Boolean(busy)}
                         onChange={(e) => setMaxGroups(e.target.value)}
@@ -510,10 +505,10 @@ export function TeamsPanel({
                   {teamCopy.minSize}: {view.rules.minSize}
                 </span>
                 <span>
-                  {teamCopy.maxSize}: {view.rules.maxSize}
+                  {teamCopy.maxSize}: {limitLabel(view.rules.maxSize)}
                 </span>
                 <span>
-                  {teamCopy.maxGroups}: {view.rules.maxGroups}
+                  {teamCopy.maxGroups}: {limitLabel(view.rules.maxGroups)}
                 </span>
                 {view.rules.deadline && (
                   <span>
