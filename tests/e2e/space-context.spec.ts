@@ -92,3 +92,49 @@ test('stale workspace restores the new account without changing the former recen
   expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBe(prior);
   await tab.close();
 });
+
+test('project stage dialogs and invitation-only membership', async ({ page }) => {
+  const project = process.env.CAIS_E2E_PROJECT!;
+  await page.goto('/');
+  for (const name of [
+    copy.roles.TEACHER,
+    copy.login.demo.fill.replace('{role}', copy.roles.TEACHER),
+    copy.login.submit,
+  ])
+    await page.getByRole('button', { name, exact: true }).click();
+  await act(page, 'nav', 'spaces');
+  await act(page, 'space', project);
+  await page.locator('.ia-context [data-v^="assignments|"]').click();
+  for (const [action, title] of [
+    ['publish', '新建阶段'],
+    ['editAssignment', '编辑阶段'],
+  ] as const) {
+    await act(page, action);
+    await expect(page.locator('#dlgtitle')).toHaveText(title);
+    const dialog = page.locator('#dlg');
+    await expect(dialog).toContainText('阶段名称');
+    await expect(dialog).toContainText('阶段要求与说明');
+    if (action === 'publish') await expect(dialog).toContainText('标记为小组阶段');
+    await expect(dialog).not.toContainText('作业');
+    await page.keyboard.press('Escape');
+  }
+  await page.locator('.ia-context [data-v^="members|"]').click();
+  const tabs = page.locator('button[data-member-tab]');
+  await expect(tabs).toHaveText([copy.screening.members, copy.screening.assistants, /身份核验/]);
+  await expect(page.locator('#request-pane,.member-requests')).toHaveCount(0);
+  await tabs.last().click();
+  await expect(page.locator('#identity-claims-host')).toBeVisible();
+  await page.locator('#invite-open').click();
+  const drawer = page.locator('dialog.invite-drawer');
+  await drawer.getByRole('button', { name: copy.campus.admission.targetModePhone }).click();
+  const grid = drawer.locator('.panel-form-grid').filter({ has: page.locator('input[type=tel]') });
+  await expect(grid.locator('.sec-field')).toHaveCount(4);
+  expect(
+    await grid.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length),
+  ).toBe(1);
+  for (const type of ['tel', 'datetime-local']) {
+    const field = grid.locator('input[type=' + type + ']');
+    await expect(field).toBeVisible();
+    expect((await field.boundingBox())!.width).toBeGreaterThan(230);
+  }
+});

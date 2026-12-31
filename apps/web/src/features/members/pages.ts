@@ -115,7 +115,9 @@ export function memberPage(
     ...(manage
       ? [
           COPY.screening.assistants,
-          COPY.screening.requests + count((s as Space & Pending).pendingCount),
+          ...(s.type === 'COURSE'
+            ? [COPY.screening.requests + count((s as Space & Pending).pendingCount)]
+            : []),
         ]
       : []),
     ...(manage || role === 'SCHOOL_ADMIN' ? [COPY.screening.claims + count(pending)] : []),
@@ -151,7 +153,8 @@ export function memberPage(
     (manage
       ? '<div data-member-pane hidden>' +
         assistants +
-        '</div><div data-member-pane hidden id="request-pane"></div>'
+        '</div>' +
+        (s.type === 'COURSE' ? '<div data-member-pane hidden id="request-pane"></div>' : '')
       : '') +
     '<div data-member-pane hidden id="identity-claims-host"></div>' +
     (manage ? '<div id="space-admission-host"></div>' : '')

@@ -75,7 +75,7 @@
 .invite-drawer .panel-form {
   order: 3;
 }
-.invite-drawer .panel-form-grid {
+.campus-workspace #main dialog.invite-drawer .panel-form-grid {
   grid-template-columns: 1fr;
 }
 .invite-drawer .invite-qr-card {

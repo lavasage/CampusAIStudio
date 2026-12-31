@@ -290,7 +290,7 @@ it('filters by authorized ledger accounts without an account directory and prese
     displayName: '\u8bd5\u70b9\u6821\u7ba1\u7406\u5458',
   };
   const actor = { actorId: viewer.userId, actorAccount: viewer.account };
-  const ledger = [
+  const ledger: CampusData['ledger'] = [
     { ...ledgerEntry('COURSE_GRANT', 2), ...actor },
     { ...ledgerEntry('REGULAR_ALLOCATION', 1), ...actor },
     { ...ledgerEntry('ROSTER_ADDED', 0), actorId: teacher.userId, actorAccount: 'T001' },
@@ -306,6 +306,12 @@ it('filters by authorized ledger accounts without an account directory and prese
     expect(results).toBeDefined();
     return Array.from(results.matchAll(/<strong>#(\d+)<\/strong>/g), (match) => match[1]);
   };
+  ledger.unshift(ledgerEntry('SETTLED', 3));
+  for (const q of [c.systemActor, 'SyStEm', c.systemActor.slice(0, 1), c.ledgerEvents.SETTLED])
+    expect(ids(q)).toEqual(['4']);
+  expect(ids(c.systemActor, true)).toEqual([]);
+  expect(ids('T001')).toEqual(['1']);
+  ledger.shift();
   const queries = ['ADM01', 'adm01', viewer.displayName, `${viewer.displayName} · ADM01`];
   const withoutDot = `${viewer.displayName} ADM01`;
   for (const q of queries) expect(ids(q)).toEqual(['3', '2']);

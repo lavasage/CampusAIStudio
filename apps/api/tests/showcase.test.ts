@@ -73,12 +73,12 @@ async function fixture() {
   const { workflowRunId, assetId } = await deliver();
   const { id: submissionId } = await db.submission.create({ data: { ...owner, workflowRunId } });
   const denied = [students[0]!, await s.person('ta', 'TA'), await s.person('other', 'TEACHER')];
-  return { s, denied, submissionId, assetId, draft: await deliver() };
+  return { s, denied, assignmentId, submissionId, assetId, draft: await deliver() };
 }
 const get = (url: string, range?: string) =>
   fetch('http://127.0.0.1:' + testPort + url, { headers: range ? { range } : {} });
 it('publishes only bound deliveries, enforces owner and tenant, streams ranges and audits withdrawals', async () => {
-  const { s, denied, submissionId, assetId, draft } = await fixture();
+  const { s, denied, assignmentId, submissionId, assetId, draft } = await fixture();
   vi.stubEnv('CAS_TENANT_CODE', 'SHOW');
   const list = '/api/v1/public/showcase',
     root = '/showcase',
@@ -95,7 +95,15 @@ it('publishes only bound deliveries, enforces owner and tenant, streams ranges a
   expect((await request(s.teacher, root, { submissionId, assetId: draft.assetId })).status).toBe(
     404,
   );
-  for (const actor of [s.teacher, s.admin]) {
+  for (const [actor, displayName] of [
+    [s.teacher, '林小舟'],
+    [s.admin, 'Robin Woods'],
+  ] as const) {
+    await database.db.user.update({ where: { id: s.students[0]!.userId }, data: { displayName } });
+    await database.db.assignment.update({
+      where: { id: assignmentId },
+      data: { title: displayName + ' · Study' },
+    });
     await json(request(actor, root, { submissionId, assetId }));
     for (const person of denied) {
       expect((await request(person, root, { submissionId, assetId })).status).toBe(403);
@@ -114,6 +122,14 @@ it('publishes only bound deliveries, enforces owner and tenant, streams ranges a
       'year',
     ]);
     expect(work.authorName).toBe('匿名');
+    expect(JSON.stringify(work)).not.toContain(displayName);
+    await database.db.showcaseWork.update({
+      where: { id: work.id },
+      data: { authorName: displayName, title: displayName + ' · Legacy' },
+    });
+    const legacy = await json(get(list));
+    expect(legacy[0]).toMatchObject({ authorName: '匿名', title: '作品' });
+    expect(JSON.stringify(legacy)).not.toContain(displayName);
     expect(await (await get(work.mediaUrl)).text()).toBe('sample-video');
     const part = await get(work.mediaUrl, 'bytes=1-3');
     expect(part.status).toBe(206);
@@ -130,4 +146,16 @@ it('publishes only bound deliveries, enforces owner and tenant, streams ranges a
       where: { action: { startsWith: 'SHOWCASE_' }, resourceId: submissionId },
     }),
   ).toBe(4);
+  for (const authorCredit of ['S1000', '139 1234 5678', 'a@b.cn', 'x'.repeat(33)]) {
+    expect((await request(s.teacher, root, { submissionId, assetId, authorCredit })).status).toBe(
+      400,
+    );
+  }
+  await json(request(s.teacher, root, { submissionId, assetId, authorCredit: '  星河工作室  ' }));
+  expect((await json(get(list)))[0].authorName).toBe('星河工作室');
+  await json(request(s.admin, root, { submissionId, assetId }));
+  const [again] = await json(get(list));
+  expect(again.authorName).toBe('匿名');
+  await json(request(s.admin, remove, undefined, 'DELETE'));
+  expect((await get(again.mediaUrl)).status).toBe(404);
 }, 30000);

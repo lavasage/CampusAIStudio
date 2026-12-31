@@ -168,7 +168,7 @@ async function setup(t: Page, s: Page, admin: Page) {
   };
   await t.reload();
   await expect(t.locator('#main')).toHaveAttribute('data-page', 'home');
-  return { base, assignmentId, other, spaceId, submit, studentId };
+  return { base, assignmentId, other, spaceId, submit, studentId, assign };
 }
 
 test.describe('Class progress, feedback and portfolio', () => {
@@ -787,6 +787,54 @@ test.describe('Overlapping requests', () => {
   });
 });
 
+test('ledger search returns matching ordered IDs on screen, API and CSV', async ({
+  page: t,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120000);
+  const s = await browser.newPage({ baseURL }),
+    admin = await browser.newPage({ baseURL, viewport: t.viewportSize() });
+  try {
+    const f = await setup(t, s, admin);
+    await f.submit();
+    await f.submit(f.other);
+    await admin.reload();
+    await expect(admin.locator('#main')).toHaveAttribute('data-page', 'home');
+    await act(admin, 'nav', 'ledger');
+    await admin.locator('#filterSpace').selectOption(f.spaceId);
+    await admin.locator('#ledgerSort').selectOption('amount_asc');
+    for (const q of [c.systemActor, 'SyStEm', 'T001', c.ledgerEvents.SETTLED]) {
+      await admin.locator('#searchText').fill(q);
+      const rows: { id: string }[] = await request(
+        admin,
+        '/ledger?' + new URLSearchParams({ q, spaceId: f.spaceId, sort: 'amount_asc' }),
+      );
+      const ids = rows.map((r) => r.id);
+      expect(ids.length).toBeGreaterThan(0);
+      if (q !== 'T001') expect(ids).toHaveLength(2);
+      await expect(admin.locator('#ledgerResults tbody tr td:first-child strong')).toHaveText(
+        ids.map((id) => '#' + id),
+      );
+      const [download] = await Promise.all([
+        admin.waitForEvent('download'),
+        admin.locator('[data-a=export][data-v=filtered]').click(),
+      ]);
+      const csv = await readFile(await download.path(), 'utf8');
+      expect(
+        csv
+          .trim()
+          .split(/\r?\n/)
+          .slice(1)
+          .map((line) => line.split('"')[1]),
+      ).toEqual(ids);
+    }
+  } finally {
+    await s.close();
+    await admin.close();
+  }
+});
+
 test('dashboard keeps selected assignment through detail and studio', async ({
   page: t,
   browser,
@@ -796,9 +844,15 @@ test('dashboard keeps selected assignment through detail and studio', async ({
     admin = await browser.newPage({ baseURL });
   try {
     const f = await setup(t, s, admin);
+    for (const title of ['Tone', 'Shape', 'Light']) await f.assign(title);
     await s.reload();
     const path = s.locator('[data-a=section][data-v^="overview|' + f.spaceId + '|"]').last();
     const task = (await path.getAttribute('data-v'))!.split('|')[2]!;
+    const folded = path.locator('xpath=ancestor::details[1]');
+    await expect(folded).toHaveCount(1);
+    await expect(path).toBeHidden();
+    await folded.locator('summary').click();
+    await expect(path).toBeVisible();
     await path.click();
     const card = s.locator('.asgn-card[aria-current=true]');
     await expect(card).toBeInViewport();

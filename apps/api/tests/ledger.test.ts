@@ -93,6 +93,17 @@ describe('PostgreSQL education, governance and audit routes', () => {
       eventType: string;
       reason: string;
     };
+    await db.walletLedgerEntry.create({
+      data: {
+        tenantId: s.tenantId,
+        spaceId: c.spaceId,
+        actorId: 'SYSTEM',
+        targetStudent: student.userId,
+        eventType: 'SETTLED',
+        deltaPoints: 13,
+        reason: 'Settlement',
+      },
+    });
     const all: Entry[] = await json(request(s.admin, '/ledger'));
     for (const date of ['from=2099-01-01T00:00:00.000Z', 'until=1999-01-01T00:00:00.000Z']) {
       expect(await json(request(s.admin, '/ledger?' + date))).toEqual([]);
@@ -104,7 +115,26 @@ describe('PostgreSQL education, governance and audit routes', () => {
     const personal: Entry[] = await json(request(student, '/ledger'));
     expect(personal.length).toBeGreaterThan(0);
     for (const row of personal) expect(row).toMatchObject({ actorId: '', actorAccount: null });
+    const eventQuery = new URLSearchParams({
+      spaceId: c.spaceId,
+      q: COPY.campus.ledgerEvents.SETTLED,
+    });
+    const settled = all.filter((r) => r.eventType === 'SETTLED').map((r) => r.id);
+    expect(settled).toHaveLength(1);
+    expect((await json(request(s.admin, '/ledger?' + eventQuery))).map((r: Entry) => r.id)).toEqual(
+      settled,
+    );
+    const exported = await request(s.admin, '/ledger/export.csv?' + eventQuery);
+    expect(
+      (await exported.text())
+        .split('\r\n')
+        .slice(1)
+        .map((r) => r.split('"')[1]),
+    ).toEqual(settled);
     for (const [q, actorId, eventType] of [
+      [COPY.campus.systemActor, 'SYSTEM', ''],
+      ['SyStEm', 'SYSTEM', ''],
+      ['系', 'SYSTEM', ''],
       ['项目负责人', s.teacher.userId, ''],
       ['t001', s.teacher.userId, ''],
       ['试点校管理员', s.admin.userId, ''],

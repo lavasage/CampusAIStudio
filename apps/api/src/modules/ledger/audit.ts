@@ -62,7 +62,7 @@ export async function auditRows(
     filters.push(Prisma.sql`strpos(lower(concat_ws(' ',e."taskId",e."eventType",
     coalesce(${JSON.stringify(COPY.campus.ledgerEvents)}::jsonb ->> e."eventType", ${COPY.campus.otherLedgerEvent}),
     ${JSON.stringify(COPY.campus.ledgerReasons)}::jsonb -> e."eventType" ->> ${reason}, ${reason},s.name,
-    ${restricted ? Prisma.sql`''` : Prisma.sql`concat_ws(' ',e."actorId",u.account,e.approver,concat_ws(' · ',op."displayName",op.account))`})),lower(${query.q}))>0`);
+    ${restricted ? Prisma.sql`''` : Prisma.sql`concat_ws(' ',e."actorId",CASE WHEN e."actorId"='SYSTEM' THEN ${COPY.campus.systemActor} END,u.account,e.approver,concat_ws(' · ',op."displayName",op.account))`})),lower(${query.q}))>0`);
   const order = {
     time_desc: Prisma.sql`e."createdAt" DESC, e.id DESC`,
     amount_asc: Prisma.sql`"signedPoints" ASC,e.id DESC`,

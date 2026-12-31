@@ -1,3 +1,4 @@
+import { assignmentLabels } from '../features/ia/assignment-labels.js';
 import { current as currentTask } from '../features/ia/spaces.js';
 import { withAdmission } from '../features/ia/admission.js';
 import { handleSection } from '../features/ia/sections.js';
@@ -967,6 +968,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   }
   function openPublish(s: Space) {
     const { v } = view;
+    const labels = assignmentLabels(s.type);
     const models = MODEL_CATALOG.map(
       (m) =>
         '<label class="check-option"><input type="checkbox" name="models" value="' +
@@ -978,10 +980,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         '</label>',
     ).join('');
     modal(
-      c.publish,
-      input('title', c.title, 'text', '', 'maxlength="200"') +
+      labels.publish,
+      input('title', labels.title, 'text', '', 'maxlength="200"') +
         v.field(
-          c.stageName,
+          labels.stageName,
           v.inp(
             'stage',
             s.policy.stages.find((stage) => [c.boards.draft, 'Draft', 'draft'].includes(stage.name))
@@ -994,7 +996,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         ) +
         stageDatalist(s) +
         v.field(
-          c.requirements,
+          labels.requirements,
           '<textarea id="requirements" rows="4" maxlength="4000" placeholder="' +
             esc(c.requirementsPlaceholder) +
             '"></textarea>',
@@ -1008,12 +1010,12 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         esc(c.classroom) +
         '</label>' +
         '<label class="check-option"><input type="checkbox" id="manualSubmission">' +
-        esc(c.manualSubmissionToggle) +
+        esc(labels.manualSubmissionToggle) +
         '</label><p class="field-hint">' +
-        esc(c.manualSubmissionHint) +
+        esc(labels.manualSubmissionHint) +
         '</p>' +
         '<label class="check-option"><input type="checkbox" id="groupWork">' +
-        esc(c.groupWorkToggle) +
+        esc(labels.groupWorkToggle) +
         '</label><p class="field-hint">' +
         esc(c.groupWorkHint) +
         '</p><fieldset><legend>' +
@@ -1048,7 +1050,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           ...(checked('manualSubmission') ? { manualSubmission: true } : {}),
           ...(checked('groupWork') ? { groupWork: true } : {}),
         });
-        await saved(spacePath(s) + '/assignments', payload);
+        await saved(spacePath(s) + '/assignments', payload, labels.saved);
       },
     );
   }
@@ -1056,15 +1058,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     const a = s.assignments.find((item) => item.id === assignmentId);
     if (!a) return;
     const { v } = view;
+    const labels = assignmentLabels(s.type);
     modal(
-      c.editAssignment,
-      input('editTitle', c.title, 'text', a.title, 'maxlength="200"') +
+      labels.editAssignment,
+      input('editTitle', labels.title, 'text', a.title, 'maxlength="200"') +
         v.row(
-          c.submissionMode,
-          a.manualSubmission ? c.manualSubmissionMode : c.autoSubmissionMode,
+          labels.submissionMode,
+          a.manualSubmission ? c.manualSubmissionMode : labels.autoSubmissionMode,
         ) +
         v.field(
-          c.stageName,
+          labels.stageName,
           v.inp(
             'editStage',
             a.stage ?? '',
@@ -1074,7 +1077,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         ) +
         stageDatalist(s) +
         v.field(
-          c.requirements,
+          labels.requirements,
           '<textarea id="editRequirements" rows="5" maxlength="4000" placeholder="' +
             esc(c.requirementsPlaceholder) +
             '">' +
@@ -1092,7 +1095,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         '<label class="check-option"><input type="checkbox" id="editOpen" ' +
         (a.isOpen ? 'checked' : '') +
         '>' +
-        esc(c.assignmentOpenToggle) +
+        esc(labels.assignmentOpenToggle) +
         '</label>',
       async () => {
         const stageRaw = val('editStage').trim();
@@ -1114,7 +1117,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         await saved(
           spacePath(s) + '/assignments/' + segment(a.id) + '/update',
           body,
-          c.assignmentUpdated,
+          labels.assignmentUpdated,
         );
       },
     );

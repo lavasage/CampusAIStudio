@@ -12,7 +12,37 @@ import { appendAudit } from '../observability-audit/audit.js';
 import { serve, type Media, type Budget } from './stream.js';
 
 const key = z.string().min(1).max(160);
-const input = z.object({ submissionId: key, assetId: key }).strict();
+const anonymous = '匿名';
+const credit = z
+  .string()
+  .trim()
+  .min(1)
+  .max(32)
+  .regex(/^[\p{L}\p{M} ·.'’-]+$/u);
+const input = z
+  .object({ submissionId: key, assetId: key, authorCredit: credit.optional() })
+  .strict();
+
+type Identity = { displayName: string; account: string; id: string };
+function publicTitle(title: string, user: Identity, legacy?: string) {
+  const fold = (value: string) =>
+    value
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[\s\p{Cf}]+/gu, '');
+  const text = fold(title);
+  return [user.displayName, user.account, user.id, legacy].some(
+    (value) => value && text.includes(fold(value)),
+  ) || /@|\d{5,}|[a-z]\d{3,}/.test(text)
+    ? '作品'
+    : title;
+}
+function publicCredit(value: unknown, user: Identity) {
+  const result = credit.safeParse(value);
+  if (!result.success) return null;
+  const name = result.data.toLowerCase();
+  return [user.account, user.id].some((v) => name.includes(v.toLowerCase())) ? null : result.data;
+}
 const root = '/api/v1/showcase',
   publicRoot = '/api/v1/public/showcase';
 const joins = Prisma.sql`
@@ -25,12 +55,14 @@ const joins = Prisma.sql`
 const valid = Prisma.sql`${generatedMedia} AND a."contentType" NOT LIKE 'audio/%'`;
 const published = Prisma.sql`${joins} JOIN "ShowcaseWork" p ON
  (p."tenantId",p."submissionId",p."assetId")=(b."tenantId",b.id,a.id)
- JOIN "Tenant" t ON t.id=p."tenantId" WHERE ${valid}`;
+ JOIN "User" u ON (u."tenantId",u.id)=(b."tenantId",b."studentId") JOIN "Tenant" t ON t.id=p."tenantId" WHERE ${valid}`;
 type Work = {
   id: string;
   submissionId: string;
   title: string;
   authorName: string;
+  authorCredit: string | null;
+  student: Identity;
   year: number;
   mediaType: string;
 };
@@ -50,6 +82,7 @@ async function change(
   trace: string,
   submissionId: string,
   assetId?: string,
+  authorCredit?: string,
 ) {
   const { tenantId, userId } = actor;
   return db.$transaction(async (tx) => {
@@ -65,15 +98,11 @@ async function change(
       const [item] = await tx.$queryRaw<{ contentType: string }[]>`SELECT a."contentType" ${joins}
  WHERE b."tenantId"=${tenantId} AND b.id=${submissionId} AND a.id=${assetId} AND ${valid}`;
       if (!item) return null;
-      const { displayName, account, id } = sub.member.user;
-      const clean = (value: string, fallback: string) =>
-        value.includes(account) || value.includes(id) || /@|\d{5,}|\b[A-Za-z]\d{3,}\b/.test(value)
-          ? fallback
-          : value;
       const data = {
         assetId,
-        title: clean(sub.assignment.title, '作品'),
-        authorName: clean(displayName, '匿名'),
+        title: publicTitle(sub.assignment.title, sub.member.user),
+        authorName: anonymous,
+        authorCredit: publicCredit(authorCredit, sub.member.user),
         year: sub.submittedAt.getUTCFullYear(),
         mediaType: item.contentType.split('/')[0]!,
         publishedById: userId,
@@ -106,11 +135,18 @@ export function registerShowcase(
   app.get(publicRoot, async () => {
     const rows = await db.$queryRaw<
       Work[]
-    >`SELECT p.id,p."submissionId",p.title,p."authorName",p.year,p."mediaType" ${published}
+    >`SELECT p.id,p."submissionId",p.title,p."authorName",p."authorCredit",p.year,p."mediaType",
+    json_build_object('id',u.id,'account',u.account,'displayName',u."displayName") AS student ${published}
  AND t.code=${configuredTenant() ?? ''} ORDER BY p."sortOrder",p."publishedAt" DESC,p.id`;
-    return rows.map((row) => {
+    return rows.map(({ student, authorCredit, authorName, title, ...row }) => {
       const mediaUrl = publicRoot + '/' + encodeURIComponent(row.id) + '/media';
-      return { ...row, mediaUrl, posterUrl: row.mediaType === 'image' ? mediaUrl : null };
+      return {
+        ...row,
+        title: publicTitle(title, student, authorName),
+        authorName: publicCredit(authorCredit, student) ?? anonymous,
+        mediaUrl,
+        posterUrl: row.mediaType === 'image' ? mediaUrl : null,
+      };
     });
   });
   app.get(
@@ -135,8 +171,14 @@ export function registerShowcase(
   app.post(root, { schema: { body: input } }, async (req, reply) => {
     const actor = await editor(db, req);
     return (
-      (await change(db, actor, req.id, req.body.submissionId, req.body.assetId)) ??
-      reply.code(404).send()
+      (await change(
+        db,
+        actor,
+        req.id,
+        req.body.submissionId,
+        req.body.assetId,
+        req.body.authorCredit,
+      )) ?? reply.code(404).send()
     );
   });
   app.delete(

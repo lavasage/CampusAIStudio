@@ -65,8 +65,8 @@ export function ledgerRows(
 ) {
   const resolveActor = actorDirectory(data);
   function ledgerActor(row: CampusData['ledger'][number]) {
-    const label = resolveActor(row.actorId, nameOf(row.actorId, ''));
     const account = row.actorId && publicText(row.actorAccount ?? '');
+    const label = resolveActor(row.actorId, nameOf(row.actorId, account || copy.hiddenActor));
     return account && !label.split(' · ').includes(account) ? `${label} · ${account}` : label;
   }
   return data.ledger.map((l) => ({
