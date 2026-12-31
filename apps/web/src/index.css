@@ -1,5 +1,18 @@
 @import 'tailwindcss' source('./');
 
+html,
+body,
+* {
+  /* The workspace prototype injects a scoped thin scrollbar after this stylesheet. */
+  scrollbar-width: none !important;
+  -ms-overflow-style: none;
+}
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
 :root {
   --ui:
     Inter, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif;

@@ -825,3 +825,54 @@ it('distinguishes repeat submissions and marks only the current review card', ()
     expect(current[0]).toContain('data-v="' + reviewPick + '"');
   }
 });
+
+it('groups actionable work, keeps the submitted asset and limits the initial task list', () => {
+  const pending = {
+    ...space,
+    pendingCount: 2,
+    submissions: [{ ...space.submissions[0]!, review: null }],
+  };
+  const snapshot = {
+    ...data,
+    pendingCount: 1,
+    items: [
+      pending,
+      { ...pending, id: 'second' },
+      { ...pending, id: 'proj', type: 'PROJECT' as const },
+    ],
+  };
+  const html = presentation(teacher, state('home'), snapshot).page();
+  expect(html.match(/class="ia-action"/g)).toHaveLength(4);
+  expect(html).toContain('<strong>2</strong><span>' + c.ia.pendingGrade);
+  expect(html).toContain('<strong>6</strong><span>' + c.ia.pendingMembers);
+  expect(html).toContain('data-v="review|course|pending"');
+  expect(html).toContain('data-v="review|proj|pending"');
+  expect(html).toContain('data-a="work" data-v="work"');
+  expect(html).toContain('/api/v1/assets/original/content?preview=1');
+  expect(html).toContain('Alex');
+  expect(html.split('<details>')[0]!.match(/class="ia-task"/g)).toHaveLength(4);
+  expect(html.match(/class="ia-task"/g)).toHaveLength(6);
+  expect(html).toContain('max="2" value="1"');
+  expect(html).not.toContain('<aside>');
+});
+it('shows warnings only at low absolute or proportional balances', () => {
+  const render = (left: string, total: string) =>
+    presentation(teacher, state('home'), {
+      ...data,
+      items: [
+        { ...space, view: { ...space.view, poolAvailablePoints: left, budgetPoints: total } },
+      ],
+    }).page();
+  for (const [left, total] of [
+    ['0', '0'],
+    ['200', '400'],
+    ['300', '1500'],
+  ] as const)
+    expect(render(left, total)).toContain(c.ia.reminders);
+  for (const left of ['2400', '11818']) {
+    const html = render(left, '11900');
+    expect(html).not.toContain('<aside>');
+    expect(html).not.toContain('class="ia-action"');
+    expect(html).toContain(c.ia.clearInbox);
+  }
+});

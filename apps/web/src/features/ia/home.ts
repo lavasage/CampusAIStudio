@@ -5,14 +5,20 @@ import { COPY } from '@campus-ai/shared';
 import type { Views } from 'virtual:campus-prototype';
 import {
   c,
+  assetUrl,
+  escapeHtml as esc,
   formatPoints,
   type Space as BaseSpace,
   type CampusData as BaseData,
 } from '../../adapters/campus-data.js';
 import { formatDueAt, isPastDue } from '../../adapters/contracts.js';
-import { available, link, stats, kind, type UI } from './spaces.js';
+import { available, link, stats, type Task, type UI } from './spaces.js';
 import type { CampusRole } from '../../adapters/prototype-views.js';
 
+import { mediaKind } from '../../adapters/delivery-media.js';
+import './home.css';
+
+const labels = COPY.campus.ia;
 function section(v: Views, title: string, rows: string[]) {
   return rows.length ? v.card(title, rows.join('')) : '';
 }
@@ -44,145 +50,228 @@ function guide(v: Views, spaces: Space[]) {
     );
   return section(v, COPY.campus.ia.start, rows);
 }
+
+function button(cls: string, action: string, value: string, body: string) {
+  return (
+    '<button class="' +
+    cls +
+    '" data-a="' +
+    action +
+    '" data-v="' +
+    esc(value) +
+    '">' +
+    body +
+    '</button>'
+  );
+}
 function inbox(v: Views, data: CampusData, spaces: Space[]) {
-  const rows: string[] = [];
-  if (data.pendingCount)
-    rows.push(
-      v.row(
-        COPY.campus.ia.claims,
-        String(data.pendingCount),
-        v.btn(COPY.campus.ia.view, 'nav', 'claims', 'ghost small'),
-      ),
-    );
-  for (const s of spaces) {
-    const n = stats(s).pending;
-    if (n)
-      rows.push(
-        v.row(
-          s.type === 'PROJECT' ? COPY.campus.ia.pendingAccept : COPY.campus.ia.pendingGrade,
-          s.name + ' · ' + n,
-          link(v, COPY.campus.ia.pending + ' ' + n, 'review', s, 'pending'),
-        ),
-      );
-    if (s.pendingCount)
-      rows.push(
-        v.row(
-          COPY.campus.ia.pendingMembers,
-          s.name + ' · ' + s.pendingCount,
-          link(v, COPY.campus.ia.check, 'members', s),
-        ),
-      );
+  const groups = new Map<string, { count: number; action: string; value: string }>();
+  function add(label: string, count: number, action: string, value: string) {
+    if (count <= 0) return;
+    const group = groups.get(label);
+    if (group) group.count += count;
+    else groups.set(label, { count, action, value });
   }
-  return section(v, COPY.campus.ia.inbox, rows);
+  for (const s of spaces) {
+    add(
+      s.type === 'PROJECT' ? labels.pendingAccept : labels.pendingGrade,
+      stats(s).pending,
+      'section',
+      'review|' + s.id + '|pending',
+    );
+  }
+  add(labels.pendingClaims, data.pendingCount ?? 0, 'nav', 'claims');
+  for (const s of spaces)
+    add(labels.pendingMembers, s.pendingCount ?? 0, 'section', 'members|' + s.id + '|');
+  if (!groups.size) return guide(v, spaces) || '<p class="ia-clear">' + labels.clearInbox + '</p>';
+  return (
+    '<section aria-label="' +
+    labels.inbox +
+    '" class="ia-actions">' +
+    Array.from(groups, ([label, g]) =>
+      button(
+        'ia-action',
+        g.action,
+        g.value,
+        '<strong>' +
+          g.count +
+          '</strong><span>' +
+          label +
+          '</span><span aria-hidden="true">→</span>',
+      ),
+    ).join('') +
+    '</section>'
+  );
+}
+function cover(s: Space, runId: string | null) {
+  const assets = s.runs.find((r) => r.id === runId)?.nodes.flatMap((n) => n.assets) ?? [];
+  const image = assets.filter((a) => mediaKind(a) === 'image').at(-1);
+  const video = assets.filter((a) => mediaKind(a) === 'video').at(-1);
+  const src = image
+    ? ' style="background-image:url(&quot;' + esc(assetUrl(image.id, true)) + '&quot;)"'
+    : '';
+  const frame =
+    !image && video
+      ? '<video muted playsinline preload="metadata" src="' +
+        esc(assetUrl(video.id, true)) +
+        '#t=0.1"></video>'
+      : '';
+  return '<span class="ia-film" aria-hidden="true"><span' + src + '>' + frame + '</span></span>';
 }
 function recentWorks(v: Views, spaces: Space[]) {
   const items = spaces
     .flatMap((s) => s.submissions.map((w) => ({ s, w })))
     .sort((x, y) => Date.parse(y.w.submittedAt) - Date.parse(x.w.submittedAt))
-    .slice(0, 5);
-  return section(
-    v,
-    COPY.campus.ia.recentWorks,
-    items.map(({ s, w }) =>
-      v.row(
-        s.assignments.find((a) => a.id === w.assignmentId)?.title ?? c.assignment,
-        s.name + ' · ' + (s.view.members?.find((m) => m.userId === w.studentId)?.displayName ?? ''),
-        v.btn(w.review ? COPY.campus.ia.view : COPY.campus.ia.review, 'work', w.id, 'ghost small'),
-      ),
-    ),
+    .slice(0, 4);
+  if (!items.length) return '';
+  return v.card(
+    labels.recentWorks,
+    '<div class="ia-gallery">' +
+      items
+        .map(({ s, w }) => {
+          const title = s.assignments.find((a) => a.id === w.assignmentId)?.title ?? c.assignment;
+          const name =
+            s.view.members?.find((m) => m.userId === w.studentId)?.displayName ??
+            COPY.roles.STUDENT;
+          return button(
+            'ia-work',
+            'work',
+            w.id,
+            cover(s, w.workflowRunId) +
+              '<strong>' +
+              esc(title) +
+              '</strong><small>' +
+              esc(name) +
+              ' · ' +
+              esc(s.name) +
+              '</small>',
+          );
+        })
+        .join('') +
+      '</div>',
   );
 }
 function resources(v: Views, spaces: Space[], role: CampusRole) {
   if (role === 'TA') return '';
   return section(
     v,
-    COPY.campus.ia.reminders,
+    labels.reminders,
     spaces
-      .slice()
+      .filter((s) => {
+        const {
+          myAvailablePoints,
+          myLimitPoints,
+          budgetPoints,
+          poolAvailablePoints,
+          unallocatedPoints,
+        } = s.view;
+        if ((myAvailablePoints ?? poolAvailablePoints ?? unallocatedPoints ?? budgetPoints) == null)
+          return false;
+        const left = BigInt(available(s));
+        const total = myAvailablePoints != null ? myLimitPoints : budgetPoints;
+        return left <= 200n || (total != null && left * 5n <= BigInt(total));
+      })
       .sort((a, b) => Number(available(a)) - Number(available(b)))
-      .slice(0, 5)
-      .map((s) =>
-        v.row(
-          s.name,
-          Number(available(s)) < 100 ? COPY.campus.ia.low : COPY.campus.ia.available,
-          link(v, formatPoints(available(s)), 'resources', s),
-        ),
-      ),
+      .map((s) => v.row(s.name, labels.low, link(v, formatPoints(available(s)), 'resources', s))),
   );
 }
-export function home(v: Views, data: CampusData, ui: UI, role: CampusRole) {
-  const teacher = role === 'TEACHER',
-    student = role === 'STUDENT';
-  const spaces = data.items.filter((s) => s.status === 'ACTIVE');
+function taskRow(s: Space, a: Task, teacher: boolean, launch: boolean) {
+  const { submitted, members } = stats(s, a);
+  const progress = teacher
+    ? '<span class="ia-meter"><progress aria-label="' +
+      labels.submit +
+      '" max="' +
+      Math.max(1, members) +
+      '" value="' +
+      submitted +
+      '"></progress>' +
+      submitted +
+      '/' +
+      members +
+      '</span>'
+    : '';
+  return button(
+    'ia-task',
+    launch ? 'launch' : 'section',
+    (launch ? '' : 'overview|') + s.id + '|' + a.id,
+    '<span><strong>' +
+      esc(a.title) +
+      '</strong><small>' +
+      (s.type === 'PROJECT' ? c.project : labels.course) +
+      ' · ' +
+      esc(s.name) +
+      '</small></span><span><small>' +
+      esc(formatDueAt(a.dueAt)) +
+      '</small>' +
+      progress +
+      (launch ? labels.launch : '') +
+      '</span>',
+  );
+}
+function ongoing(v: Views, spaces: Space[], role: CampusRole) {
   const tasks = spaces
     .flatMap((s) =>
-      s.assignments.filter((a) => a.isOpen && !isPastDue(a.dueAt)).map((a) => ({ a, s })),
+      s.assignments.filter((a) => a.isOpen && !isPastDue(a.dueAt)).map((a) => ({ s, a })),
     )
     .sort(
       (x, y) =>
         (x.a.dueAt ? Date.parse(x.a.dueAt) : Infinity) -
         (y.a.dueAt ? Date.parse(y.a.dueAt) : Infinity),
     );
-  const first = tasks.find(({ s, a }) => !stats(s, a).submitted);
-  const recent = ui.recent.length
-    ? ui.recent.flatMap((id) => data.items.filter((s) => s.id === id))
-    : spaces.slice(0, 3);
-  const term = data.terms.find((t) => t.id === data.semesterId)?.termCode ?? COPY.campus.ia.home;
+  if (!tasks.length) return '';
+  const student = role === 'STUDENT';
+  const first = student ? tasks.find(({ s, a }) => !stats(s, a).submitted) : undefined;
+  const rows = tasks.map((item) => taskRow(item.s, item.a, role === 'TEACHER', first === item));
+  const more =
+    rows.length > 4
+      ? '<details><summary>' +
+        labels.moreTasks +
+        ' (+' +
+        (rows.length - 4) +
+        ')</summary>' +
+        rows.slice(4).join('') +
+        '</details>'
+      : '';
+  return v.card(student ? labels.myTasks : labels.ongoing, rows.slice(0, 4).join('') + more);
+}
+function compactRecent(v: Views, data: CampusData, ui: UI) {
+  const links = ui.recent
+    .flatMap((id) => data.items.filter((s) => s.id === id))
+    .map((s) => v.btn(s.name, 'space', s.id, 'ghost small'));
+  return links.length
+    ? '<div class="ia-quick card"><small>' + labels.recent + '</small>' + links.join('') + '</div>'
+    : '';
+}
+export function home(v: Views, data: CampusData, ui: UI, role: CampusRole) {
+  const teacher = role === 'TEACHER',
+    student = role === 'STUDENT';
+  const spaces = data.items.filter((s) => s.status === 'ACTIVE');
+  const term = data.terms.find((t) => t.id === data.semesterId)?.termCode ?? labels.home;
   const main =
-    (teacher ? guide(v, spaces) : '') +
-    (!student ? inbox(v, data, spaces) : '') +
-    section(
-      v,
-      student ? COPY.campus.ia.myTasks : COPY.campus.ia.ongoing,
-      tasks.map(({ s, a }) => {
-        const n = stats(s, a);
-        const progress = teacher ? ' · ' + n.submitted + ' / ' + n.members : '';
-        const action =
-          student && first?.a.id === a.id
-            ? v.btn(COPY.campus.ia.launch, 'launch', s.id + '|' + a.id)
-            : link(v, teacher ? COPY.campus.ia.progress : COPY.campus.ia.view, 'overview', s, a.id);
-        return v.row(a.title, s.name + progress + ' · ' + formatDueAt(a.dueAt), action);
-      }),
-    ) +
-    (teacher ? recentWorks(v, spaces) : '');
-  const aside =
-    section(
-      v,
-      COPY.campus.ia.recent,
-      recent.map((s) =>
-        v.row(s.name, kind(s), v.btn(COPY.campus.ia.enter, 'space', s.id, 'ghost small')),
-      ),
-    ) +
-    resources(v, spaces, role) +
-    section(
-      v,
-      COPY.campus.ia.upcoming,
-      tasks
-        .filter(({ a }) => a.dueAt && !isPastDue(a.dueAt))
-        .slice(0, 5)
-        .map(({ a, s }) =>
-          v.row(a.title, formatDueAt(a.dueAt), link(v, COPY.campus.ia.view, 'overview', s, a.id)),
-        ),
-    );
+    (teacher && (spaces.length || data.pendingCount)
+      ? inbox(v, data, spaces) + recentWorks(v, spaces)
+      : '') + ongoing(v, spaces, role);
+  const aside = resources(v, spaces, role);
   return (
     v.heading(c.home) +
     '<div class="library">' +
     v.row(
       term,
       '',
-      (teacher ? v.btn('＋ ' + COPY.campus.ia.newSpace, 'create') : '') +
+      (teacher ? v.btn('＋ ' + labels.newSpace, 'create') : '') +
         v.btn(c.spaces, 'nav', 'spaces', 'ghost'),
     ) +
     '<div class="ia-home"><div>' +
     (main ||
       v.card(
-        teacher ? COPY.campus.ia.firstSpace : COPY.campus.ia.spaces,
+        teacher ? labels.firstSpace : labels.spaces,
         student
-          ? v.btn(COPY.campus.ia.invites, 'nav', 'invites')
+          ? v.btn(labels.invites, 'nav', 'invites')
           : v.btn(c.spaces, 'nav', 'spaces', 'ghost'),
       )) +
-    '</div><aside>' +
-    aside +
-    '</aside></div></div>'
+    compactRecent(v, data, ui) +
+    '</div>' +
+    (aside ? '<aside>' + aside + '</aside>' : '') +
+    '</div></div>'
   );
 }

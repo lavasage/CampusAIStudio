@@ -17,16 +17,61 @@ html[data-theme='dark'] .app-frame:has(#role-login) {
 .app-frame:has(#role-login) .app-bar {
   border: 0;
 }
-.app-frame:has(#role-login) .theme-button {
-  border-radius: 50%;
+
+.login-theme {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.login-theme button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+}
+.login-theme button:hover {
+  color: var(--ink);
+}
+.login-theme button[aria-pressed='true'] {
+  background: var(--wash);
+  color: var(--accent);
+}
+.login-theme svg {
+  width: 18px;
+  height: 18px;
 }
 .app-frame .login-stage:has(#role-login) {
   grid-template-columns: minmax(0, 432px);
-  padding-block: 24px 6vh;
+  padding-block: 24px;
+  gap: 24px;
+  align-content: center;
 }
-.app-frame .login-stage:has(.cinema) {
-  grid-template-columns: minmax(0, 1fr) minmax(400px, 432px);
-  gap: 5vw;
+@media (min-width: 960px) {
+  .app-frame .login-stage:has(#role-login) {
+    width: 100%;
+    grid-template-columns: 56% 44%;
+    gap: 0;
+    padding-block: 12px 92px;
+  }
+  #role-login {
+    grid-area: 1/2;
+    justify-self: center;
+    max-width: min(432px, calc(100% - 32px));
+  }
+  .cinema {
+    grid-area: 1/1;
+    width: min(90%, 850px);
+    justify-self: center;
+  }
 }
 #role-login {
   width: 100%;
@@ -189,11 +234,7 @@ html[data-theme='dark'] .app-frame:has(#role-login) {
   right: 2vw;
   top: 2vh;
 }
-@media (max-width: 900px) {
-  .app-frame .login-stage:has(.cinema) {
-    grid-template-columns: minmax(0, 432px);
-    gap: 24px;
-  }
+@media (width < 960px) {
   .cinema {
     order: 2;
     margin-bottom: 44px;
@@ -211,11 +252,21 @@ html[data-theme='dark'] .app-frame:has(#role-login) {
   }
 }
 
-.app-frame:has(#role-login) .theme-button {
-  font-size: 0;
-  gap: 0;
-  justify-content: center;
-  padding: 0;
-  width: 40px;
-  height: 40px;
+@media (max-width: 480px) {
+  .app-frame:has(#role-login) .brand {
+    gap: 7px;
+  }
+  .app-frame:has(#role-login) .app-bar {
+    gap: 8px;
+  }
+}
+@media (max-width: 369px) {
+  .app-frame:has(#role-login) .brand {
+    align-items: flex-start;
+    flex-direction: column;
+    padding-block: 8px;
+  }
+  .app-frame:has(#role-login) .brand-divider {
+    display: none;
+  }
 }

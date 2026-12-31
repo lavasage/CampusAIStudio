@@ -39,6 +39,26 @@ function readTheme(key: string) {
   }
 }
 
+type Theme = 'light' | 'dark';
+function LoginTheme({ theme, select }: { theme: Theme; select: (value: Theme) => void }) {
+  return (
+    <div className="login-theme">
+      {(['light', 'dark'] as const).map((value) => (
+        <button
+          key={value}
+          type="button"
+          aria-label={COPY.theme[value].switchLabel}
+          title={COPY.theme[value].label}
+          aria-pressed={theme === value}
+          onClick={() => select(value)}
+        >
+          <Icon name={value === 'light' ? 'sun' : 'moon'} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function App() {
   const path = location.pathname;
   const ops = /^\/ops(?:\/|$)/.test(path);
@@ -324,7 +344,7 @@ export function App() {
               .join(' · ')}
           </strong>
         </div>
-        {themeButton}
+        <LoginTheme theme={theme} select={setTheme} />
       </header>
       <main className="login-stage">
         {ready && route.page === 'login' ? (

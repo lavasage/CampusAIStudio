@@ -229,7 +229,15 @@ test('four campus roles switch the form, demo only fills it, and the server dete
     await button.click();
     await expect(button).toHaveAttribute('aria-pressed', 'true');
     await expect(button).toHaveCSS('background-color', activeBackground);
-    await expect(page.getByRole('button', { pressed: true })).toHaveCount(1);
+    await expect(
+      page
+        .getByRole('region', { name: copy.login.chooseRole })
+        .getByRole('button', { pressed: true }),
+    ).toHaveCount(1);
+    await expect(page.locator('.login-theme').getByRole('button', { pressed: true })).toHaveCount(
+      1,
+    );
+    await expect(page.getByRole('button', { pressed: true })).toHaveCount(2);
     await expect(
       page.getByRole('heading', {
         name: '登录',
@@ -340,4 +348,41 @@ test('public image reel scrolls and opens a navigable screening', async ({ page 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     page.viewportSize()!.width,
   );
+});
+
+test('login reserves the reel slot and exposes both keyboard theme choices', async ({ page }) => {
+  let works: object[] = [];
+  await page.route('**/api/v1/public/showcase', (route) => route.fulfill({ json: works }));
+  const panel = page.locator('#role-login');
+  for (const width of [959, 960, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    works = [];
+    await page.goto('/');
+    await expect(panel).toBeVisible();
+    await expect(panel).toHaveCSS('scrollbar-width', 'none');
+    const before = (await panel.boundingBox())!;
+    expect(before.x + before.width / 2).toBeCloseTo(width * (width < 960 ? 0.5 : 0.78), 0);
+    if (width >= 960) expect(before.y + before.height / 2).toBeCloseTo(450, 0);
+    works = [
+      {
+        id: 'test',
+        title: 'Test',
+        authorName: 'A',
+        year: 2026,
+        mediaType: 'image',
+        mediaUrl: '/api/v1/public/showcase/test/media',
+      },
+    ];
+    await page.reload();
+    await expect(page.locator('.cinema')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    if (width >= 960) expect(await panel.boundingBox()).toEqual(before);
+  }
+  for (const mode of ['dark', 'light'] as const) {
+    const choice = page.getByRole('button', { name: copy.theme[mode].switchLabel });
+    await expect(choice).toHaveAttribute('aria-pressed', 'false');
+    await choice.press('Enter');
+    await expect(choice).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.login-theme [aria-pressed=true]')).toHaveCount(1);
+  }
 });

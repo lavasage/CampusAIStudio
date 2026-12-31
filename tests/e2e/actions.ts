@@ -5,13 +5,16 @@ export async function act(page: Page, action: string, value?: string) {
     value === 'members' &&
     !(await page.locator('[data-a=nav][data-v=members]').count())
   ) {
-    await page.locator('#main [data-a=space]').first().click();
+    await page
+      .locator('#main [data-a=space]:visible, .recent-links [data-a=space]:visible')
+      .first()
+      .click();
     await page.locator('.ia-tabs [data-v^="members|"]').click();
     return;
   }
   if (action === 'space') {
     await page
-      .locator('#main [data-a=space][data-v="' + value + '"]:visible')
+      .locator(':is(#main,.recent-links) [data-a=space][data-v="' + value + '"]:visible')
       .first()
       .click({ timeout: 10000 });
     return;
