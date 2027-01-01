@@ -1,4 +1,4 @@
-import type {GraphState} from '../ia/workspace.js';
+import type { GraphState } from '../ia/workspace.js';
 import { StudioBranches, type Branch } from './StudioBranches.js';
 import { useLayoutEffect, useReducer, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -15,7 +15,7 @@ type Props = {
   space: Space;
   draft: Draft;
   task: string;
-  graph:GraphState;
+  graph: GraphState;
   edit: (index: number) => void;
   draw: () => void;
 };
@@ -36,11 +36,17 @@ function useBoard(host: HTMLElement) {
   const state = notice?.dataset.sync as keyof typeof COPY.studioGraph.sync | undefined;
   return state ? COPY.studioGraph.sync[state] : '';
 }
-export function StudioShell({ host, space, draft, task, edit, draw,graph }: Props) {
+export function StudioShell({ host, space, draft, task, edit, draw, graph }: Props) {
   const [list, showList] = useState(graph.list);
-  function setList(next:boolean){graph.list=next;showList(next)}
+  function setList(next: boolean) {
+    graph.list = next;
+    showList(next);
+  }
   const [nodes, showNodes] = useState<Branch[]>(graph.nodes);
- function update(next:Branch[]){graph.nodes=next;showNodes(next)}
+  function update(next: Branch[]) {
+    graph.nodes = next;
+    showNodes(next);
+  }
   const sync = useBoard(host);
   const media = projectMedia(space.runs, task);
   const title = space.assignments.find((a) => a.id === task)?.title || space.name;

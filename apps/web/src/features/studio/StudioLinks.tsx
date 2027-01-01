@@ -15,8 +15,8 @@ export function StudioLinks({ host }: { host: HTMLElement }) {
   function jump(selector: string) {
     const target = main?.querySelector<HTMLElement>(selector);
     if (!target) return;
-    const drawer=target.closest('details');
-    if(drawer)drawer.open=true;
+    const drawer = target.closest('details');
+    if (drawer) drawer.open = true;
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'start' });
