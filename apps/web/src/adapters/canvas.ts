@@ -5,14 +5,7 @@ export function canvasControls(root: HTMLElement, signal: AbortSignal) {
     y = 0;
   let drag: { x: number; y: number; id: number } | undefined;
   const board = () => root.querySelector<HTMLElement>('.canvas-board');
-  function draw() {
-    const flow = board()?.querySelector<HTMLElement>('.node-flow');
-    if (!flow) return;
-    flow.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + zoom + ')';
-    board()!.style.backgroundPosition = x + 'px ' + y + 'px';
-    const out = root.querySelector('#zoomLabel');
-    if (out) out.textContent = Math.round(zoom * 100) + '%';
-  }
+  const draw = () => drawCanvas(root, board(), x, y, zoom);
   function fit(reset = false) {
     const b = board(),
       flow = b?.querySelector<HTMLElement>('.node-flow');
@@ -84,7 +77,16 @@ export function canvasControls(root: HTMLElement, signal: AbortSignal) {
     { signal },
   );
   bindViewport(root, signal, fit);
-  return {fit,draw,scale,snapshot:()=>({x,y,zoom}),restore:(p:{x:number;y:number;zoom:number})=>{({x,y,zoom}=p);drag=undefined;}};
+  return {
+    fit,
+    draw,
+    scale,
+    snapshot: () => ({ x, y, zoom }),
+    restore: (p: { x: number; y: number; zoom: number }) => {
+      ({ x, y, zoom } = p);
+      drag = undefined;
+    },
+  };
 }
 
 function bindViewport(root: HTMLElement, signal: AbortSignal, fit: (reset?: boolean) => void) {
@@ -108,4 +110,19 @@ function fitScale(board: HTMLElement, flow: HTMLElement) {
     (board.clientWidth - 16) / flow.offsetWidth,
     (board.clientHeight - 8) / flow.offsetHeight,
   );
+}
+
+function drawCanvas(
+  root: HTMLElement,
+  board: HTMLElement | null,
+  x: number,
+  y: number,
+  zoom: number,
+) {
+  const flow = board?.querySelector<HTMLElement>('.node-flow');
+  if (!board || !flow) return;
+  flow.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + zoom + ')';
+  board.style.backgroundPosition = x + 'px ' + y + 'px';
+  const out = root.querySelector('#zoomLabel');
+  if (out) out.textContent = Math.round(zoom * 100) + '%';
 }

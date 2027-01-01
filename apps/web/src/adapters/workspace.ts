@@ -1,6 +1,6 @@
-import {openPolicyEditor} from './policy-editor.js';
-import {CampusTabs,type GraphState} from '../features/ia/workspace.js';
-import {localNavigation,chooseCanvas,studioTools} from '../features/ia/destinations.js';
+import { openPolicyEditor } from './policy-editor.js';
+import { CampusTabs, type GraphState } from '../features/ia/workspace.js';
+import { localNavigation, chooseCanvas, studioTools } from '../features/ia/destinations.js';
 import { assignmentLabels } from '../features/ia/assignment-labels.js';
 import { current as currentTask } from '../features/ia/spaces.js';
 import { withAdmission } from '../features/ia/admission.js';
@@ -66,9 +66,7 @@ import {
   isPastDue,
   toDatetimeLocalValue,
 } from './contracts.js';
-import {
-  formatAssignmentLimitBadges,
-} from './policy.js';
+import { formatAssignmentLimitBadges } from './policy.js';
 import { validateRosterCsv } from './roster.js';
 import { sanitizePublicIdentifier } from './auth-contracts.js';
 import {
@@ -110,13 +108,13 @@ import {
 
 export interface WorkspacePortalHosts {
   navigation: { host: HTMLElement; role: CampusRole; page: Page; scoped: boolean };
- tabs:CampusTabs['strip']&{host:HTMLElement};
+  tabs: CampusTabs['strip'] & { host: HTMLElement };
   mark: HTMLElement | null;
   preview: HTMLElement | null;
   studio: {
     host: HTMLElement;
     draft: Draft;
-    graph:GraphState;
+    graph: GraphState;
     task: string;
     edit: (index: number) => void;
     draw: () => void;
@@ -173,7 +171,12 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   let data: CampusData,
     view: ReturnType<typeof presentation>,
     busy = false,
-    pendingPage: { action: 'nav' | 'space' | 'logout' | 'launch' | 'historyTab' | 'activateTab' | 'closeTab'; value: string } | undefined,
+    pendingPage:
+      | {
+          action: 'nav' | 'space' | 'logout' | 'launch' | 'historyTab' | 'activateTab' | 'closeTab';
+          value: string;
+        }
+      | undefined,
     refreshVersion = 0,
     term = '';
   if (role === 'STUDENT')
@@ -279,7 +282,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   $('identity').before(gatewayBadge, refreshButton);
   const tabHost = root.querySelector<HTMLElement>('.bar-nav')!;
   root.querySelector('.toptools')!.before($('nav'));
-  tabHost.className='tab-host';
+  tabHost.className = 'tab-host';
   chrome(root, user, signal);
   function themeLabel() {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -293,16 +296,27 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   });
   themeLabel();
   const boards = studioDrafts(signal, user, failure, showDraftNotice);
-  const tabs=new CampusTabs(user,state,main,canvas,drafts,boards,draftFor,render,message);
-  window.addEventListener('popstate',e=>{
-    const id=tabs.history(e.state);
-    if(!id)return;
-    if(busy)pendingPage={action:'historyTab',value:id};
-    else void dispatch(()=>action('historyTab',id));
-  },{signal});
-  window.addEventListener('beforeunload',event=>{
-   if(tabs.unsaved){event.preventDefault();event.returnValue=true;}
-  },{signal});
+  const tabs = new CampusTabs(user, state, main, canvas, drafts, boards, draftFor, render, message);
+  window.addEventListener(
+    'popstate',
+    (e) => {
+      const id = tabs.history(e.state);
+      if (!id) return;
+      if (busy) pendingPage = { action: 'historyTab', value: id };
+      else void dispatch(() => action('historyTab', id));
+    },
+    { signal },
+  );
+  window.addEventListener(
+    'beforeunload',
+    (event) => {
+      if (tabs.unsaved) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    },
+    { signal },
+  );
   function showDraftNotice() {
     const notice = $('draft-notice');
     if (!notice || signal.aborted) return;
@@ -361,9 +375,11 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       gatewayBadge.hidden = true;
     }
     main.dataset.page = state.page;
-    main.dataset.layout=state.studioLayout;
-    main.innerHTML = localNavigation(view.v,role,state.page,tabs.scoped)+(tabs.choosing?chooseCanvas(view.v,data,role):view.page());
-    if(state.page==='studio'&&!tabs.choosing)studioTools(main,state,view.s);
+    main.dataset.layout = state.studioLayout;
+    main.innerHTML =
+      localNavigation(view.v, role, state.page, tabs.scoped) +
+      (tabs.choosing ? chooseCanvas(view.v, data, role) : view.page());
+    if (state.page === 'studio' && !tabs.choosing) studioTools(main, state, view.s);
     for (const entry of main.querySelectorAll<HTMLButtonElement>('[data-a="openStudio"]')) {
       entry.disabled =
         data.items.find((space) => space.id === entry.dataset.v)?.status === 'ARCHIVED';
@@ -391,16 +407,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         host: $('nav'),
         role,
         page: state.page,
-        scoped:tabs.scoped,
+        scoped: tabs.scoped,
       },
-      tabs:{...tabs.strip,host:tabHost},
+      tabs: { ...tabs.strip, host: tabHost },
       mark,
       preview: main.querySelector<HTMLElement>('#brand-preview-mark'),
       studio: studioHost
         ? {
             host: studioHost,
             draft: state,
-            graph:tabs.graph,
+            graph: tabs.graph,
             task: state.asgn,
             edit: editShot,
             draw: fit ? canvas.fit : canvas.draw,
@@ -424,7 +440,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (role === 'STUDENT') go('invites');
       },
     });
-    if (state.page === 'studio'&&!tabs.choosing) {
+    if (state.page === 'studio' && !tabs.choosing) {
       const narration = $<HTMLTextAreaElement>('narration');
       if (narration) narration.maxLength = 2000;
       if (role === 'STUDENT' && view.assignment?.isOpen && view.s?.status === 'ACTIVE') {
@@ -476,10 +492,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     state.galleryType = state.gallerySpace = state.galleryExpiry = 'all';
     state.gallerySelected = selected;
   }
-  function go(page:Page,k?:string,a?:string,section?:string){
-    $('toast').textContent='';
+  function go(page: Page, k?: string, a?: string, section?: string) {
+    $('toast').textContent = '';
     dialog.close();
-    tabs.go(page,k,a,section);
+    tabs.go(page, k, a, section);
   }
   function modal(title: string, html: string, save?: () => Promise<void>) {
     rosterImportSpace = undefined;
@@ -1480,13 +1496,13 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     // Replacing the grading form with a second modal discards the teacher's unsaved edits.
     const preview = dialog.open && dialog.querySelector<HTMLElement>('#review-preview');
     if (!preview) {
-      const panel=main.querySelector<HTMLElement>('#asset-details');
-      if(panel&&matchMedia('(min-width: 1100px)').matches){
-        panel.innerHTML=content;
+      const panel = main.querySelector<HTMLElement>('#asset-details');
+      if (panel && matchMedia('(min-width: 1100px)').matches) {
+        panel.innerHTML = content;
         panel.focus();
         return;
       }
-      return modal(c.preview,content);
+      return modal(c.preview, content);
     }
     for (const choice of dialog.querySelectorAll<HTMLElement>('.review-choices [data-a="asset"]')) {
       choice.setAttribute('aria-pressed', String(choice.dataset.v === id));
@@ -1555,11 +1571,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     keys.confirmed(path, body);
     poll(receipt.runId);
     await refresh();
-    go('task',s.id,receipt.runId);
+    go('task', s.id, receipt.runId);
     message(
       formatCopy(c.accepted, { frozen: receipt.frozenPoints, available: receipt.availablePoints }),
     );
-
   }
   async function action(a: string, value: string) {
     if (
@@ -1578,48 +1593,87 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       await verifySession(user, signal);
     return performAction(a, value);
   }
-  async function workspaceAction(a:string,value:string):Promise<void>{
-    if(a==='activateTab'||a==='historyTab'||a==='closeTab'){
-       if(a!=='closeTab')await refresh(value);
-       dialog.close();
-       $('toast').textContent='';
-       return tabs.action(a,value);
+  async function workspaceAction(a: string, value: string): Promise<void> {
+    if (a === 'activateTab' || a === 'historyTab' || a === 'closeTab') {
+      if (a !== 'closeTab') await refresh(value);
+      dialog.close();
+      $('toast').textContent = '';
+      return tabs.action(a, value);
     }
-    if(a==='studioLayout'){state.studioLayout=value;render();return}
-    if(a==='galleryFolder'){state.galleryFolder=value;resetGallery();state.query='';render();return}
-    if(a==='sharedFolder'){draftFor(value);await performAction('sharedWorks',value);return}
-    if(a==='galleryDetails'){openAsset(value);return}
-    if(a==='toggleTasks'){const pane=main.querySelector<HTMLDetailsElement>('.task-drawer');if(pane){pane.open=!pane.open;if(pane.open)pane.scrollIntoView({block:'nearest'})}return}
+    if (a === 'studioLayout') {
+      state.studioLayout = value;
+      render();
+      return;
+    }
+    if (a === 'galleryFolder') {
+      state.galleryFolder = value;
+      resetGallery();
+      state.query = '';
+      render();
+      return;
+    }
+    if (a === 'sharedFolder') {
+      draftFor(value);
+      await performAction('sharedWorks', value);
+      return;
+    }
+    if (a === 'galleryDetails') {
+      openAsset(value);
+      return;
+    }
+    if (a === 'toggleTasks') {
+      const pane = main.querySelector<HTMLDetailsElement>('.task-drawer');
+      if (pane) {
+        pane.open = !pane.open;
+        if (pane.open) pane.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
   }
-  async function openRequest(value:string) {
-    const [spaceId,id]=JSON.parse(value) as [string,string];
+  async function openRequest(value: string) {
+    const [spaceId, id] = JSON.parse(value) as [string, string];
     await refresh();
-    const target=data.items.find(item=>item.id===spaceId);
-    if (!target?.supplements.some(m=>m.id===id && m.status==='PENDING')) {
+    const target = data.items.find((item) => item.id === spaceId);
+    if (!target?.supplements.some((m) => m.id === id && m.status === 'PENDING')) {
       go('home');
-      return message(COPY.workspace.requestExpired,true);
+      return message(COPY.workspace.requestExpired, true);
     }
-    go('wallet',spaceId);
-    const button=Array.from(main.querySelectorAll<HTMLButtonElement>('[data-a="approve"]')).find(b=>b.dataset.v===id);
-    if(!button) return message(COPY.workspace.requestExpired,true);
-    const row=button.closest('.row')??button;
+    go('wallet', spaceId);
+    const button = Array.from(main.querySelectorAll<HTMLButtonElement>('[data-a="approve"]')).find(
+      (b) => b.dataset.v === id,
+    );
+    if (!button) return message(COPY.workspace.requestExpired, true);
+    const row = button.closest('.row') ?? button;
     row.classList.add('request-target');
-    row.scrollIntoView({block:'center'});
-    button.focus({preventScroll:true});
+    row.scrollIntoView({ block: 'center' });
+    button.focus({ preventScroll: true });
   }
-  function approveRequest(space:Space,id:string){
-    const item=space.supplements.find(m=>m.id===id && m.status==='PENDING');
-    if(!item)return message(COPY.workspace.requestExpired,true);
-    modal(COPY.workspace.confirmApproval,
-      view.v.row(space.name,item.evidence)+view.v.row(COPY.workspace.requestAmount,formatPoints(item.requestedPoints)+' '+c.pay),
-      async()=>{
-        const current=data.items.find(x=>x.id===space.id)?.supplements.find(x=>x.id===id);
-        if(!current || current.status!=='PENDING' || current.requestedPoints!==item.requestedPoints || current.evidence!==item.evidence){
-          dialog.close();go('home');message(COPY.workspace.requestExpired,true);return;
+  function approveRequest(space: Space, id: string) {
+    const item = space.supplements.find((m) => m.id === id && m.status === 'PENDING');
+    if (!item) return message(COPY.workspace.requestExpired, true);
+    modal(
+      COPY.workspace.confirmApproval,
+      view.v.row(space.name, item.evidence) +
+        view.v.row(COPY.workspace.requestAmount, formatPoints(item.requestedPoints) + ' ' + c.pay),
+      async () => {
+        const current = data.items
+          .find((x) => x.id === space.id)
+          ?.supplements.find((x) => x.id === id);
+        if (
+          !current ||
+          current.status !== 'PENDING' ||
+          current.requestedPoints !== item.requestedPoints ||
+          current.evidence !== item.evidence
+        ) {
+          dialog.close();
+          go('home');
+          message(COPY.workspace.requestExpired, true);
+          return;
         }
-        await saved(spacePath(space)+'/supplements/'+segment(id)+'/approve');
-      });
-    dialog.querySelector('button[type=submit]')!.textContent=c.approve;
+        await saved(spacePath(space) + '/supplements/' + segment(id) + '/approve');
+      },
+    );
+    dialog.querySelector('button[type=submit]')!.textContent = c.approve;
   }
   async function performAction(a: string, value: string) {
     if (a === 'logout' || a === 'discardExit') {
@@ -1694,7 +1748,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       return;
     }
     if (!view) return;
-    if (workspaceActions.has(a)) return workspaceAction(a,value);
+    if (workspaceActions.has(a)) return workspaceAction(a, value);
     if (handleSection(state, a, value, go, render)) return;
     const { s, v, records } = view;
     switch (a) {
@@ -1720,7 +1774,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         return;
       case 'editPolicy':
         if (role === 'SCHOOL_ADMIN' && data.semesterPolicy && !data.semesterPolicyUnavailable) {
-          openPolicyEditor({data,view,modal,dialog,input,val,numberValue,message,saved});
+          openPolicyEditor({ data, view, modal, dialog, input, val, numberValue, message, saved });
         }
         return;
       case 'addAssistant':
@@ -1938,7 +1992,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           );
         return;
       case 'approve':
-        if (s) approveRequest(s,value);
+        if (s) approveRequest(s, value);
         return;
       case 'fund':
         if (s) {
@@ -2308,8 +2362,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       const el = (e.target as Element).closest<HTMLElement>('[data-a]');
       if (!el || el.matches(':disabled')) return;
       e.preventDefault();
-      if (busy && (el.dataset.a === 'activateTab'||el.dataset.a==='closeTab')){
-        if(pendingPage?.action!=='logout')pendingPage={action:el.dataset.a,value:el.dataset.v!};
+      if (busy && (el.dataset.a === 'activateTab' || el.dataset.a === 'closeTab')) {
+        if (pendingPage?.action !== 'logout')
+          pendingPage = { action: el.dataset.a, value: el.dataset.v! };
         return;
       }
       if (busy && el.dataset.a === 'logout') {
@@ -2457,7 +2512,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             queueBoard();
             break;
           case 'assignPick':
-            return go('studio',state.activeSpaceId,el.value);
+            return go('studio', state.activeSpaceId, el.value);
           case 'monitor':
             state.monitor = el.value;
             state.studentFilter = '';
@@ -2549,4 +2604,13 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   return abort;
 }
 
-const workspaceActions = new Set(['activateTab','historyTab','closeTab','studioLayout','galleryFolder','sharedFolder','galleryDetails','toggleTasks']);
+const workspaceActions = new Set([
+  'activateTab',
+  'historyTab',
+  'closeTab',
+  'studioLayout',
+  'galleryFolder',
+  'sharedFolder',
+  'galleryDetails',
+  'toggleTasks',
+]);

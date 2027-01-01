@@ -154,7 +154,7 @@ export async function loadCampus(
   const [spaces, terms, ledger, teachers, accountState, health] = await Promise.all([
     get('/spaces', SpaceListSchema),
     admin || teacher ? get('/semesters', SemesterListSchema) : [],
-    ta ? [] : cachedLedger ?? get('/ledger', LedgerRowsSchema),
+    ta ? [] : (cachedLedger ?? get('/ledger', LedgerRowsSchema)),
     admin ? get('/teachers', TeacherOptionsSchema) : [],
     admin
       ? loadAccounts(signal)
