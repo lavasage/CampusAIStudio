@@ -4,11 +4,11 @@ export function handleSection(
   state: UI,
   action: string,
   value: string,
-  go: (page: Page, id?: string, task?: string,section?:string) => void,
+  go: (page: Page, id?: string, task?: string, section?: string) => void,
   render: () => void,
 ) {
   if (action === 'openStudio') {
-    go('studio', value, value===state.activeSpaceId?state.asgn:undefined);
+    go('studio', value, value === state.activeSpaceId ? state.asgn : undefined);
     return true;
   }
   if (action === 'space') {
@@ -19,14 +19,15 @@ export function handleSection(
     const [section = 'overview', id, task = ''] = value.split('|');
 
     if (section === 'ledger') {
-      go('ledger', id,undefined,section);
+      go('ledger', id, undefined, section);
       return true;
     }
 
     go(
       section === 'review' ? 'reviews' : section === 'members' ? 'members' : 'detail',
       id,
-      task || undefined,section,
+      task || undefined,
+      section,
     );
     return true;
   }

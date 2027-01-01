@@ -72,7 +72,8 @@ export function chrome(root: HTMLElement, user: SessionUser, signal: AbortSignal
     const button = document.createElement('button');
     button.dataset.a = 'nav';
     button.dataset.v = page;
-    button.textContent = page === 'reviews' && user.role === 'STUDENT' ? COPY.campus.ia.feedback : menuLabels[page];
+    button.textContent =
+      page === 'reviews' && user.role === 'STUDENT' ? COPY.campus.ia.feedback : menuLabels[page];
     panel.append(button);
   }
   panel.append(root.querySelector('[data-a="logout"]')!);
