@@ -1,3 +1,4 @@
+import { modelPicker } from './model-picker.js';
 import {library} from '../features/ia/destinations.js';
 import { memberPage, resourceTabs } from '../features/members/pages.js';
 import type { Pending } from '../features/ia/admission.js';
@@ -37,11 +38,8 @@ import { sanitizePublicIdentifier } from './auth-contracts.js';
 import {
   canManuallySubmitRun,
   effectiveModelSpecs,
-  effectiveModelUnitPoints,
   gatewayRoute,
   formatAssignmentLimitBadges,
-  isModelAllowedForAssignment,
-  isModelEnabledByPolicy,
 } from './policy.js';
 import { isBrandCustomized, loadBrandConfig } from '../brand.js';
 
@@ -58,7 +56,7 @@ export const menus = {
     'handover',
     'brand',
   ],
-  TEACHER: ['home', 'gallery', 'spaces', 'reviews', 'members', 'claims', 'studio', 'tasks', 'ledger'],
+  TEACHER: ['home', 'spaces', 'reviews', 'gallery', 'members', 'claims', 'studio', 'tasks', 'ledger'],
   TA: ['home', 'spaces', 'members', 'reviews'],
   STUDENT: [
     'home',
@@ -1444,6 +1442,19 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       '</div>'
     );
   }
+  function studioMonitor(s: Space) {
+    const previewNode = s.runs
+      .filter((r) => r.assignmentId === ui.asgn)
+      .flatMap((r) => r.nodes)
+      .find((n) => n.stepIndex === ui.previewStep && n.assets.length);
+    let monitor = v.monitorView(s.id);
+    const preview = previewNode?.assets[0];
+    if (preview && mediaKind(preview) !== 'image')
+      monitor = monitor.replace(/<div class="blank-message">[\s\S]*?<\/div>/, () =>
+        media(preview, c.preview),
+      );
+    return monitor;
+  }
   function studio() {
     if (!s) return heading(c.studio) + blank();
     if (s.status === 'ARCHIVED')
@@ -1458,42 +1469,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       d = ui as Draft,
       policy = s.policy,
       price = safeQuote(d, a, policy);
-    const group = d.outputMode === 'img' || d.outputMode === 'vid' ? d.outputMode : ui.modelGroup,
-      buttons = MODEL_CATALOG.filter((m) => m.category === group)
-        .map((m) => {
-          const enabledByPolicy = isModelEnabledByPolicy(m.id, policy);
-          const available =
-            !policy.gatewayRoutes || !!gatewayRoute(policy, m.id, !!d.referenceAssetId);
-          const allowed = available && isModelAllowedForAssignment(m, a, policy);
-          const unitPoints = effectiveModelUnitPoints(m.id, policy);
-          const suffix = !available
-            ? ' · ' + c.boards.noGateway
-            : enabledByPolicy
-              ? ''
-              : ' · ' + c.modelDisabledTag;
-          return btn(
-            m.name + ' · ' + formatPoints(unitPoints) + ' ' + c.pay + suffix,
-            'model',
-            m.id,
-            'model-card ' + (ui[`${group}Model`] === m.id ? 'on' : ''),
-            !allowed,
-          );
-        })
-        .join('');
-    const picker =
-      '<section class="model-section"><div class="model-section-title"><strong>' +
-      esc(c.models) +
-      '</strong><div class="model-tabs">' +
-      categories
-        .map((cat, i) =>
-          d.outputMode !== 'all'
-            ? ''
-            : btn([c.image, c.video, c.audio][i]!, 'modelGroup', cat, cat === group ? 'on' : ''),
-        )
-        .join('') +
-      '</div></div><div class="model-grid">' +
-      buttons +
-      '</div></section>';
+    const picker = modelPicker(v, ui, policy, a);
     const imgSpecs =
       d.outputMode !== 'vid' && a && ui.imgModel
         ? effectiveModelSpecs(ui.imgModel, a, policy, !!d.referenceAssetId)
@@ -1705,16 +1681,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
         : '') +
       '</section></aside>';
     const tools = v.workspaceTools(s.id, a);
-    const previewNode = s.runs
-      .filter((r) => r.assignmentId === ui.asgn)
-      .flatMap((r) => r.nodes)
-      .find((n) => n.stepIndex === ui.previewStep && n.assets.length);
-    let monitor = v.monitorView(s.id);
-    const preview = previewNode?.assets[0];
-    if (preview && mediaKind(preview) !== 'image')
-      monitor = monitor.replace(/<div class="blank-message">[\s\S]*?<\/div>/, () =>
-        media(preview, c.preview),
-      );
+    const monitor = studioMonitor(s);
     return (
       heading(c.studio) +
       '<div id="studio-links"></div>' +

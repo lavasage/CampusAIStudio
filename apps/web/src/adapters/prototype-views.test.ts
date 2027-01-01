@@ -882,3 +882,17 @@ it('shows warnings only at low absolute or proportional balances', () => {
     expect(html).toContain(c.ia.clearInbox);
   }
 });
+
+it('distinguishes two pending requests even with identical space and amount', () => {
+  const supplements = ['first', 'second'].map((id) => ({
+    id, registeredBy: 'ta', responsibleTeacherId: 'teacher', requestedPoints: 3000,
+    evidence: 'Request ' + id, status: 'PENDING' as const, approvedBy: null,
+  }));
+  const html = presentation(admin, state('home'), {
+    ...data, items: [{ ...space, supplements }],
+  }).page();
+  const links = [...html.matchAll(/data-a="detailFunds" data-v="([^"]+)"/g)];
+  expect(links.map((m) => JSON.parse(m[1]!.replaceAll('&quot;', '"'))))
+    .toEqual([[space.id, 'first'], [space.id, 'second']]);
+  expect(html).toContain('Request second');
+});

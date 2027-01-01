@@ -293,7 +293,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   });
   themeLabel();
   const boards = studioDrafts(signal, user, failure, showDraftNotice);
-  const tabs=new CampusTabs(user,state,main,canvas,drafts,boards,draftFor,render);
+  const tabs=new CampusTabs(user,state,main,canvas,drafts,boards,draftFor,render,message);
   window.addEventListener('popstate',e=>{
     const id=tabs.history(e.state);
     if(!id)return;
@@ -363,7 +363,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     main.dataset.page = state.page;
     main.dataset.layout=state.studioLayout;
     main.innerHTML = localNavigation(view.v,role,state.page,tabs.scoped)+(tabs.choosing?chooseCanvas(view.v,data,role):view.page());
-    if(state.page==='studio'&&!tabs.choosing)studioTools(main,view.v,state,view.s);
+    if(state.page==='studio'&&!tabs.choosing)studioTools(main,state,view.s);
     for (const entry of main.querySelectorAll<HTMLButtonElement>('[data-a="openStudio"]')) {
       entry.disabled =
         data.items.find((space) => space.id === entry.dataset.v)?.status === 'ARCHIVED';
@@ -449,9 +449,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     syncSelectors(main, busy);
   }
-  async function refresh() {
+  async function refresh(destination?: string) {
     const version = ++refreshVersion;
-    const next = await withAdmission(user, signal, term, false);
+    const cachedLedger = role === 'TEACHER' && destination === 'reviews' ? data?.ledger : undefined;
+    const next = await withAdmission(user, signal, term, cachedLedger);
     await verifySession(user, signal);
     if (signal.aborted || version !== refreshVersion) return;
     if (role === 'TEACHER' && data) next.items = reviews.mergeGrades(data.items, next.items);
@@ -1577,6 +1578,49 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       await verifySession(user, signal);
     return performAction(a, value);
   }
+  async function workspaceAction(a:string,value:string):Promise<void>{
+    if(a==='activateTab'||a==='historyTab'||a==='closeTab'){
+       if(a!=='closeTab')await refresh(value);
+       dialog.close();
+       $('toast').textContent='';
+       return tabs.action(a,value);
+    }
+    if(a==='studioLayout'){state.studioLayout=value;render();return}
+    if(a==='galleryFolder'){state.galleryFolder=value;resetGallery();state.query='';render();return}
+    if(a==='sharedFolder'){draftFor(value);await performAction('sharedWorks',value);return}
+    if(a==='galleryDetails'){openAsset(value);return}
+    if(a==='toggleTasks'){const pane=main.querySelector<HTMLDetailsElement>('.task-drawer');if(pane){pane.open=!pane.open;if(pane.open)pane.scrollIntoView({block:'nearest'})}return}
+  }
+  async function openRequest(value:string) {
+    const [spaceId,id]=JSON.parse(value) as [string,string];
+    await refresh();
+    const target=data.items.find(item=>item.id===spaceId);
+    if (!target?.supplements.some(m=>m.id===id && m.status==='PENDING')) {
+      go('home');
+      return message(COPY.workspace.requestExpired,true);
+    }
+    go('wallet',spaceId);
+    const button=Array.from(main.querySelectorAll<HTMLButtonElement>('[data-a="approve"]')).find(b=>b.dataset.v===id);
+    if(!button) return message(COPY.workspace.requestExpired,true);
+    const row=button.closest('.row')??button;
+    row.classList.add('request-target');
+    row.scrollIntoView({block:'center'});
+    button.focus({preventScroll:true});
+  }
+  function approveRequest(space:Space,id:string){
+    const item=space.supplements.find(m=>m.id===id && m.status==='PENDING');
+    if(!item)return message(COPY.workspace.requestExpired,true);
+    modal(COPY.workspace.confirmApproval,
+      view.v.row(space.name,item.evidence)+view.v.row(COPY.workspace.requestAmount,formatPoints(item.requestedPoints)+' '+c.pay),
+      async()=>{
+        const current=data.items.find(x=>x.id===space.id)?.supplements.find(x=>x.id===id);
+        if(!current || current.status!=='PENDING' || current.requestedPoints!==item.requestedPoints || current.evidence!==item.evidence){
+          dialog.close();go('home');message(COPY.workspace.requestExpired,true);return;
+        }
+        await saved(spacePath(space)+'/supplements/'+segment(id)+'/approve');
+      });
+    dialog.querySelector('button[type=submit]')!.textContent=c.approve;
+  }
   async function performAction(a: string, value: string) {
     if (a === 'logout' || a === 'discardExit') {
       if (a === 'discardExit' && !dialog.querySelector('[data-a="discardExit"]')) return;
@@ -1636,7 +1680,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         boards.status(state.activeSpaceId, state.asgn)?.version === undefined
       )
         await boards.retry(state.activeSpaceId, state.asgn);
-      await refresh();
+      await refresh(state.page);
       if (dialog.open && checkReview) {
         message(c.reviewsUpdated);
         checkReview();
@@ -1650,23 +1694,13 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       return;
     }
     if (!view) return;
-    if(a==='activateTab'||a==='historyTab'||a==='closeTab'){
-       if(a!=='closeTab')await refresh();
-       dialog.close();
-       $('toast').textContent='';
-       return tabs.action(a,value);
-    }
-    if(a==='studioLayout'){state.studioLayout=value;render();return}
-    if(a==='galleryFolder'){state.galleryFolder=value;resetGallery();state.query='';render();return}
-    if(a==='sharedFolder'){draftFor(value);return performAction('sharedWorks',value)}
-    if(a==='galleryDetails'){openAsset(value);return}
-    if(a==='toggleTasks'){const pane=main.querySelector<HTMLDetailsElement>('.task-drawer');if(pane){pane.open=!pane.open;if(pane.open)pane.scrollIntoView({block:'nearest'})}return}
+    if (workspaceActions.has(a)) return workspaceAction(a,value);
     if (handleSection(state, a, value, go, render)) return;
     const { s, v, records } = view;
     switch (a) {
       case 'nav':
         if ((menus[role] as readonly string[]).includes(value)) {
-          await refresh();
+          await refresh(value);
           go(value as Page);
         }
         return;
@@ -1754,7 +1788,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (s && s.canManage) openRenameSpace(s);
         return;
       case 'detailFunds':
-        go('wallet', value);
+        await openRequest(value);
         return;
       case 'publish':
         if (s) openPublish(s);
@@ -1904,7 +1938,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           );
         return;
       case 'approve':
-        if (s) await saved(spacePath(s) + '/supplements/' + segment(value) + '/approve');
+        if (s) approveRequest(s,value);
         return;
       case 'fund':
         if (s) {
@@ -2514,3 +2548,5 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   });
   return abort;
 }
+
+const workspaceActions = new Set(['activateTab','historyTab','closeTab','studioLayout','galleryFolder','sharedFolder','galleryDetails','toggleTasks']);

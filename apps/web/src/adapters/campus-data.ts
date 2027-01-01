@@ -140,7 +140,7 @@ export async function loadCampus(
   user: SessionUser,
   signal: AbortSignal,
   termId = '',
-  reviewOnly = false,
+  cachedLedger?: ReturnType<typeof LedgerRowsSchema.parse>,
 ) {
   const admin = user.role === 'SCHOOL_ADMIN',
     teacher = user.role === 'TEACHER',
@@ -154,7 +154,7 @@ export async function loadCampus(
   const [spaces, terms, ledger, teachers, accountState, health] = await Promise.all([
     get('/spaces', SpaceListSchema),
     admin || teacher ? get('/semesters', SemesterListSchema) : [],
-    ta || reviewOnly ? [] : get('/ledger', LedgerRowsSchema),
+    ta ? [] : cachedLedger ?? get('/ledger', LedgerRowsSchema),
     admin ? get('/teachers', TeacherOptionsSchema) : [],
     admin
       ? loadAccounts(signal)
@@ -188,15 +188,15 @@ export async function loadCampus(
             get(path, SpaceViewSchema),
             get(path + '/assignments', ExtendedAssignmentViewSchema.array()),
             deliveries(path),
-            user.role !== 'STUDENT' && !reviewOnly
+            user.role !== 'STUDENT'
               ? get(path + '/supplements', ExtendedSupplementViewSchema.array())
               : [],
             ta ? get(path + '/roster', TeachingRosterSchema) : [],
-            reviewOnly ? { ...DEFAULT_SPACE_POLICY } : loadSpacePolicy(path, signal),
-            !reviewOnly && (teacher || user.role === 'STUDENT')
+            loadSpacePolicy(path, signal),
+            teacher || user.role === 'STUDENT'
               ? loadSpaceGroups(path, signal)
               : Promise.resolve({ groups: [] as SpaceGroupItem[], groupsUnavailable: true }),
-            !reviewOnly && teacher && s.canManage
+            teacher && s.canManage
               ? loadSpaceAssistants(path, signal)
               : Promise.resolve({
                   assistants: [] as SpaceAssistantItem[],
