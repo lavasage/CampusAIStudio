@@ -1,3 +1,4 @@
+import { sharedMediaFor } from './media.js';
 import { Prisma } from '@prisma/client';
 import { RunViewSchema, SpaceViewSchema, type SessionUser } from '@campus-ai/shared';
 import type { Action, Resource, RolePolicy } from './ability.js';
@@ -37,6 +38,7 @@ export function spaceReadScope(actor: SessionUser) {
         WHERE m."tenantId" = s."tenantId" AND m."spaceId" = s.id
           AND m."userId" = ${actor.userId} AND ((s.status = 'ACTIVE' AND m.status = 'ACTIVE') ${archived}))`;
     }
+    case 'PLATFORM_OPS':
     default:
       return Prisma.sql`FALSE`;
   }
@@ -47,11 +49,13 @@ function runReadScope(actor: SessionUser) {
     case 'STUDENT':
       return Prisma.sql`r."studentId" = ${actor.userId} AND ${spaceReadScope(actor)}`;
     case 'TEACHER':
-      return spaceReadScope(actor);
+      return Prisma.sql`(${spaceReadScope(actor)} AND (EXISTS (SELECT 1 FROM "Assignment" x WHERE x."tenantId"=r."tenantId" AND x.id=r."assignmentId" AND NOT x."manualSubmission") OR EXISTS (SELECT 1 FROM "Submission" sub WHERE sub."tenantId"=r."tenantId" AND sub."workflowRunId"=r.id)))`;
     case 'PLATFORM_OPS':
       return Prisma.sql`EXISTS (
       SELECT 1 FROM "OpsTicket" t WHERE t."tenantId" = r."tenantId" AND t."targetTaskId" = r.id
         AND t."operatorId" = ${actor.userId} AND t.status = 'OPEN')`;
+    case 'SCHOOL_ADMIN':
+    case 'TA':
     default:
       return Prisma.sql`FALSE`;
   }
@@ -66,6 +70,7 @@ export async function readSpace(db: Db, actor: SessionUser, policy: RolePolicy, 
       name: string;
       type: 'COURSE' | 'PROJECT';
       budget: bigint | null;
+      dailyRunLimit: number | null;
       status: 'ACTIVE' | 'ARCHIVED';
       unallocated: bigint | null;
       held: bigint | null;
@@ -73,7 +78,7 @@ export async function readSpace(db: Db, actor: SessionUser, policy: RolePolicy, 
       pool: bigint | null;
     }[]
   >`
-    SELECT s.id, s.name, s.type,s.status,
+    SELECT s.id, s.name, s.type,s.status,s."dailyRunLimit",
       CASE WHEN ${manager} THEN bal."unallocatedPoints" END AS unallocated,
       CASE WHEN ${manager} THEN s."frozenPoints" END AS held,
       CASE WHEN ${manager} THEN s."settledPoints" END AS settled,
@@ -84,6 +89,7 @@ export async function readSpace(db: Db, actor: SessionUser, policy: RolePolicy, 
     WHERE s."tenantId" = ${actor.tenantId} AND s.id = ${spaceId} AND ${spaceReadScope(actor)}`;
   if (!row) denied();
   const data: Record<string, unknown> = { id: row.id, name: row.name, type: row.type };
+  if (row.dailyRunLimit !== null) data.dailyRunLimit = row.dailyRunLimit;
   if (row.budget !== null) data.budgetPoints = row.budget.toString();
   if (row.pool !== null) data.poolAvailablePoints = row.pool.toString();
   if (manager) data.status = row.status;
@@ -164,7 +170,7 @@ export async function readableAsset(
   policy: RolePolicy,
   assetId: string,
 ) {
-  if (!policy.can('read', 'Asset', 'content')) denied();
+  if (actor.role === 'PLATFORM_OPS' || !policy.can('read', 'Asset', 'content')) denied();
   const delivery =
     actor.role === 'STUDENT'
       ? Prisma.sql`AND (s.status <> 'ARCHIVED' OR
@@ -179,12 +185,18 @@ export async function readableAsset(
     )
   )`
       : Prisma.empty;
-  const [asset] = await db.$queryRaw<{ objectKey: string; contentType: string }[]>`
-    SELECT a."objectKey", a."contentType" FROM "AssetObject" a
+  const access =
+    actor.role === 'STUDENT'
+      ? Prisma.sql`(${runReadScope(actor)} OR ${sharedMediaFor(actor.userId)})`
+      : runReadScope(actor);
+  const [asset] = await db.$queryRaw<
+    { objectKey: string; contentType: string; byteLength: bigint; sha256: string }[]
+  >`
+    SELECT a."objectKey", a."contentType", a."byteLength", a.sha256 FROM "AssetObject" a
     JOIN "NodeRun" n ON (n."tenantId", n.id) = (a."tenantId", a."nodeRunId")
     JOIN "WorkflowRun" r ON (r."tenantId", r.id) = (n."tenantId", n."workflowRunId")
     JOIN "Space" s ON (s."tenantId", s.id) = (r."tenantId", r."spaceId")
-    WHERE a."tenantId" = ${actor.tenantId} AND a.id = ${assetId} AND ${runReadScope(actor)} ${delivery}`;
+    WHERE a."tenantId" = ${actor.tenantId} AND a.id = ${assetId} AND ${access} ${delivery}`;
   if (!asset || !asset.objectKey.startsWith(actor.tenantId + '/')) denied();
   return asset;
 }
@@ -199,6 +211,7 @@ export async function lockSpace(
     {
       id: string;
       ownerId: string | null;
+      dailyRunLimit: number | null;
       type: 'COURSE' | 'PROJECT';
       status: 'ACTIVE' | 'ARCHIVED';
       budgetPoints: bigint;
@@ -206,7 +219,7 @@ export async function lockSpace(
       settledPoints: bigint;
     }[]
   >`
-    SELECT id, "ownerId", type, status, "budgetPoints", "frozenPoints", "settledPoints" FROM "Space"
+    SELECT id, "ownerId", "dailyRunLimit", type, status, "budgetPoints", "frozenPoints", "settledPoints" FROM "Space"
     WHERE "tenantId" = ${tenantId} AND id = ${spaceId} AND (${includeArchived} OR status = 'ACTIVE') FOR UPDATE`;
   if (!space) denied();
   return space;

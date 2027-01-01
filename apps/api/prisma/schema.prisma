@@ -12,7 +12,7 @@ model Tenant {
   id        String   @id @default(cuid())
   code      String   @unique
   name      String
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
 
   semesters       SemesterBudget[]
   spaces          Space[]
@@ -33,9 +33,10 @@ model SemesterBudget {
   totalPoolPoints    BigInt
   regularAvailPoints BigInt
   reserveAvailPoints BigInt
+  policy             Json?
   isPausedByAdmin    Boolean  @default(false)
   version            Int      @default(0)
-  createdAt          DateTime @default(now())
+  createdAt          DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
   updatedAt          DateTime @updatedAt
 
   tenant        Tenant              @relation(fields: [tenantId], references: [id])
@@ -69,7 +70,7 @@ model Space {
   frozenPoints  BigInt      @default(0)
   settledPoints BigInt      @default(0)
   version       Int         @default(0)
-  createdAt     DateTime    @default(now())
+  createdAt     DateTime    @default(dbgenerated("timezone('UTC'::text, now())"))
   updatedAt     DateTime    @updatedAt
 
   tenant        Tenant                    @relation(fields: [tenantId], references: [id])
@@ -77,6 +78,11 @@ model Space {
   owner         User?                     @relation(fields: [tenantId, ownerId], references: [tenantId, id], onDelete: Restrict)
   tasks         GenerationTask[]
   balance       SpaceBalance?
+  teamRules Json?
+  dailyRunLimit Int?
+  rosters RosterEntry[]
+  invitations Invitation[]
+  studioGroups StudioGroup[]
   members       SpaceMember[]
   handovers     SpaceHandover[]
   assignments   Assignment[]
@@ -110,7 +116,7 @@ model GenerationTask {
   settledPoints  Int        @default(0)
   releasedPoints Int        @default(0)
   upstreamTaskId String?
-  enqueuedAt     DateTime   @default(now())
+  enqueuedAt     DateTime   @default(dbgenerated("timezone('UTC'::text, now())"))
   updatedAt      DateTime   @updatedAt
 
   space Space @relation(fields: [tenantId, spaceId], references: [tenantId, id])
@@ -147,7 +153,7 @@ model WalletLedgerEntry {
   reversalOf           WalletLedgerEntry?  @relation("entryReversals", fields: [tenantId, reversalOfEntryId], references: [tenantId, id], onDelete: Restrict)
   reversals            WalletLedgerEntry[] @relation("entryReversals")
   reversalOperations   LedgerReversal[]
-  createdAt            DateTime            @default(now())
+  createdAt            DateTime            @default(dbgenerated("timezone('UTC'::text, now())"))
 
   @@unique([tenantId, id])
   @@unique([tenantId, operationKey])
@@ -246,9 +252,14 @@ model User {
   role               Role
   status             AccountStatus             @default(ACTIVE)
   passwordHash       String
-  createdAt          DateTime                  @default(now())
+  createdAt          DateTime                  @default(dbgenerated("timezone('UTC'::text, now())"))
   tenant             Tenant                    @relation(fields: [tenantId], references: [id])
   sessions           Session[]
+  identityClaims IdentityClaim[]
+  rosterEntries RosterEntry[]
+  directedInvitations Invitation[]
+  joinRequests JoinRequest[]
+  accountProfile     Account?
   ownedSpaces        Space[]
   previousHandovers  SpaceHandover[]           @relation("previousOwner")
   receivedHandovers  SpaceHandover[]           @relation("newOwner")
@@ -259,9 +270,80 @@ model User {
   reviewedRequests   BudgetSupplementRequest[] @relation("approver")
   authoredReviews    SubmissionReview[]
   opsTickets         OpsTicket[]
+  ticketConsents OpsTicket[] @relation("TicketConsent")
+  acceptedAppeals BillingAppeal[] @relation("AppealAcceptance")
+  resolvedAppeals BillingAppeal[] @relation("AppealResolution")
 
   @@unique([tenantId, account])
   @@unique([tenantId, id])
+}
+
+model Account {
+  id              String            @id @default(cuid())
+  tenantId        String
+  userId          String
+  passwordHash    String
+  securityVersion Int               @default(0)
+  createdAt       DateTime          @default(dbgenerated("timezone('UTC'::text, now())"))
+  user            User              @relation(fields: [tenantId, userId], references: [tenantId, id])
+  identities      AccountIdentity[]
+
+  @@unique([tenantId, userId])
+  @@unique([tenantId, id])
+}
+
+model AccountIdentity {
+  id          String   @id @default(cuid())
+  tenantId    String
+  accountId   String
+  channel     String
+  contactHash String   @db.Char(64)
+  masked      String
+  verifiedAt  DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
+  account     Account  @relation(fields: [tenantId, accountId], references: [tenantId, id])
+
+  @@unique([tenantId, contactHash])
+  @@unique([tenantId, accountId, channel])
+}
+
+model VerificationChallenge {
+  tenantId    String
+  contactHash String    @db.Char(64)
+  purpose     String
+  subject     String
+  nonce       String
+  digest      String    @db.Char(64)
+  attempts    Int       @default(0)
+  sent        Boolean   @default(false)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+
+  @@id([tenantId, contactHash, purpose, subject])
+  @@index([expiresAt])
+}
+
+model SecurityBucket {
+  tenantId    String
+  bucket      String
+  windowStart DateTime
+  used        Int
+
+  @@id([tenantId, bucket])
+}
+
+model VerificationStat {
+  tenantId       String
+  channel        String
+  day            String
+  simulated      Boolean
+  requested      Int     @default(0)
+  sent           Int     @default(0)
+  providerErrors Int     @default(0)
+  timeouts       Int     @default(0)
+  throttled      Int     @default(0)
+  costMicros     BigInt  @default(0)
+
+  @@id([tenantId, channel, day, simulated])
 }
 
 model Session {
@@ -271,7 +353,7 @@ model Session {
   tokenHash String    @unique @db.Char(64)
   expiresAt DateTime
   revokedAt DateTime?
-  createdAt DateTime  @default(now())
+  createdAt DateTime  @default(dbgenerated("timezone('UTC'::text, now())"))
   user      User      @relation(fields: [tenantId, userId], references: [tenantId, id])
 
   @@index([tenantId, userId, expiresAt])
@@ -283,7 +365,7 @@ model SpaceHandover {
   spaceId           String
   previousOwnerId   String
   newOwnerId        String
-  transferredAt     DateTime @default(now())
+  transferredAt     DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
   handoverReadUntil DateTime
   space             Space    @relation(fields: [tenantId, spaceId], references: [tenantId, id])
   previousOwner     User     @relation("previousOwner", fields: [tenantId, previousOwnerId], references: [tenantId, id])
@@ -303,11 +385,16 @@ model SpaceBalance {
 }
 
 model SpaceMember {
+  studioRevisions StudioRevision[]
   id                String        @id @default(cuid())
   tenantId          String
   spaceId           String
   userId            String
   status            MemberStatus  @default(ACTIVE)
+  groupId String?
+  leader Boolean @default(false)
+  studioGroup StudioGroup? @relation(fields:[tenantId,spaceId,groupId],references:[tenantId,spaceId,id],onDelete:Restrict)
+  groupName String? @db.VarChar(80)
   adminFrozenPoints BigInt        @default(0)
   taskFrozenPoints  BigInt        @default(0)
   space             Space         @relation(fields: [tenantId, spaceId], references: [tenantId, id])
@@ -342,15 +429,23 @@ model UserConcurrencyLock {
 }
 
 model Assignment {
+  studioRevisions StudioRevision[]
   id              String        @id @default(cuid())
   tenantId        String
   spaceId         String
   title           String
   isOpen          Boolean       @default(true)
+  groupWork Boolean @default(false)
+  groupSetKey String @default("default")
+  manualSubmission Boolean @default(false)
+  requirements    String @default("")
+  dueAt           DateTime?
+  stage           String? @db.VarChar(60)
+  limits          Json?
   isClassroomMode Boolean       @default(false)
   allowedModelIds String[]
   billingUnit     BillingUnit
-  createdAt       DateTime      @default(now())
+  createdAt       DateTime      @default(dbgenerated("timezone('UTC'::text, now())"))
   space           Space         @relation(fields: [tenantId, spaceId], references: [tenantId, id])
   runs            WorkflowRun[]
   submissions     Submission[]
@@ -365,11 +460,14 @@ model Submission {
   assignmentId  String
   studentId     String
   workflowRunId String?
-  submittedAt   DateTime          @default(now())
+  teamSnapshot Json?
+  submittedAt   DateTime          @default(dbgenerated("timezone('UTC'::text, now())"))
   assignment    Assignment        @relation(fields: [tenantId, spaceId, assignmentId], references: [tenantId, spaceId, id])
   member        SpaceMember       @relation(fields: [tenantId, spaceId, studentId], references: [tenantId, spaceId, userId])
   workflowRun   WorkflowRun?      @relation(fields: [tenantId, spaceId, assignmentId, studentId, workflowRunId], references: [tenantId, spaceId, assignmentId, studentId, id], onDelete: Restrict)
   review        SubmissionReview?
+
+  @@index([tenantId, workflowRunId])
 
   @@unique([tenantId, spaceId, id])
 }
@@ -383,6 +481,7 @@ model SubmissionReview {
   score        Int
   comment      String
   recommended  Boolean    @default(false)
+  version      Int        @default(1)
   updatedAt    DateTime   @updatedAt
   submission   Submission @relation(fields: [tenantId, spaceId, submissionId], references: [tenantId, spaceId, id])
   reviewer     User       @relation(fields: [tenantId, reviewerId], references: [tenantId, id])
@@ -392,6 +491,7 @@ model SubmissionReview {
 
 /// All new workflow execution uses this model. GenerationTask retains the bootstrap records.
 model WorkflowRun {
+  @@index([tenantId,studentId,assignmentId,enqueuedAt], map:"WorkflowRun_student_assignment_enqueued")
   id                  String              @id @default(cuid())
   tenantId            String
   spaceId             String
@@ -415,6 +515,7 @@ model WorkflowRun {
   nodes               NodeRun[]
   submissions         Submission[]
   tickets             OpsTicket[]
+  appeal              BillingAppeal?
 
   @@unique([tenantId, spaceId, studentId, idempotencyKey])
   @@unique([tenantId, id])
@@ -470,12 +571,14 @@ model AssetObject {
   id          String   @id @default(cuid())
   tenantId    String
   nodeRunId   String
+  sharedScope String @default("PRIVATE")
+  sharedGroupId String?
   objectKey   String   @unique
   byteLength  BigInt
   sha256      String   @db.Char(64)
   contentType String
   aigcMarked  Boolean  @default(true)
-  createdAt   DateTime @default(now())
+  createdAt   DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
   nodeRun     NodeRun  @relation(fields: [tenantId, nodeRunId], references: [tenantId, id])
 
   @@index([tenantId, nodeRunId])
@@ -490,8 +593,9 @@ model BudgetSupplementRequest {
   approvedBy           String?
   requestedPoints      Int
   evidence             String
+  rejectionReason String?
   status               RequestStatus @default(PENDING)
-  createdAt            DateTime      @default(now())
+  createdAt            DateTime      @default(dbgenerated("timezone('UTC'::text, now())"))
   decidedAt            DateTime?
   space                Space         @relation(fields: [tenantId, spaceId], references: [tenantId, id])
   registrar            User          @relation("registrar", fields: [tenantId, registeredBy], references: [tenantId, id])
@@ -505,10 +609,14 @@ model OpsTicket {
   id           String       @id @default(cuid())
   tenantId     String
   operatorId   String
+  approvedAssetId String?
+  assetReadUntil DateTime?
+  consentingUserId String?
+  consentingUser User? @relation("TicketConsent",fields:[tenantId,consentingUserId],references:[tenantId,id],onDelete:Restrict,onUpdate:NoAction)
   targetTaskId String
   reason       String
   status       TicketStatus @default(OPEN)
-  openedAt     DateTime     @default(now())
+  openedAt     DateTime     @default(dbgenerated("timezone('UTC'::text, now())"))
   closedAt     DateTime?
   operator     User         @relation(fields: [tenantId, operatorId], references: [tenantId, id])
   target       WorkflowRun  @relation(fields: [tenantId, targetTaskId], references: [tenantId, id])
@@ -523,7 +631,7 @@ model LedgerReversal {
   originalEntryId BigInt
   points          Int
   traceId         String
-  createdAt       DateTime          @default(now())
+  createdAt       DateTime          @default(dbgenerated("timezone('UTC'::text, now())"))
   original        WalletLedgerEntry @relation(fields: [tenantId, originalEntryId], references: [tenantId, id])
 
   @@unique([tenantId, operationKey])
@@ -539,7 +647,7 @@ model ProviderCallbackLog {
   logicalAttempt  Int
   payload         Json
   traceId         String
-  receivedAt      DateTime @default(now())
+  receivedAt      DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
   nodeRun         NodeRun  @relation(fields: [tenantId, nodeRunId], references: [tenantId, id])
 
   @@unique([tenantId, providerAccount, eventId])
@@ -547,13 +655,14 @@ model ProviderCallbackLog {
 }
 
 model AuditLog {
+  reason String?
   id         BigInt   @id @default(autoincrement())
   tenantId   String?
   actorId    String?
   action     String
   resourceId String?
   traceId    String
-  createdAt  DateTime @default(now())
+  createdAt  DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
   tenant     Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   @@index([tenantId, createdAt])
@@ -563,7 +672,7 @@ model AuditLog {
 model ReconciliationRun {
   id          String                @id @default(cuid())
   tenantId    String
-  startedAt   DateTime              @default(now())
+  startedAt   DateTime              @default(dbgenerated("timezone('UTC'::text, now())"))
   completedAt DateTime?
   traceId     String
   alerts      ReconciliationAlert[]
@@ -580,7 +689,7 @@ model ReconciliationAlert {
   reconciliationRunId String?
   reason              String
   traceId             String
-  createdAt           DateTime           @default(now())
+  createdAt           DateTime           @default(dbgenerated("timezone('UTC'::text, now())"))
   resolvedAt          DateTime?
   tenant              Tenant             @relation(fields: [tenantId], references: [id])
   nodeRun             NodeRun?           @relation(fields: [tenantId, nodeRunId], references: [tenantId, id], onDelete: Restrict)
@@ -600,4 +709,144 @@ model PatrolLease {
   tenant         Tenant   @relation(fields: [tenantId], references: [id])
 
   @@id([tenantId, name])
+}
+
+// Personal registration remains separate from the campus identity and the course roster.
+// Multiple pending claims are allowed. A partial unique index protects approved numbers.
+model IdentityClaim {
+ id String @id @default(cuid())
+ tenantId String
+ userId String
+ studentNumber String
+ name String
+ status String
+ reason String?
+ reviewedBy String?
+ reviewedAt DateTime?
+ createdAt DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
+ user User @relation(fields:[tenantId,userId],references:[tenantId,id])
+ @@index([tenantId,userId,createdAt])
+ @@index([tenantId,studentNumber])
+}
+model RosterEntry {
+ id String @id @default(cuid())
+ tenantId String
+ spaceId String
+ studentNumber String
+ name String
+ userId String?
+ conflictName String?
+ createdAt DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
+ space Space @relation(fields:[tenantId,spaceId],references:[tenantId,id])
+ user User? @relation(fields:[tenantId,userId],references:[tenantId,id],onDelete:Restrict)
+ @@unique([tenantId,spaceId,studentNumber])
+ @@index([tenantId,studentNumber])
+}
+model Invitation {
+ id String @id @default(cuid())
+ tenantId String
+ spaceId String
+ code String @unique
+ mode String
+ status String @default("OPEN")
+ targetId String?
+ recipientHash String? @db.Char(64)
+ maskedRecipient String?
+ ownerId String
+ description String @default("")
+ identity String @default("")
+ memberLimit Int?
+ expiresAt DateTime
+ createdAt DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
+ space Space @relation(fields:[tenantId,spaceId],references:[tenantId,id])
+ target User? @relation(fields:[tenantId,targetId],references:[tenantId,id],onDelete:Restrict)
+ requests JoinRequest[]
+ @@unique([tenantId,id])
+ @@index([tenantId,targetId,status])
+ @@index([tenantId,recipientHash,status])
+}
+model JoinRequest {
+ id String @id @default(cuid())
+ tenantId String
+ invitationId String
+ userId String
+ status String
+ decidedBy String?
+ createdAt DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
+ updatedAt DateTime @updatedAt
+ invitation Invitation @relation(fields:[tenantId,invitationId],references:[tenantId,id])
+ user User @relation(fields:[tenantId,userId],references:[tenantId,id])
+ @@unique([tenantId,invitationId,userId])
+}
+model StudioGroup {
+ id String @id @default(cuid())
+ tenantId String
+ spaceId String
+ setKey String @default("default")
+ name String
+ createdAt DateTime @default(dbgenerated("timezone('UTC'::text, now())"))
+ space Space @relation(fields:[tenantId,spaceId],references:[tenantId,id])
+ members SpaceMember[]
+ @@unique([tenantId,spaceId,id])
+ @@unique([tenantId,spaceId,setKey,name])
+}
+
+enum AppealStatus {
+  OPEN
+  ACCEPTED
+  RESOLVED
+}
+
+// Private feedback is never projected into the operational fault ticket queue.
+// The existing workflow remains the sole source of ownership, balance and fee state.
+model BillingAppeal {
+  id          String       @id @default(cuid())
+  tenantId    String
+  runId       String
+  reason      String       @db.VarChar(500)
+  status      AppealStatus @default(OPEN)
+  result      String?      @db.VarChar(500)
+  createdAt   DateTime     @default(dbgenerated("timezone('UTC'::text, now())"))
+  acceptedAt  DateTime?
+  acceptedBy  String?
+  resolvedAt  DateTime?
+  resolvedBy  String?
+  run         WorkflowRun  @relation(fields: [tenantId, runId], references: [tenantId, id], onDelete: Restrict)
+  receiver    User?        @relation("AppealAcceptance", fields: [tenantId, acceptedBy], references: [tenantId, id], onDelete: Restrict)
+  reviewer    User?        @relation("AppealResolution", fields: [tenantId, resolvedBy], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, runId])
+  @@index([tenantId, createdAt])
+}
+
+model StudioRevision {
+  id String @id @default(cuid())
+  tenantId String
+  spaceId String
+  assignmentId String
+  studentId String
+  slot String
+  version Int
+  content Json
+  updatedAt DateTime @updatedAt
+  assignment Assignment @relation(fields:[tenantId,spaceId,assignmentId],references:[tenantId,spaceId,id])
+  member SpaceMember @relation(fields:[tenantId,spaceId,studentId],references:[tenantId,spaceId,userId])
+  @@unique([tenantId,spaceId,assignmentId,studentId,slot])
+}
+
+model ShowcaseWork {
+  id            String   @id @default(cuid())
+  tenantId      String
+  submissionId  String
+  assetId       String
+  title         String
+  authorName    String
+  authorCredit  String?
+  year          Int
+  mediaType     String
+  publishedById String
+  publishedAt   DateTime @default(now())
+  sortOrder     Int      @default(0)
+
+  @@unique([tenantId, submissionId])
 }

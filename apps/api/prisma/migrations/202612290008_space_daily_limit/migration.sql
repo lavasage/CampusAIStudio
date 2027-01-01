@@ -1,0 +1,1 @@
+ALTER TABLE "Space" ADD COLUMN "dailyRunLimit" INTEGER CHECK ("dailyRunLimit" BETWEEN 1 AND 100000);

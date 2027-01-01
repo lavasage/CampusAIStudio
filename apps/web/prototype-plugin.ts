@@ -163,26 +163,6 @@ export function compilePrototype(html: string, copy: Readonly<Record<string, Cop
       // Keep the original controls, but bind their visible labels separately
       // from the user IDs and event codes used by actions and CSV filters.
       if (
-        name === 'logTable' &&
-        ts.isConditionalExpression(n) &&
-        n.whenTrue.getText(source) === 'nameOf(l.actor)'
-      ) {
-        edits.push({
-          start: n.getStart(source) - start,
-          end: n.end - start,
-          value: 'l.actorLabel',
-        });
-        return;
-      }
-      if (name === 'memberList' && ts.isCallExpression(n) && n.getText(source) === 'esc(id)') {
-        edits.push({
-          start: n.getStart(source) - start,
-          end: n.end - start,
-          value: 'esc(m.studentNumber)',
-        });
-        return;
-      }
-      if (
         name === 'ledgerPage' &&
         ts.isVariableDeclaration(n) &&
         n.name.getText(source) === 'events' &&

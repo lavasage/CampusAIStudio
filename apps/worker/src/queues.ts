@@ -1,7 +1,7 @@
-import { patrolQueueName } from '@campus-ai/api/worker';
+import { generationQueueName, patrolQueueName } from '@campus-ai/api/worker';
 
 export const QUEUE_NAMES = {
-  AI_GENERATION: 'campus-ai-generation',
+  AI_GENERATION: generationQueueName,
   OUTBOX_RELAY: 'campus-ai-outbox-relay',
   TIMEOUT_PATROL: patrolQueueName,
 } as const;

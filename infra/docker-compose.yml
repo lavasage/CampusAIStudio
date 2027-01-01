@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: campus_ai_dev
       POSTGRES_DB: campus_ai_studio
     ports:
-      - '48170:5432'
+      - '127.0.0.1:48170:5432'
     volumes:
       - campus_ai_pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -21,7 +21,7 @@ services:
     container_name: campus-ai-redis
     command: redis-server --appendonly yes
     ports:
-      - '48171:6379'
+      - '127.0.0.1:48171:6379'
     volumes:
       - campus_ai_redis_data:/data
     healthcheck:
@@ -38,8 +38,8 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
     ports:
-      - '48172:9000'
-      - '48173:9001'
+      - '127.0.0.1:48172:9000'
+      - '127.0.0.1:48173:9001'
     volumes:
       - campus_ai_minio_data:/data
 

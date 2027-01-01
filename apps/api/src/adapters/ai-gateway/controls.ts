@@ -42,6 +42,7 @@ export class GatewayControls {
 
   constructor(env: NodeJS.ProcessEnv) {
     this.timeoutMs = positiveSetting(env, 'AI_GATEWAY_TIMEOUT_MS', 30_000);
+    if (this.timeoutMs > 2147483647) throw new Error('Invalid AI_GATEWAY_TIMEOUT_MS');
     this.maxRequests = positiveSetting(env, 'AI_GATEWAY_REQUESTS_PER_MINUTE', 120);
     this.threshold = positiveSetting(env, 'AI_GATEWAY_FAILURE_THRESHOLD', 5);
     this.cooldownMs = positiveSetting(env, 'AI_GATEWAY_COOLDOWN_MS', 30_000);
@@ -58,11 +59,20 @@ export class GatewayControls {
     this.requests++;
   }
 
+  retryAfter(header: string | null) {
+    if (!header) return;
+    const now = Date.now();
+    const until = /^\d+$/.test(header) ? now + Number(header) * 1000 : Date.parse(header);
+    if (Number.isFinite(until) && until > now)
+      this.blockedUntil = Math.max(this.blockedUntil, Math.min(until, now + 86_400_000));
+  }
+
   succeeded() {
     this.failures = 0;
   }
 
   failed() {
-    if (++this.failures >= this.threshold) this.blockedUntil = Date.now() + this.cooldownMs;
+    if (++this.failures >= this.threshold)
+      this.blockedUntil = Math.max(this.blockedUntil, Date.now() + this.cooldownMs);
   }
 }

@@ -47,7 +47,6 @@ h3{font-size:15px;line-height:1.4;font-weight:600}.muted,.meta{color:var(--muted
 #nav button{gap:7px;border-radius:6px 6px 0 0;padding:0 15px;min-height:38px;white-space:nowrap;color:var(--muted);font-size:13px;position:relative}
 #nav button:hover{background:var(--surface);color:var(--ink)}
 #nav button.on{color:#fff;background:linear-gradient(0deg,#302026,transparent);font-weight:600}
-#nav button.on:after{content:"";position:absolute;bottom:-1px;left:8px;right:8px;height:2px;background:var(--red);border-radius:2px}
 #nav button.on>.ico{color:var(--red-ink)}.navsep{margin:0 5px}
 .nav-count{min-width:17px;padding:0 4px;height:17px;line-height:17px;text-align:center;border-radius:5px;background:#30262b;color:#ffb3b4;font-size:10px}
 #stage{flex:1;min-height:0;overflow:hidden;display:flex;border-radius:13px;border:1px solid var(--soft);background:var(--stage);box-shadow:var(--shadow)}
@@ -150,11 +149,11 @@ blockquote{margin:4px 0 12px;border-left:2px solid var(--red);padding-left:12px;
 .output{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--soft)}.output img,.slot{width:54px;height:42px;object-fit:cover;border:1px solid var(--line);border-radius:5px}.slot{display:grid;place-items:center;color:var(--muted)}
 
 .studio-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px 16px;margin-bottom:14px}
-.libtv-bar,.model-tabs,.shot-tabs,.format-tabs,.seg-bar{display:inline-flex;align-items:center;gap:3px;padding:3px;border-radius:8px;background:#111319;border:1px solid var(--line);max-width:100%}
-.libtv-bar{background:var(--surface);flex-wrap:wrap}.libtv-bar button,.model-tabs button,.shot-tabs button,.format-tabs button,.seg-bar button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:6px 10px;min-height:29px;border:1px solid transparent;color:var(--muted);font-size:12px;line-height:1.4;border-radius:5px}
-.libtv-bar .ico{width:14px;height:14px}.libtv-bar button:hover,.model-tabs button:hover,.shot-tabs button:hover,.format-tabs button:hover,.seg-bar button:not(:disabled):hover{color:#fff;background:#252931}
-.libtv-bar button.on,.model-tabs button.on,.shot-tabs button.on,.format-tabs button.on,.seg-bar button.on{background:#30343d;border-color:#414651;box-shadow:var(--shadow);color:#fff}
-.libtv-bar button.on .ico{color:var(--red-ink)}
+.studio-modes,.model-tabs,.shot-tabs,.format-tabs,.seg-bar{display:inline-flex;align-items:center;gap:3px;padding:3px;border-radius:8px;background:#111319;border:1px solid var(--line);max-width:100%}
+.studio-modes{background:var(--surface);flex-wrap:wrap}.studio-modes button,.model-tabs button,.shot-tabs button,.format-tabs button,.seg-bar button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:6px 10px;min-height:29px;border:1px solid transparent;color:var(--muted);font-size:12px;line-height:1.4;border-radius:5px}
+.studio-modes .ico{width:14px;height:14px}.studio-modes button:hover,.model-tabs button:hover,.shot-tabs button:hover,.format-tabs button:hover,.seg-bar button:not(:disabled):hover{color:#fff;background:#252931}
+.studio-modes button.on,.model-tabs button.on,.shot-tabs button.on,.format-tabs button.on,.seg-bar button.on{background:#30343d;border-color:#414651;box-shadow:var(--shadow);color:#fff}
+.studio-modes button.on .ico{color:var(--red-ink)}
 .studio-context{min-width:0;flex-wrap:wrap;gap:8px}.studio-context label{color:var(--muted);display:flex}.studio-context select{width:auto;max-width:min(245px,77vw);min-height:32px;padding:4px 7px}.wallet-chip{gap:5px;color:var(--secondary);font-size:12px;background:#202c28;border:1px solid #32453d;border-radius:20px;padding:4px 10px;white-space:nowrap}
 .wallet-chip .ico{color:var(--good);width:13px;height:13px}.wallet-chip b{color:#d2efd9}
 .studio-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(340px,.88fr);align-items:start;gap:16px}
@@ -224,14 +223,14 @@ dialog::backdrop{background:#05060ad1;backdrop-filter:blur(4px)}dialog>header{po
 }
 @media(max-width:1150px){
  #nav button{padding-inline:11px}.studio-grid{grid-template-columns:minmax(0,1.45fr) minmax(325px,.95fr)}
- .studio-toolbar{gap:6px}.libtv-bar button{padding-inline:8px}.libtv-bar .ico{display:none}
+ .studio-toolbar{gap:6px}.studio-modes button{padding-inline:8px}.studio-modes .ico{display:none}
  .ledger-filters{grid-template-columns:repeat(3,minmax(0,1fr))}.task-item{grid-template-columns:minmax(200px,1fr) minmax(245px,1fr)}.task-side{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
  .member-row{gap:11px}.shot-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:860px){
  .bar-top{padding-inline:3px}.home-pair,.grid,.grid.equal{grid-template-columns:repeat(2,minmax(0,1fr))}.hero-content{max-width:95%}
  #nav button{padding-inline:8px;gap:5px}.space-matrix{grid-template-columns:repeat(2,minmax(0,1fr))}
- .studio-grid{grid-template-columns:minmax(0,1fr)}.studio-toolbar{align-items:stretch;flex-direction:column}.studio-context{justify-content:flex-start}.libtv-bar{align-self:flex-start}
+ .studio-grid{grid-template-columns:minmax(0,1fr)}.studio-toolbar{align-items:stretch;flex-direction:column}.studio-context{justify-content:flex-start}.studio-modes{align-self:flex-start}
  .monitor-screen{height:clamp(205px,35vh,320px)}.model-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}
  .member-row{grid-template-columns:minmax(110px,.75fr) minmax(140px,1.2fr) auto}.member-row>.actions{grid-column:2/-1;justify-content:flex-end}.stat{padding:10px 13px}
 }
@@ -246,7 +245,7 @@ dialog::backdrop{background:#05060ad1;backdrop-filter:blur(4px)}dialog>header{po
  .space-matrix,.space-matrix:has(>.space-card:nth-child(2):last-child),.space-matrix:has(>.space-card:only-child){grid-template-columns:minmax(0,1fr)}.space-media{aspect-ratio:16/7}.space-create{min-height:150px}
  .filters .field{min-width:0;flex:1 1 130px}.ledger-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.ledger-filters .ghost{min-height:35px}
  .member-row{grid-template-columns:minmax(0,1fr) auto}.member-row .pbar-wrap{grid-column:1/-1;grid-row:2}.member-avail{grid-column:2;grid-row:1}.member-row>.actions{grid-column:1/-1}
- .task-item{grid-template-columns:minmax(0,1fr);padding:13px}.asgn-card{align-items:flex-start;flex-direction:column}.libtv-bar button{font-size:11.5px;padding:4px 7px;min-height:28px}
+ .task-item{grid-template-columns:minmax(0,1fr);padding:13px}.asgn-card{align-items:flex-start;flex-direction:column}.studio-modes button{font-size:11.5px;padding:4px 7px;min-height:28px}
  .studio-context{gap:5px}.studio-context select{max-width:calc(100% - 24px)}.studio-toolbar{margin-bottom:10px}.studio-work,.inspector{gap:10px}
  .canvas-board{height:94px}.node-card{padding:5px 2px;text-align:center}.node-card .ico{display:none}.node-card small{font-size:10px}.node-link{width:5px}.model-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  .monitor header,.monitor footer,.pipeline header{padding:7px 8px}.shot-tabs button,.format-tabs button{font-size:11px;padding:3px 5px}.monitor-screen{height:clamp(175px,53vw,275px)}
@@ -313,9 +312,9 @@ html[data-theme="light"] .task-stages li+li:before{border-top-color:#d0d5dd}
 html[data-theme="light"] .task-stages li>span{border-color:#d0d5dd;background:#ffffff}
 html[data-theme="light"] .task-stages .done>span{background:#ecfdf3;border-color:#a6f4c5;color:#067647}
 html[data-theme="light"] .task-stages .waiting>span{background:#fffaeb;border-color:#fedf89;color:#b54708}
-html[data-theme="light"] .libtv-bar,html[data-theme="light"] .model-tabs,html[data-theme="light"] .seg-bar{background:#f2f4f7;border-color:#e4e7ec}
-html[data-theme="light"] .libtv-bar button:hover,html[data-theme="light"] .model-tabs button:hover,html[data-theme="light"] .shot-tabs button:hover,html[data-theme="light"] .format-tabs button:hover,html[data-theme="light"] .seg-bar button:not(:disabled):hover{color:var(--ink);background:rgba(16,24,40,.06)}
-html[data-theme="light"] .libtv-bar button.on,html[data-theme="light"] .model-tabs button.on,html[data-theme="light"] .shot-tabs button.on,html[data-theme="light"] .format-tabs button.on,html[data-theme="light"] .seg-bar button.on{background:#ffffff;border-color:#d0d5dd;color:var(--ink);box-shadow:0 1px 2px rgba(16,24,40,.08)}
+html[data-theme="light"] .studio-modes,html[data-theme="light"] .model-tabs,html[data-theme="light"] .seg-bar{background:#f2f4f7;border-color:#e4e7ec}
+html[data-theme="light"] .studio-modes button:hover,html[data-theme="light"] .model-tabs button:hover,html[data-theme="light"] .shot-tabs button:hover,html[data-theme="light"] .format-tabs button:hover,html[data-theme="light"] .seg-bar button:not(:disabled):hover{color:var(--ink);background:rgba(16,24,40,.06)}
+html[data-theme="light"] .studio-modes button.on,html[data-theme="light"] .model-tabs button.on,html[data-theme="light"] .shot-tabs button.on,html[data-theme="light"] .format-tabs button.on,html[data-theme="light"] .seg-bar button.on{background:#ffffff;border-color:#d0d5dd;color:var(--ink);box-shadow:0 1px 2px rgba(16,24,40,.08)}
 html[data-theme="light"] .wallet-chip{background:#ecfdf3;border-color:#abefc6;color:#067647}
 html[data-theme="light"] .wallet-chip b{color:#067647}
 html[data-theme="light"] .monitor-screen{background-color:#11141a;border-block-color:var(--line)}
@@ -406,7 +405,7 @@ const actions=(...x)=>'<div class="actions">'+x.join('')+'</div>';
 
 const card=(title,body,extra='',cls='')=>'<section class="card '+cls+'"><div class="cardhead"><h2>'+esc(title)+'</h2>'+extra+'</div>'+body+'</section>';
 
-const heading=(l,extra='')=>'<div class="pagetitle"><h1>'+esc(l)+'</h1><div class="actions">'+extra+'</div></div>';
+const heading=(l,extra='')=>'<div class="pagetitle"><h1'+(['detail','task'].includes(ui.page)?'':' class="sr-only"')+'>'+esc(l)+'</h1><div class="actions">'+extra+'</div></div>';
 
 const stat=(icon,l,n,sub)=>'<div class="stat"><div class="statlabel">'+ic(icon)+esc(l)+'</div><b>'+fmt(n)+'</b><small>'+esc(sub)+'</small></div>';
 
@@ -434,57 +433,55 @@ function usageBar(spent,hold,cap){
 }
 
 function spaceTable(list){
- const create=mayCreate()?'<button class="space-create" data-a="create"><span class="create-mark">'+ic('plus')+'</span><strong>新建创作空间</strong><span>创建项目或教学班</span></button>':'';
- if(!list.length&&!create)return empty('当前没有符合条件的创作空间。');
+ if(!list.length)return empty('当前没有符合条件的创作空间。');
  return '<div class="space-matrix">'+list.map(([k,sp])=>{
   const student=isStudent(),s=student?ui.user:undefined,u=used(k,s),f=frozen(k,s),cap=student?sp.members[s].cap:sp.fund;
   const media=spaceMedia(k),availablePts=student?available(k,s):pool(k);
-  return '<article class="space-card"><button data-a="space" data-v="'+esc(k)+'" aria-label="进入'+esc(sp.title)+'" class="space-media '+(media?(project(k)?'warm':'cool'):'grid-blank')+'">'+
-   (media?'<img src="'+media+'" alt="" loading="lazy">':'<span class="blank-label">'+ic('focus')+'空白创作画布</span>')+
-   '<div class="media-tags"><span>'+ic(project(k)?'film':'school')+(project(k)?'创作项目':'教学班')+'</span><span class="media-state '+(sp.closed?'closed':'')+'">'+(sp.closed?'已归档':'进行中')+'</span></div></button>'+
-   '<div class="space-card-body"><small class="spacecode">'+spaceCode(k)+'</small><h3>'+esc(sp.title)+'</h3><p>当前阶段 · '+esc(sp.milestone)+'</p>'+
+  return '<article class="space-card">'+(media?'<button data-a="space" data-v="'+esc(k)+'" aria-label="进入'+esc(sp.title)+'" class="space-media"><img src="'+media+'" alt="" loading="lazy"></button>':'<div class="space-media" aria-hidden="true"></div>')+
+   '<div class="space-card-body"><small class="spacecode">'+ic(project(k)?'film':'school')+spaceCode(k)+'</small><h3>'+esc(sp.title)+'</h3><p>当前阶段 · '+esc(sp.milestone)+'</p>'+
    '<div class="pbar-wrap"><div class="pbar-head"><span>'+(student?'个人可用':'空间可用')+'</span><b>'+fmt(availablePts)+' <small>/ '+fmt(cap)+' 点</small></b></div>'+usageBar(u,f,cap)+
    '<small>已用 '+fmt(u)+' · 在途 '+fmt(f)+'</small></div></div>'+
    '<div class="space-card-foot"><span>'+ic('people')+' '+(student?esc(sp.members[s].status):esc(sp.owner)+' · '+Object.values(sp.members).filter(m=>m.status!=='已退出').length+' 位成员')+'</span>'+btn('进入空间 →','space',k,'ghost small')+'</div></article>';
- }).join('')+create+'</div>';
+ }).join('')+'</div>';
 }
 
-function spaceList(){
+function spaceList(item){
  const q=ui.query.toLowerCase(),list=spaces().filter(([k,sp])=>(ui.filter==='all'||ui.filter===sp.kind)&&(sp.title+' '+spaceCode(k)+' '+sp.owner).toLowerCase().includes(q));
- return heading('创作空间',mayCreate()?btn('＋ 新建创作空间','create'):'')+'<div class="filters catalog-filters">'+field('空间类型',sel('filter',[['all','全部类型'],['project','创作项目'],['course','教学班']],ui.filter))+field('名称、编号或教师',inp('searchText',ui.query,'search'))+btn('查询','search','','ghost')+badge(list.length+' 个空间','neutral')+'</div>'+spaceTable(list);
+ return heading('创作空间')+'<div class="filters catalog-filters">'+field('空间类型',sel('filter',[['all','全部类型'],['project','创作项目'],['course','教学班']],ui.filter))+field('名称、编号或教师',inp('searchText',ui.query,'search'))+btn('查询','search','','ghost')+badge(list.length+' 个空间','neutral')+(mayCreate()?btn('＋ 新建创作空间','create'):'')+'</div>'+(item&&list.length?'<div class="space-matrix">'+list.map(([id,sp])=>item(id,sp.title)).join('')+'</div>':spaceTable(list));
 }
 
 function dashboard(){
  if(isOps())return opsHome();
  const list=spaces(),pair=list.find(([k])=>k===ui.k)||list[0],works=pendingWorks(),ts=mineTasks(),assignments=pendingAssignments();
  const members=new Set(list.flatMap(([,sp])=>Object.keys(sp.members).filter(id=>['在册','待退出'].includes(sp.members[id].status)))).size;
- const h=heading(titlePage('home'),(isAdmin()?gatewayBadge():'')+(mayCreate()?btn('＋ 新建创作空间','create'):isStudent()&&pair?btn('进入创作台','openStudio',pair[0]):''));
- const nums=isAdmin()?stats(stat('school','创作空间',list.length,'本学期已建立'),stat('wallet','可分配预算',db.free,'普通拨款'),stat('layers','机动储备',db.reserve,'凭线下审批追加'),stat('activity','在途预扣',total(ts.map(held)),'待结算点数')):
- isStudent()?stats(stat('wallet','本空间个人可用点数',pair?available(pair[0],ui.user):0,pair?pair[1].title:'尚未加入空间'),stat('task','待完成作业',assignments.length,'各空间待提交作业'),stat('gallery','已交付作品',total(ts.map(t=>t.assets.filter(Boolean).length)),'可打开或用于续作'),stat('activity','我的在途预扣',total(ts.map(held)),'待结算点数')):
- stats(stat('space','创作空间',list.length,list.filter(([k])=>project(k)).length+' 个项目 · '+list.filter(([k])=>!project(k)).length+' 个教学班'),stat('people','名册学生',members,'跨空间去重'),stat('gallery','待验收成果',works.length,'等待导师评分'),stat('activity','在途创作任务',ts.filter(t=>held(t)>0).length,'排队、生成与待查'));
+ const h=heading(titlePage('home'));
+ const nums=isAdmin()?stats(stat('school','创作空间',list.length,''),stat('wallet','可分配预算',db.free,'普通拨款'),stat('layers','机动储备',db.reserve,''),stat('activity','在途预扣',total(ts.map(held)),'')):
+ isStudent()?stats(stat('wallet','本空间个人可用点数',pair?available(pair[0],ui.user):0,pair?pair[1].title:'尚未加入空间'),stat('task','待完成作业',assignments.length,''),stat('gallery','已交付作品',total(ts.map(t=>t.assets.filter(Boolean).length)),''),stat('activity','我的在途预扣',total(ts.map(held)),'')):
+ stats(stat('space','创作空间',list.length,list.filter(([k])=>project(k)).length+' 个项目 · '+list.filter(([k])=>!project(k)).length+' 个教学班'),stat('people','名册学生',members,''),stat('gallery','待验收成果',works.length,''),stat('activity','在途创作任务',ts.filter(t=>held(t)>0).length,''));
  let feature=card('创作空间',empty('尚未分配可访问的空间。'));
  if(pair){
   const [k,sp]=pair,media=spaceMedia(k,true);
-  const next=assignments.find(x=>x.k===k),start=isAdmin()?btn('办理空间拨款','detailFunds',k,'lightbtn'):next?btn('开始作业','launch',k+'|'+next.a.id,'lightbtn'):btn('进入创作台','openStudio',k,'lightbtn');
+  const start=sp.closed?'':isAdmin()?btn('办理空间拨款','detailFunds',k,'lightbtn'):isStudent()&&assignments.length?'':btn('进入创作台','openStudio',k,'lightbtn');
   feature='<section class="hero '+(media?'':'grid-blank')+'">'+(media?'<img src="'+media+'" alt="">':'')+
-   '<div class="hero-content"><div class="eyebrow"><i></i>焦点空间<span class="spacecode">'+spaceCode(k)+'</span></div><h2>'+esc(sp.title)+'</h2><p>'+esc(sp.milestone)+'<span> / </span>'+esc(sp.owner)+' 负责</p>'+
-   actions(start,btn('空间详情 →','space',k,'hero-link'))+'</div></section>';
+   '<div class="hero-content"><div class="eyebrow"><span class="spacecode">'+spaceCode(k)+'</span></div><h2>'+esc(sp.title)+'</h2><p>'+esc(sp.milestone)+'<span> / </span>'+esc(sp.owner)+'</p>'+
+   actions(start,btn('空间详情 →','space',k,start?'hero-link':'lightbtn'))+'</div></section>';
  }
  let inbox;
- if(isAdmin())inbox=todo('wallet','学期预算','拨付经费与启用资源包',btn('办理','nav','wallet','ghost small'))+todo('people','负责人交接','换任与限时只读授权',btn('管理','nav','handover','ghost small'));
+ if(isAdmin())inbox=todo('wallet','学期预算','',btn('办理','nav','wallet','ghost small'))+todo('people','负责人交接','',btn('管理','nav','handover','ghost small'));
  else if(isStudent()){
   const first=assignments[0];
-  inbox=(first?todo('task',first.a.name,'待完成作业 · '+first.a.due+' 截止',btn('去创作','launch',first.k+'|'+first.a.id,'ghost small')):todo('check','作业已提交','可查看导师反馈',btn('查看','nav','reviews','ghost small')))+todo('gallery','我的阶段提交',visibleWorks().length+' 件成果',btn('查看','nav','reviews','ghost small'));
- }else inbox=(works.length?todo('gallery',works[0].title,'待验收 · '+nameOf(works[0].student)+' · '+works[0].stage,btn('去评分','work',works[0].id,'ghost small')):todo('gallery','阶段成果','当前没有待评分成果',btn('查看','nav','reviews','ghost small')))+todo('people','成员与额度',list.length+' 个授权空间',btn('查看','nav','members','ghost small'));
+  inbox=first?todo('task',first.a.name,spaceOf(first.k).title+' · '+first.a.due,btn('进入创作台','launch',first.k+'|'+first.a.id,'btn small')):'';
+  inbox+=todo('gallery','我的阶段提交',visibleWorks().length+' 件成果',btn('查看','nav','reviews','ghost small'));
+ }else inbox=(works.length?todo('gallery',works[0].title,'待验收 · '+nameOf(works[0].student),btn('去评分','work',works[0].id,'ghost small')):todo('gallery','阶段成果','当前没有待评分成果',btn('查看','nav','reviews','ghost small')))+todo('people','成员与额度',list.length+' 个授权空间',btn('查看','nav','members','ghost small'));
  return h+'<div class="grid home-pair">'+feature+card('待办与快捷入口',inbox,'','inbox')+'</div>'+nums+
-  '<section class="library"><div class="cardhead"><h2>'+(isAdmin()?'本学期创作空间':'我的创作空间')+' <small>'+list.length+'</small></h2>'+btn('查看全部 →','nav','spaces','ghost small')+'</div>'+spaceTable(list.slice(0,5))+'</section>';
+  '<section class="library"><div class="cardhead"><h2>'+(isAdmin()?'本学期创作空间':'我的创作空间')+' <small>'+list.length+'</small></h2>'+actions(isAdmin()?gatewayBadge():'',mayCreate()?btn('＋ 新建创作空间','create'):'',btn('查看全部 →','nav','spaces','ghost small'))+'</div>'+spaceTable(list.slice(0,5))+'</section>';
 }
 
 function memberList(k){
  const sp=spaceOf(k),write=canWrite(k),people=Object.entries(sp.members),hdr=project(k)?'个人上限':'课程个人包';
  const body=people.length?'<div class="member-list">'+people.map(([id,m])=>{
   const u=used(k,id),f=frozen(k,id);
-  return '<div class="member-row"><div class="member-id"><span class="avatar">'+esc(m.name.slice(-1))+'</span><div><strong>'+esc(m.name)+'</strong><small><span class="spacecode">'+esc(id)+'</span> '+stateBadge(m.status)+'</small></div></div>'+
+  return '<div class="member-row"><div class="member-id"><span class="avatar">'+esc(m.initial)+'</span><div><strong>'+esc(m.name)+'</strong><small><span class="spacecode">'+esc(m.studentNumber)+'</span> '+stateBadge(m.status)+'</small></div></div>'+
    '<div class="pbar-wrap"><div class="pbar-head"><span>'+hdr+'</span><b>'+fmt(m.cap)+' 点</b></div>'+usageBar(u,f,m.cap)+'<small>已用 '+fmt(u)+' · 在途 '+fmt(f)+' · 管理冻结 '+fmt(locked(k,id))+'</small></div>'+
    '<div class="member-avail"><b>'+fmt(available(k,id))+'</b><small>可用点数</small></div><div class="actions">'+
    ((write||isAdmin()&&!sp.closed)&&m.status==='在册'?btn(isAdmin()?'兜底干预':'调整额度','editCap',id,'ghost small')+(write?btn('退出','exit',id,'textbtn small'):''):badge('只读','neutral'))+'</div></div>';
@@ -499,7 +496,7 @@ function workTable(ws){
   const canGrade=canWrite(w.space)&&w.status==='待验收',scored=Number.isInteger(w.score);
   return '<article class="review-card"><div class="review-thumb">'+(image?'<img src="'+image+'" loading="lazy" alt="'+esc(w.title)+'">':'')+
    '<div class="media-tags"><span>'+ic('film')+esc(w.status==='已验收'&&scored?'已评分':w.status)+'</span>'+(w.excellent?'<span class="recommended">学院推荐</span>':'')+'</div>'+
-   '<span class="review-code">'+esc(w.id)+'</span></div><div class="review-body"><small>'+esc(spaceTitle(w.space))+' / '+esc(w.stage)+'</small><strong>'+esc(w.title)+'</strong><span>'+esc(nameOf(w.student))+' · '+fmt(w.points??0)+' 点 · '+w.assets.length+' 件交付物</span></div>'+
+   '<span class="review-code">'+esc(w.assets.length)+' 件交付物</span></div><div class="review-body"><small>'+esc(spaceTitle(w.space))+'</small><strong>'+esc(w.title)+'</strong><span>'+esc(nameOf(w.student))+' · '+fmt(w.points??0)+' 点</span></div>'+
    '<div class="review-foot">'+btn(canGrade?'评分验收':scored?'查看评分 · '+w.score+' 分':'查看提交','work',w.id,canGrade?'btn small':'ghost small')+
    (index!=null?btn(index===2?'查看成片':'查看交付物','workAsset',w.id+'|'+index,'ghost small'):'')+'</div></article>';
  }).join('')+'</div>';
@@ -509,35 +506,35 @@ function logTable(logs,redact=false,preSorted=false){
  const list=preSorted?logs:logs.slice().reverse();
  const signed=n=>'<span class="amount '+(n<0?'out':n>0?'in':'')+'">'+(n>0?'+':n<0?'−':'')+fmt(Math.abs(n))+'</span>';
  return '<div class="ledger-table">'+table(['序号 / 时间','空间 / 任务','事项','事项点数','实际消耗',redact?'说明':'操作人与依据'],list.map(l=>[
-  textCell('#'+l.seq,dtime(l.time)),textCell(l.space?(redact?'本校':spaceCode(l.space)):'学校总池',l.task),esc(l.event),signed(ledgerAmount(l)),
-  '<span class="amount">'+fmt(consumed(l))+'</span>',redact?'工单范围内':textCell(isStudent()?nameOf(l.actor):nameOf(l.actor)+' · '+(l.actorId||l.actor),
+  textCell('#'+l.seq,dtime(l.time)),textCell(l.space?(redact?'本校':spaceCode(l.space)):'学校总池',l.orderLabel),esc(l.event),signed(ledgerAmount(l)),
+  '<span class="amount">'+fmt(consumed(l))+'</span>',redact?'工单范围内':textCell(l.actorLabel,
   isStudent()&&l.event.startsWith('管理员兜底')?'管理员额度调整':l.note)]))+'</div>';
 }
 
 function ledgerPage(){
  const base=validLedger(),rows=filteredLedger(base);
- const actors=[['all','全部操作人'],...[...new Set(base.map(l=>l.actor))].map(id=>[id,nameOf(id)])];
+ const actors=[['all','全部操作人'],...[...new Set(base.map(l=>l.actor))].map(id=>[id,base.find(row=>row.actor===id).actorLabel])];
  const events=[['all','全部事项'],...[...new Set(base.map(l=>l.event))].map(ev=>[ev,ev])];
  const sorts=[['time_desc','最近发生'],['qty_desc','消耗点数 ↓ 降序'],['qty_asc','消耗点数 ↑ 升序'],['amount_desc','事项点数 ↓ 降序'],['amount_asc','事项点数 ↑ 升序']];
- return heading(titlePage('ledger'),badge('只追加账本','neutral')+(isAdmin()?btn('全量审计 CSV','export','','ghost small'):''))+
+ return heading(titlePage('ledger'))+
   '<section class="card ledger-card"><div class="filters ledger-filters">'+field('所属空间',sel('filterSpace',optionsSpace(true),ui.filterSpace))+
   field('操作人',sel('filterActor',actors,ui.filterActor))+field('事项',sel('filterEvent',events,ui.filterEvent))+field('点数排序',sel('ledgerSort',sorts,ui.ledgerSort))+
   field('关键词',inp('searchText',ui.query,'search','placeholder="任务号 / 事项 / 关键词"'))+(isAdmin()?btn('导出筛选 CSV','export','filtered','ghost'):'')+'</div>'+
-  '<div class="cardhead"><h2>流水明细</h2><span class="muted" id="ledgerCount">'+rows.length+' 笔</span></div><div id="ledgerResults">'+logTable(rows,false,true)+'</div></section>';
+  '<div class="cardhead"><h2>流水明细</h2><span class="muted" id="ledgerCount">'+rows.length+' 笔</span>'+(isAdmin()?btn('全量审计 CSV','export','','ghost small'):'')+'</div><div id="ledgerResults">'+logTable(rows,false,true)+'</div></section>';
 }
 
-function studioToolbar(k){
- const buttons=STUDIO_MODS.map(([id,label,,icon])=>'<button type="button" aria-pressed="'+(ui.studioMod===id)+'" class="'+(ui.studioMod===id?'on':'')+'" data-a="studioMod" data-v="'+id+'">'+ic(icon)+esc(label)+'</button>').join('');
+function studioToolbar(k,end=''){
+ const buttons=STUDIO_MODS.map(([id,label,,icon,short])=>'<button type="button" aria-pressed="'+(ui.studioMod===id)+'" class="'+(ui.studioMod===id?'on':'')+'" aria-label="'+esc(label)+'" data-a="studioMod" data-v="'+id+'">'+ic(icon)+'<span>'+esc(label)+'</span><span aria-hidden="true">'+esc(short)+'</span></button>').join('');
  const amount=isStudent()?available(k,ui.user):pool(k);
  const shared=isStudent()&&project(k)?'共享池 <b>'+fmt(pool(k))+'</b> · ':'';
- return '<div class="studio-toolbar"><div class="libtv-bar" role="group" aria-label="创作工作区">'+buttons+'</div><div class="studio-context"><label for="spacePick">'+ic('space')+'<span class="sr-only">当前创作空间</span></label>'+sel('spacePick',optionsSpace(),k)+'<div class="wallet-chip">'+ic('wallet')+'<span>'+shared+(isStudent()?'个人可用':'空间可用')+' <b>'+fmt(amount)+'</b> 点</span></div></div></div>';
+ return '<div class="studio-toolbar"><div class="studio-context"><label for="spacePick">'+ic('space')+'<span class="sr-only">当前创作空间</span></label>'+sel('spacePick',optionsSpace(),k)+'<div class="wallet-chip">'+ic('wallet')+'<span>'+shared+(isStudent()?'个人可用':'空间可用')+' <b>'+fmt(amount)+'</b> 点</span></div></div><div class="studio-modes" role="group" aria-label="创作工作区">'+buttons+'</div>'+end+'</div>';
 }
 
 function monitorView(k){
  const preview=studioPreview(k),[w,h]=ui.ratio.split(':').map(Number);
  const stepTabs=titles.map((name,i)=>'<button data-a="previewStep" data-v="'+i+'" aria-pressed="'+(i===ui.previewStep)+'" class="'+(i===ui.previewStep?'on':'')+'">'+esc(name)+'</button>').join('');
  const ratioTabs=RATIOS.map(r=>'<button data-a="setRatio" data-v="'+r+'" aria-pressed="'+(ui.ratio===r)+'" class="'+(ui.ratio===r?'on':'')+'">'+r+'</button>').join('');
- const frame=preview.src?'<img src="'+preview.src+'" alt="'+esc(titles[ui.previewStep]+' · '+preview.caption)+'">':'<div class="blank-message">'+ic('focus')+'<strong>空白创作画布</strong><small>本空间的交付物将在此预览</small></div>';
+ const frame=preview.src?'<img src="'+preview.src+'" alt="'+esc(titles[ui.previewStep]+' · '+preview.caption)+'">':'<div class="blank-message">'+ic('focus')+'<strong>空白创作画布</strong></div>';
  return '<section class="monitor"><header><h2>'+ic('focus')+'导演监视器</h2><span class="monitor-state"><i class="'+(preview.src?'ready':'')+'"></i>'+esc(preview.caption)+'</span></header>'+
   '<div class="monitor-screen grid-blank"><div class="monitor-frame" style="--aspect:'+w/h+'">'+frame+'<i class="guides" aria-hidden="true"></i></div></div>'+
   '<footer><div class="shot-tabs" role="group" aria-label="预览交付步骤">'+stepTabs+'</div><div class="format-tabs" role="group" aria-label="取景框比例">'+ratioTabs+'</div></footer></section>';
@@ -556,7 +553,8 @@ function workspaceTools(k,a){
  if(ui.studioMod==='canvas')return '';
  if(ui.studioMod==='script'){
   const activeShots=k==='M'?[['comic_plan','角色定妆与雨滴特写','特写 · 情绪聚焦'],['comic_cover','雨夜胡同红围巾回眸','中景 · 缓慢推进'],['comic_model','霓虹灯笼光影漫剧帧','全景 · 景深虚化'],['comic_orbit','第一话动态分镜成片','动态 · 镜头推轨']]:sampleShots;
-  const shots=activeShots.map(([file,name,caption],i)=>'<div class="shot-item">'+(demoSpace(k)?'<img src="'+ART[file]+'" alt="">':'<div class="shot-blank grid-blank">'+ic('film')+'</div>')+'<div><label>镜 0'+(i+1)+'<input data-shot="'+i+'" aria-label="镜 0'+(i+1)+' 分镜描述" maxlength="100" placeholder="编写分镜" value="'+esc(ui.shots?.[i]??(demoSpace(k)?name:''))+'"></label>'+(demoSpace(k)?'<small>'+caption+'</small>':'')+'</div></div>').join('');
+  const rows=Array.from({length:Math.max(4,Math.min(12,ui.shots?.length??0))},(_,i)=>activeShots[i]??['','','']);
+  const shots=rows.map(([file,name,caption],i)=>'<div class="shot-item">'+(demoSpace(k)?'<img src="'+ART[file]+'" alt="">':'<div class="shot-blank grid-blank">'+ic('film')+'</div>')+'<div><label>镜 '+String(i+1).padStart(2,'0')+'<input data-shot="'+i+'" aria-label="镜 '+String(i+1).padStart(2,'0')+' 分镜描述" maxlength="500" placeholder="编写分镜" value="'+esc(ui.shots?.[i]??(demoSpace(k)?name:''))+'"></label>'+(demoSpace(k)?'<small>'+caption+'</small>':'')+'</div></div>').join('');
   return card('剧本与四宫格分镜','<div class="shot-grid">'+shots+'</div>',actions(demoSpace(k)?btn('套用示范','fillScript','','ghost small'):'',btn('拆分提示词','storyboard','','ghost small')));
  }
  if(ui.studioMod==='asset'){

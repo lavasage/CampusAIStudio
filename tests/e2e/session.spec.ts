@@ -16,7 +16,7 @@ for (const role of Object.keys(accounts) as (keyof typeof accounts)[]) {
       if (role === 'PLATFORM_OPS') {
         await page.goto('/ops');
         await expect(page).toHaveURL(/\/ops\/login$/);
-        await page.getByLabel(copy.ops.account, { exact: true }).fill('BFA/OPS01');
+        await page.getByLabel(copy.ops.account, { exact: true }).fill('OPS01');
         await page.getByLabel(copy.ops.password, { exact: true }).fill('CampusDemo2026');
       } else {
         await page.goto('/');
@@ -26,6 +26,13 @@ for (const role of Object.keys(accounts) as (keyof typeof accounts)[]) {
           .click();
       }
       await page.getByRole('button', { name: copy.login.submit, exact: true }).click();
+      if (role === 'PLATFORM_OPS') {
+        await page.waitForURL(/\/ops$/, { waitUntil: 'domcontentloaded' });
+        await expect(page.locator('main.ops-console')).toBeVisible();
+        await expect(
+          page.getByRole('heading', { name: copy.ops.overview, exact: true }),
+        ).toBeVisible();
+      }
       const account = page.getByRole('status').filter({ hasText: accounts[role] });
       await expect(account).toBeVisible();
       const cookie = (await context.cookies()).find((value) => value.name === 'campus_session')!;
@@ -39,7 +46,9 @@ for (const role of Object.keys(accounts) as (keyof typeof accounts)[]) {
       ]);
       expect((await restore.json()).user).toMatchObject({ role, account: accounts[role] });
       await expect(account).toBeVisible();
+      if (role !== 'PLATFORM_OPS') await page.locator('.toptools summary').click();
       await page.getByRole('button', { name: copy.login.session.logout, exact: true }).click();
+      if (role === 'PLATFORM_OPS') await page.waitForURL(/\/ops\/login$/);
       await expect(
         page.getByRole('button', { name: copy.login.submit, exact: true }),
       ).toBeVisible();
@@ -70,10 +79,12 @@ test('can retry a failed session lookup and a failed logout', async ({ page }) =
   await page.getByRole('button', { name: copy.login.submit, exact: true }).click();
   await page.route('**/api/v1/auth/logout', (route) => route.fulfill({ status: 503 }));
   const logout = page.getByRole('button', { name: copy.login.session.logout, exact: true });
+  await page.locator('.toptools summary').click();
   await logout.click();
   await expect(page.getByRole('alert')).toHaveText(copy.login.session.logoutFailed);
   await expect(page.locator('#identity')).toContainText(accounts.STUDENT);
   await page.unroute('**/api/v1/auth/logout');
+  await page.locator('.toptools summary').click();
   await logout.click();
   await expect(page.getByRole('button', { name: copy.login.submit, exact: true })).toBeVisible();
 });

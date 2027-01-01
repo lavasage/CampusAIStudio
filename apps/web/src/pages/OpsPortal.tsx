@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   COPY,
   copyLabel,
   formatCopy,
-  LoginResponseSchema,
-  OpsLoginRequestSchema,
   OpenTicketSchema,
   OpsOverviewSchema,
+  OpsMetricsSchema,
+  type OpsMetrics,
   TicketDetailSchema,
   PatrolStatusSchema,
   IdResultSchema,
@@ -21,63 +21,10 @@ import './ops.css';
 const c = COPY.ops;
 const nodeLabels = { ...COPY.campus.runStatus, ...c.nodeStatus };
 
-export function OpsLogin({ onAuthenticated }: { onAuthenticated: (user: SessionUser) => void }) {
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy) return;
-    const data = new FormData(e.currentTarget);
-    const identifier = String(data.get('account')).trim(),
-      split = identifier.indexOf('/');
-    const request = OpsLoginRequestSchema.safeParse({
-      ...(split >= 0 && { tenantCode: identifier.slice(0, split) }),
-      account: identifier.slice(split + 1),
-      password: data.get('password'),
-    });
-    if (!request.success) {
-      setError(COPY.errors.login.invalidRequest);
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const { user } = await api('/ops/auth/login', LoginResponseSchema, { body: request.data });
-      onAuthenticated(user);
-    } catch (err) {
-      setError(
-        err instanceof RequestError && err.code === 'CAMPUS_CHANNEL_REQUIRED'
-          ? COPY.errors.login.campusRequired
-          : err instanceof RequestError && err.status === 401
-            ? COPY.errors.login.invalidCredentials
-            : errorText(err),
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <main className="ops-login">
-      <form onSubmit={submit}>
-        <h1>{c.login}</h1>
-        <label>
-          {c.account}
-          <input autoComplete="username" name="account" placeholder={c.accountHint} required />
-        </label>
-        <label>
-          {c.password}
-          <input type="password" name="password" autoComplete="current-password" required />
-        </label>
-        {error && <p role="alert">{error}</p>}
-        <button className="ops-primary" disabled={busy}>
-          {busy ? COPY.login.submitting : COPY.login.submit}
-        </button>
-      </form>
-    </main>
-  );
-}
+export { OpsLogin } from './OpsLogin.js';
 export function OpsConsole({ user, onExpired }: { user: SessionUser; onExpired: () => void }) {
   const [data, setData] = useState<OpsOverview>(),
+    [metrics, setMetrics] = useState<OpsMetrics>(),
     [detail, setDetail] = useState<TicketDetail>(),
     [patrol, setPatrol] = useState<PatrolStatus>();
   const [error, setError] = useState(''),
@@ -106,6 +53,16 @@ export function OpsConsole({ user, onExpired }: { user: SessionUser; onExpired: 
   }
   useEffect(() => {
     const abort = new AbortController();
+    void api('/ops/metrics', OpsMetricsSchema, { signal: abort.signal })
+      .then((d) => {
+        if (!abort.signal.aborted) setMetrics(d);
+      })
+      .catch((e) => {
+        if (!abort.signal.aborted) {
+          setMetrics(undefined);
+          fault(e);
+        }
+      });
     void api('/ops/overview', OpsOverviewSchema, { signal: abort.signal })
       .then((d) => {
         if (!abort.signal.aborted) {
@@ -227,6 +184,69 @@ export function OpsConsole({ user, onExpired }: { user: SessionUser; onExpired: 
             })}
             {!data.semesters.length && <p>{c.empty}</p>}
           </section>
+          {metrics && (
+            <section>
+              <h2>{c.monitor}</h2>
+              <div className="ops-summary">
+                <span>
+                  {c.jobs} <b>{metrics.tasks.total}</b>
+                </span>
+                <span>
+                  {c.jobsOk} <b>{metrics.tasks.succeeded}</b>
+                </span>
+                <span>
+                  {c.inFlight} <b>{metrics.tasks.inFlight}</b>
+                </span>
+                <span>
+                  {c.toCheck} <b>{metrics.tasks.feeReview}</b>
+                </span>
+                <span>
+                  {c.p95} <b>{metrics.tasks.p95Ms ?? '—'}</b>
+                </span>
+                <span>
+                  {c.disk} <b>{Number(metrics.storage.bytes).toLocaleString('zh-CN')} B</b>
+                </span>
+              </div>
+              <details>
+                <summary>{c.byModel}</summary>
+                {metrics.models.map((m) => (
+                  <p key={m.model}>
+                    {m.model} · {formatCopy(c.modelSample, m)}
+                  </p>
+                ))}
+                {!metrics.models.length && <p>{c.empty}</p>}
+              </details>
+              <details>
+                <summary>{c.sending}</summary>
+                {metrics.verification.map((r) => (
+                  <div className="ops-term" key={[r.day, r.channel, r.simulated].join(':')}>
+                    <h3>
+                      {r.day} · {r.channel === 'SMS' ? c.sms : c.email} ·{' '}
+                      {r.simulated ? c.simulated : c.live}
+                    </h3>
+                    <p>
+                      {formatCopy(c.sendSample, {
+                        sent: r.sent,
+                        requested: r.requested,
+                        pending: r.pending,
+                        rate: r.requested ? ((100 * r.sent) / r.requested).toFixed(1) + '%' : '—',
+                        failed: r.failed,
+                      })}
+                    </p>
+                    <p>
+                      {formatCopy(c.sendErrors, {
+                        provider: r.providerErrors,
+                        timeout: r.timeouts,
+                        limited: r.throttled,
+                        cost: (Number(r.costMicros) / 1000000).toFixed(6),
+                      })}
+                    </p>
+                  </div>
+                ))}
+                {!metrics.verification.length && <p>{c.empty}</p>}
+              </details>
+            </section>
+          )}
           <section>
             <h2>{c.exceptions}</h2>
             {data.incidents.map((i) => (

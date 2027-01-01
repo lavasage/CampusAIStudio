@@ -652,6 +652,142 @@ describe.each([
     await bytes(path, cookies.student, a.course.own.bytes);
   });
 
+  it('keeps a concurrent submission outside the current snapshot and enforces both read scopes', async () => {
+    const path = space(a.course.id) + '/deliveries';
+    for (const cookie of [cookies.ta, cookies.admin, cookies.ops, foreignCookie])
+      await forbidden(http(path, cookie));
+    const student = await json(http(path, cookies.student));
+    expect(student.runs).toMatchObject([{ id: a.course.own.run, hasSubmission: true }]);
+    expect(student.submissions).toMatchObject([{ id: a.course.submission }]);
+    const db = database.db;
+    const { assignmentId, studentId, spaceId, tenantId } = await db.workflowRun.findUniqueOrThrow({
+      where: { id: a.course.peer.run },
+    });
+    let submitted: string | undefined;
+    // Commit through a second connection exactly between the two list reads.
+    const interleaved = db.$extends({
+      query: {
+        workflowRun: {
+          async findMany({ args, query }) {
+            const rows = await query(args);
+            if (!submitted) {
+              const entry = await db.submission.create({
+                data: {
+                  tenantId,
+                  spaceId,
+                  studentId,
+                  assignmentId,
+                  workflowRunId: a.course.peer.run,
+                },
+              });
+              submitted = entry.id;
+            }
+            return rows;
+          },
+        },
+      },
+    });
+    const reader = await buildApp({
+      db: interleaved as unknown as typeof db,
+      storageAdapter: storage,
+      policyFor,
+    });
+    try {
+      const result = await reader.inject({
+        method: 'GET',
+        url: '/api/v1' + path,
+        headers: { cookie: cookies.teacher },
+      });
+      expect(result.statusCode, result.body).toBe(200);
+      expect(submitted).toBeTruthy();
+      const first = result.json();
+      expect(first.submissions).toMatchObject([{ id: a.course.submission }]);
+      expect(first.runs).not.toContainEqual(
+        expect.objectContaining({ id: a.course.peer.run, hasSubmission: true }),
+      );
+      const second = await json(http(path, cookies.teacher));
+      expect(second.submissions).toHaveLength(2);
+      expect(second.submissions).toContainEqual(
+        expect.objectContaining({ id: submitted, workflowRunId: a.course.peer.run }),
+      );
+      expect(second.runs).toContainEqual(
+        expect.objectContaining({ id: a.course.peer.run, hasSubmission: true }),
+      );
+      const peer = await json(http(path, cookies.peer));
+      expect(peer.submissions).toMatchObject([{ id: submitted }]);
+      expect(peer.runs).toMatchObject([{ id: a.course.peer.run }]);
+      console.log('DELIVERY SNAPSHOT', {
+        engine,
+        before: first.submissions.length,
+        after: second.submissions.length,
+        peer: peer.submissions.length,
+      });
+    } finally {
+      await reader.close();
+      if (submitted) await db.submission.delete({ where: { id: submitted } });
+    }
+  });
+
+  it('B2 fences simultaneous grades and replays only the acknowledged adjacent revision', async () => {
+    const { id: spaceId, submission: submissionId } = a.project;
+    const list = space(spaceId) + '/submissions';
+    const grade = list + '/' + submissionId + '/review';
+    const db = database.db;
+    const where = { tenantId: a.tenantId, spaceId, submissionId };
+    const audit = () =>
+      db.auditLog.count({
+        where: { tenantId: a.tenantId, resourceId: submissionId, action: 'SUBMISSION_GRADED' },
+      });
+    const read = async () =>
+      (await json(http(list, cookies.teacher))).find((s: { id: string }) => s.id === submissionId);
+    const left = { score: 0, comment: 'Left', recommended: true };
+    const right = { score: 89, comment: 'Right', recommended: false };
+    const race = async (version?: number) => {
+      const pair = [left, right].map((body) =>
+        version === undefined ? body : { ...body, expectedVersion: version },
+      );
+      const replies = await Promise.all(pair.map((v) => http(grade, cookies.teacher, v)));
+      expect(replies.map((r) => r.status).sort()).toEqual([200, 409]);
+      const winner = replies.findIndex((r) => r.ok);
+      expect(await replies[1 - winner]!.json()).toEqual({ code: 'REVIEW_CHANGED' });
+      return winner === 0 ? left : right;
+    };
+    const first = await race();
+    const saved = await read();
+    expect(saved).toMatchObject({ id: submissionId, reviewVersion: 1, review: first });
+    expect(await audit()).toBe(1);
+    await json(http(grade, cookies.teacher, right), 409);
+    for (const cookie of [cookies.ta, cookies.other, foreignCookie, cookies.next])
+      await forbidden(http(grade, cookie, { ...left, expectedVersion: 1 }));
+    await forbidden(
+      http(space(a.course.id) + '/submissions/' + submissionId + '/review', cookies.teacher, {
+        ...left,
+        expectedVersion: 1,
+      }),
+    );
+    const second = await race(1);
+    const replay = { ...second, expectedVersion: 1 };
+    const row = await db.submissionReview.findFirstOrThrow({ where });
+    expect(await json(http(grade, cookies.teacher, replay))).toEqual({ id: row.id });
+    expect(await db.submissionReview.findFirstOrThrow({ where })).toEqual(row);
+    expect(await audit()).toBe(2);
+    await json(http(grade, cookies.teacher, { ...first, expectedVersion: 2 }));
+    await json(http(grade, cookies.teacher, { ...second, expectedVersion: 3 }));
+    await json(http(grade, cookies.teacher, replay), 409);
+    const current = await db.submissionReview.findFirstOrThrow({ where });
+    const owner = (await json(http(list, cookies.other)))[0];
+    const latest = await read();
+    const writes = await audit();
+    console.log(
+      'B2 GRADE',
+      JSON.stringify({ engine, submissionId, current, owner, latest, writes, first, second }),
+    );
+    expect(current).toMatchObject({ ...second, version: 4, reviewerId: a.people.teacher });
+    expect(latest).toMatchObject({ id: submissionId, reviewVersion: 4, review: second });
+    expect(owner).toMatchObject({ id: submissionId, review: second });
+    expect(writes).toBe(4);
+  });
+
   it('persists TA registration, rejects TA funding/approval/grades, and commits authorized changes exactly as observed', async () => {
     const db = database.db;
     const tenantId = a.tenantId;
@@ -760,11 +896,43 @@ describe.each([
     await bytes(path, cookies.next, a.course.own.bytes);
   });
 
-  it('allows the assigned OPEN ticket for precisely one task and file; closure revokes both on the next GET', async () => {
+  it('restricts an OPEN ticket to operational status, ignores legacy grants and denies even a fresh owner grant', async () => {
     const db = database.db;
     const path = asset(a.course.own.asset);
     const target = run(a.course.own.run);
-    await bytes(path, cookies.ops, a.course.own.bytes);
+    await forbidden(http(path, cookies.ops));
+    await forbidden(
+      http('/ops/tickets/' + a.ticket + '/asset-consent', cookies.ops, {
+        assetId: a.course.own.asset,
+        minutes: 5,
+      }),
+    );
+    await forbidden(
+      http('/ops/tickets/' + a.ticket + '/asset-consent', cookies.peer, {
+        assetId: a.course.own.asset,
+        minutes: 5,
+      }),
+    );
+    await forbidden(
+      http('/ops/tickets/' + a.ticket + '/asset-consent', cookies.student, {
+        assetId: a.course.own.asset,
+        minutes: 5,
+      }),
+    );
+    expect(
+      (await db.opsTicket.findUniqueOrThrow({ where: { id: a.ticket } })).approvedAssetId,
+    ).toBeNull();
+    await db.opsTicket.update({
+      where: { id: a.ticket },
+      data: {
+        consentingUserId: a.people.student,
+        approvedAssetId: a.course.own.asset,
+        assetReadUntil: new Date(Date.now() + 300000),
+      },
+    });
+    await forbidden(http(path, cookies.ops));
+    await forbidden(http(path + '?preview=1', cookies.ops));
+    await bytes(path, cookies.student, a.course.own.bytes);
     expect((await json(http(target, cookies.ops))).id).toBe(a.course.own.run);
     await forbidden(http(path, cookies.otherOps));
     await forbidden(http(asset(a.course.peer.asset), cookies.ops));
@@ -795,7 +963,7 @@ describe.each([
           resourceId: a.course.own.asset,
         },
       }),
-    ).toBe(1);
+    ).toBe(0);
   });
 
   it('projects populated school incidents, isolates tickets and revokes detail access on close', async () => {

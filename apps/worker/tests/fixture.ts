@@ -46,7 +46,12 @@ export async function harness(suite: 'wp2' | 'wp4' = 'wp4') {
   const provider = new RedisMockProvider(redis, prefix);
   const account = 'wp4';
   const secret = randomUUID();
-  const app = await buildApp({ db, storageAdapter: storage, callback: { account, secret } });
+  const app = await buildApp({
+    db,
+    storageAdapter: storage,
+    callback: { account, secret },
+    patrolEnv: { ...process.env, REDIS_URL: redisUrl, WORKER_QUEUE_PREFIX: prefix },
+  });
   const makeConsumer = (
     upstream: AiProviderAdapter = provider,
     store: StorageAdapter = storage,

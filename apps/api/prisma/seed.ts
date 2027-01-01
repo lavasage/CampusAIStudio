@@ -3,12 +3,20 @@ import { PrismaClient, type Role } from '@prisma/client';
 import { hashPassword } from '../src/modules/auth-edu/password.js';
 import { SEMESTER_BUDGET_DEFAULTS } from '@campus-ai/shared';
 
+const target = new URL(process.env.DATABASE_URL!);
+if (
+  process.env.NODE_ENV === 'production' ||
+  target.hostname !== '127.0.0.1' ||
+  target.port !== '48170' ||
+  !(process.env.AI_GATEWAY_PROVIDER === undefined || process.env.AI_GATEWAY_PROVIDER === 'mock')
+)
+  throw new Error('Demo seed requires an isolated local test database and mock provider');
 const db = new PrismaClient();
 const accounts = [
   ['ADM01', '试点校管理员', 'SCHOOL_ADMIN'],
   ['T001', '项目负责人', 'TEACHER'],
   ['TA01', '教学助理', 'TA'],
-  ['S2401', '试点班学生', 'STUDENT'],
+  ['S2401', 'Student', 'STUDENT'],
   ['OPS01', '试点运维', 'PLATFORM_OPS'],
 ] as const satisfies readonly (readonly [string, string, Role])[];
 
@@ -32,6 +40,25 @@ async function seed() {
       data: users.map((user) => ({ ...user, tenantId: tenant.id })),
       skipDuplicates: true,
     });
+    const demo = await tx.user.findFirstOrThrow({
+      where: { tenantId: tenant.id, account: 'S2401', role: 'STUDENT' },
+    });
+    if (
+      process.env.NODE_ENV === 'test' &&
+      process.env.CAS_DEMO_ACCOUNTS === '1' &&
+      !(await tx.identityClaim.count({ where: { tenantId: tenant.id, userId: demo.id } }))
+    )
+      await tx.identityClaim.create({
+        data: {
+          tenantId: tenant.id,
+          userId: demo.id,
+          studentNumber: demo.account,
+          name: demo.displayName,
+          status: 'VERIFIED',
+          reviewedAt: new Date(),
+          reason: 'ISOLATED_DEMO',
+        },
+      });
     const { totalPoolPoints, regularPoolPoints, reservePoolPoints } = SEMESTER_BUDGET_DEFAULTS;
     const key = { tenantId: tenant.id, termCode: '2026-FALL' };
     await tx.semesterBudget.upsert({

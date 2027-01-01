@@ -439,6 +439,11 @@ async function finishLocked(
               'UNCONFIRMED_PROVIDER_ACCEPTANCE',
               'PROVIDER_OUTCOME_UNKNOWN',
               'INCOMPLETE_PROVIDER_DELIVERY',
+              'PROVIDER_DEADLINE_EXCEEDED',
+              'STORAGE_CAPACITY',
+              'DELIVERY_STORAGE_UNREACHABLE',
+              'TRANSFER_SIZE_LIMIT',
+              'DISPUTED_PROVIDER_CHARGE',
             ],
           },
         },
@@ -450,7 +455,15 @@ async function finishLocked(
   if (!finished && successful) await advance();
   if (finished) {
     await releaseSlot(tx, key);
-    if (anyDelivered)
+    if (
+      anyDelivered &&
+      !(
+        await tx.assignment.findUniqueOrThrow({
+          where: { tenantId, spaceId, id: run.assignmentId },
+          select: { manualSubmission: true },
+        })
+      ).manualSubmission
+    )
       await recordSubmission(tx, {
         tenantId,
         spaceId,

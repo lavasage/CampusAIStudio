@@ -1,3 +1,4 @@
+import { installRequestPolicy } from './request-policy.js';
 import type { PrismaClient } from '@prisma/client';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -11,13 +12,21 @@ import {
   RunViewSchema,
   HandoverSchema,
   SupplementSchema,
-  ReviewSchema,
+  GradeSubmissionSchema,
   IdResultSchema,
   type StorageAdapter,
 } from '@campus-ai/shared';
+import { Readable } from 'node:stream';
+import {
+  checkedDownload,
+  downloadBudget,
+  IntegrityError,
+} from '../../adapters/storage/download.js';
 import { isMissingFile } from '../../adapters/storage/local.js';
 import { appendAudit } from '../observability-audit/audit.js';
+import { registerShowcase } from '../showcase/routes.js';
 import { registerLedgerRoutes } from './ledger-routes.js';
+import { registerMetrics } from '../ops/metrics.js';
 import { registerOpsRoutes } from '../ops/routes.js';
 import { registerCallback } from '../workflow/callback.js';
 import { readableAsset, readRun, readSpace, requireAction } from './access.js';
@@ -29,6 +38,8 @@ import {
   handover,
   registerSupplement,
 } from './education.js';
+import { configuredTenant } from './auth-security.js';
+import { registerAccountRoutes } from './account-routes.js';
 import { ApiError, login, logout, requireSession, sessionCookie } from './session.js';
 
 const errors = {
@@ -57,35 +68,27 @@ export async function registerRoutes(
     const actor = await requireSession(db, request.headers.cookie);
     return { actor, policy: policyFor(actor.role) };
   };
-  app.addHook('onRequest', async (_req, reply) => {
-    reply.header('cache-control', 'private, no-store');
-  });
-  app.setErrorHandler((error, request, reply) => {
-    if (error instanceof ApiError) return reply.code(error.status).send({ code: error.code });
-    if (
-      error instanceof Error &&
-      'statusCode' in error &&
-      typeof error.statusCode === 'number' &&
-      error.statusCode >= 400 &&
-      error.statusCode < 500
-    )
-      return reply.code(error.statusCode).send({ code: 'INVALID_REQUEST' });
-    request.log.error({ err: error }, 'request failed');
-    return reply.code(500).send({ code: 'INTERNAL_ERROR' });
-  });
+  installRequestPolicy(instance);
   await registerCallback(instance, db, callback);
+  await registerAccountRoutes(instance, db);
+  const fixture = !configuredTenant();
+  const tenantCode = z.string().trim().min(1).max(128);
   for (const channel of ['campus', 'ops'] as const)
     app.post(
       channel === 'campus' ? '/api/v1/auth/login' : '/api/v1/ops/auth/login',
       {
         schema: {
           ...auth,
-          body: channel === 'campus' ? LoginRequestSchema : OpsLoginRequestSchema,
-          response: { 200: LoginResponseSchema, ...errors },
+          body: fixture
+            ? channel === 'campus'
+              ? LoginRequestSchema.extend({ tenantCode })
+              : OpsLoginRequestSchema.extend({ tenantCode: tenantCode.optional() })
+            : LoginRequestSchema,
+          response: { 200: LoginResponseSchema, ...errors, 429: ApiErrorSchema },
         },
       },
       async (req, reply) => {
-        const session = await login(db, req.body, req.id, channel);
+        const session = await login(db, req.body, req.id, channel, req.ip);
         reply.header('set-cookie', sessionCookie(session.token));
         return { user: session.user };
       },
@@ -93,7 +96,35 @@ export async function registerRoutes(
   app.get(
     '/api/v1/auth/me',
     { schema: { ...auth, ...secured, response: { 200: LoginResponseSchema, ...errors } } },
-    async (req) => ({ user: await requireSession(db, req.headers.cookie) }),
+    async (req, reply) => ({
+      user: await requireSession(
+        db,
+        req.headers.cookie,
+        (cookie) => reply.header('set-cookie', cookie),
+        false,
+        'account',
+      ),
+    }),
+  );
+  app.post(
+    '/api/v1/auth/renew',
+    {
+      schema: {
+        ...auth,
+        ...secured,
+        body: z.object({}).strict(),
+        response: { 200: LoginResponseSchema, ...errors },
+      },
+    },
+    async (req, reply) => ({
+      user: await requireSession(
+        db,
+        req.headers.cookie,
+        (cookie) => reply.header('set-cookie', cookie),
+        true,
+        'account',
+      ),
+    }),
   );
   app.post(
     '/api/v1/auth/logout',
@@ -139,6 +170,8 @@ export async function registerRoutes(
       return db.$transaction((tx) => closeTicket(tx, actor, req.params.ticketId, req.id));
     },
   );
+  const downloads = downloadBudget(patrolEnv);
+  registerShowcase(instance, db, storage, downloads);
   app.get(
     '/api/v1/assets/:assetId/content',
     {
@@ -147,7 +180,10 @@ export async function registerRoutes(
         params: z.object({ assetId: id }),
         querystring: z.object({ preview: z.literal('1').optional() }),
         response: {
-          200: z.instanceof(Buffer).describe('Binary object content'),
+          200: z.instanceof(Readable).describe('Binary object content'),
+          413: ApiErrorSchema,
+          429: ApiErrorSchema,
+          503: ApiErrorSchema,
           404: ApiErrorSchema,
           ...errors,
         },
@@ -156,25 +192,72 @@ export async function registerRoutes(
     async (req, reply) => {
       const { actor, policy } = await who(req);
       const asset = await readableAsset(db, actor, policy, req.params.assetId);
-      let bytes: Uint8Array;
-      try {
-        bytes = await storage.download(asset.objectKey);
-      } catch (error) {
-        if (isMissingFile(error) || (error as Error).name === 'NoSuchKey')
-          return reply.code(404).send({ code: 'OBJECT_MISSING' });
-        throw error;
+      const length = Number(asset.byteLength);
+      const slot = downloads.acquire(length);
+      const report = () => req.log.info(downloads.snapshot(), 'Download counters');
+      if (typeof slot === 'number') {
+        report();
+        return reply.code(slot).send({ code: slot === 413 ? 'ASSET_TOO_LARGE' : 'DOWNLOAD_LIMIT' });
       }
-      await appendAudit(db, 'ASSET_READ', req.id, actor.tenantId, actor.userId, req.params.assetId);
+      const controller = new AbortController();
+      const { signal } = controller;
+      const timer = setTimeout(() => {
+        controller.abort();
+        if (reply.raw.headersSent && !reply.raw.writableFinished) reply.raw.destroy();
+      }, downloads.timeoutMs);
+      const release = () => {
+        clearTimeout(timer);
+        reply.raw.off('close', release);
+        reply.raw.off('finish', release);
+        slot.release(reply.raw.writableFinished && reply.raw.statusCode === 200);
+        controller.abort();
+        report();
+      };
+      reply.raw.once('close', release);
+      reply.raw.once('finish', release);
+      let stream: Readable;
+      try {
+        if (reply.raw.destroyed) {
+          release();
+          return reply;
+        }
+        stream = await checkedDownload(
+          storage,
+          asset.objectKey,
+          length,
+          asset.sha256,
+          signal,
+          slot.count,
+        );
+        signal.throwIfAborted();
+        await appendAudit(
+          db,
+          'ASSET_READ',
+          req.id,
+          actor.tenantId,
+          actor.userId,
+          req.params.assetId,
+        );
+        signal.throwIfAborted();
+      } catch (error) {
+        if (reply.raw.destroyed) return reply;
+        if (isMissingFile(error) || (error as Error)?.name === 'NoSuchKey')
+          return reply.code(404).send({ code: 'OBJECT_MISSING' });
+        if (error instanceof IntegrityError)
+          return reply.code(409).send({ code: 'OBJECT_INTEGRITY' });
+        return reply.code(503).send({ code: 'DOWNLOAD_UNAVAILABLE' });
+      }
       const inline =
         req.query.preview === '1' &&
         /^(image\/(png|jpeg|webp|gif|avif)|video\/(mp4|webm)|audio\/(mpeg|wav|ogg))$/.test(
           asset.contentType,
         );
       return reply
+        .header('content-length', length)
         .header('content-disposition', inline ? 'inline' : 'attachment')
         .header('x-content-type-options', 'nosniff')
         .type(inline ? asset.contentType : 'application/octet-stream')
-        .send(Buffer.from(bytes));
+        .send(stream);
     },
   );
   app.post(
@@ -212,13 +295,16 @@ export async function registerRoutes(
       schema: {
         ...edu,
         params: spaceParams.extend({ submissionId: id }),
-        body: ReviewSchema,
+        body: GradeSubmissionSchema,
         response: mutation,
       },
     },
     async (req) => {
       const { actor, policy } = await who(req);
       requireAction(policy, 'grade', 'Review');
+      const expected = req.headers['x-expected-user'];
+      if (expected !== undefined && expected !== encodeURIComponent(actor.userId))
+        throw new ApiError(403, 'FORBIDDEN');
       return db.$transaction((tx) =>
         gradeSubmission(tx, actor, req.params.spaceId, req.params.submissionId, req.body, req.id),
       );
@@ -243,5 +329,6 @@ export async function registerRoutes(
     },
   );
   registerLedgerRoutes(instance, db, policyFor, storage);
-  registerOpsRoutes(instance, db, patrolEnv);
+  registerOpsRoutes(instance, db, patrolEnv, storage);
+  registerMetrics(instance, db);
 }

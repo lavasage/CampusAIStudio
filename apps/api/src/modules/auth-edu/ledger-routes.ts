@@ -1,14 +1,17 @@
-import type { PrismaClient } from '@prisma/client';
+import { retentionDates } from './media.js';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
   AllocationSchema,
   CampusRunSchema,
+  DeliverySnapshotSchema,
   TeachingRosterSchema,
   TeacherOptionsSchema,
   ApiErrorSchema,
   AssignmentViewSchema,
+  AssignmentLimitsSchema,
   BudgetControlSchema,
   CreateSpaceSchema,
   EntryIdSchema,
@@ -53,6 +56,7 @@ import { admitRun, assignmentModels } from '../workflow/admission.js';
 import { cancelRun, finalizeNode } from '../workflow/finalize.js';
 import { readFeeDelivery } from '../workflow/fee-delivery.js';
 import { reconcileNode } from '../workflow/reconcile.js';
+import { registerSchoolControls } from './school-controls.js';
 import { appendAudit } from '../observability-audit/audit.js';
 
 export function registerLedgerRoutes(
@@ -61,6 +65,7 @@ export function registerLedgerRoutes(
   policyFor: PolicyFactory,
   storage: StorageAdapter,
 ) {
+  registerSchoolControls(instance, db, policyFor);
   const app = instance.withTypeProvider<ZodTypeProvider>();
   const errors = {
     400: ApiErrorSchema,
@@ -168,7 +173,7 @@ export function registerLedgerRoutes(
       (tx, actor) =>
         tx.$queryRaw<
           z.infer<typeof SpaceListSchema>
-        >`SELECT s.id,s."semesterId",s.type,s.name,s.status,u."displayName" AS "ownerName",
+        >`SELECT s.id,s."semesterId",s.type,s.name,s.status,u."displayName" AS "ownerName", ${actor.role === 'SCHOOL_ADMIN' ? Prisma.sql`s."ownerId" AS "ownerUserId",` : Prisma.empty}
           coalesce(s."ownerId"=${actor.userId} AND s.status='ACTIVE',false) AS "canManage"
           FROM "Space" s LEFT JOIN "User" u ON (u."tenantId",u.id)=(s."tenantId",s."ownerId")
         WHERE s."tenantId"=${actor.tenantId} AND ${spaceReadScope(actor)} ORDER BY s."createdAt",s.id`,
@@ -271,6 +276,7 @@ export function registerLedgerRoutes(
             evidence: true,
             status: true,
             approvedBy: true,
+            rejectionReason: true,
           },
         });
       }),
@@ -424,11 +430,17 @@ export function registerLedgerRoutes(
     (req) =>
       authorized(req, 'read', 'Assignment', async (tx, actor) => {
         await readableSpace(tx, actor, req.params.spaceId);
-        return tx.assignment.findMany({
+        const assignments = await tx.assignment.findMany({
           where: { tenantId: actor.tenantId, spaceId: req.params.spaceId },
           select: {
             id: true,
             title: true,
+            requirements: true,
+            manualSubmission: true,
+            groupWork: true,
+            dueAt: true,
+            stage: true,
+            limits: true,
             isOpen: true,
             isClassroomMode: true,
             allowedModelIds: true,
@@ -436,38 +448,134 @@ export function registerLedgerRoutes(
           },
           orderBy: { createdAt: 'desc' },
         });
+        return assignments.map(({ dueAt, stage, limits, ...record }) => ({
+          ...record,
+          dueAt: dueAt?.toISOString() ?? null,
+          stage: stage ?? undefined,
+          limits: limits === null ? undefined : AssignmentLimitsSchema.parse(limits),
+        }));
       }),
   );
+  async function listSubmissions(tx: Tx, actor: SessionUser, spaceId: string) {
+    const rows = await tx.submission.findMany({
+      where: {
+        tenantId: actor.tenantId,
+        spaceId,
+        ...(actor.role === 'STUDENT' ? { studentId: actor.userId } : {}),
+      },
+      orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        studentId: true,
+        assignmentId: true,
+        workflowRunId: true,
+        submittedAt: true,
+        review: {
+          select: {
+            version: true,
+            reviewerId: true,
+            score: true,
+            comment: true,
+            recommended: true,
+          },
+        },
+      },
+    });
+    return rows.map(({ review, ...s }) => ({
+      ...s,
+      submittedAt: s.submittedAt.toISOString(),
+      reviewVersion: review?.version ?? 0,
+      review: review && {
+        reviewerId: review.reviewerId,
+        score: review.score,
+        comment: review.comment,
+        recommended: review.recommended,
+      },
+    }));
+  }
+  async function listRuns(tx: Tx, actor: SessionUser, spaceId: string, archived: boolean) {
+    const archivedHistory = archived && actor.role === 'STUDENT';
+    const runs = await tx.workflowRun.findMany({
+      where: {
+        ...(actor.role === 'TEACHER' && {
+          OR: [{ assignment: { manualSubmission: false } }, { submissions: { some: {} } }],
+        }),
+        tenantId: actor.tenantId,
+        spaceId,
+        ...(actor.role === 'STUDENT' && { studentId: actor.userId }),
+      },
+      orderBy: [{ enqueuedAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        studentId: true,
+        assignmentId: true,
+        status: true,
+        billingUnit: true,
+        accountingFinalized: true,
+        _count: { select: { submissions: true } },
+        frozenPoints: true,
+        settledPoints: true,
+        intentSnapshot: true,
+        enqueuedAt: true,
+        nodes: {
+          where: { isActiveAttempt: true },
+          orderBy: { stepIndex: 'asc' },
+          select: {
+            id: true,
+            stepIndex: true,
+            modelId: true,
+            status: true,
+            accountingFinalized: true,
+            assets: {
+              select: { id: true, contentType: true, byteLength: true, createdAt: true },
+              orderBy: { id: 'asc' },
+            },
+          },
+        },
+      },
+    });
+    return runs.map(
+      ({
+        intentSnapshot,
+        enqueuedAt,
+        nodes,
+        _count,
+        accountingFinalized: orderFinalized,
+        ...run
+      }) => ({
+        ...run,
+        hasSubmission: _count.submissions > 0,
+        enqueuedAt: enqueuedAt.toISOString(),
+        prompt: z.object({ prompt: z.string() }).safeParse(intentSnapshot).data?.prompt ?? '',
+        nodes: nodes.map(({ assets, accountingFinalized, ...node }) => ({
+          ...node,
+          assets:
+            node.status === 'SUCCEEDED' &&
+            (!archivedHistory || accountingFinalized) &&
+            (run.billingUnit === 'PER_STEP' ||
+              (run.status === 'SUCCEEDED' &&
+                (actor.role !== 'STUDENT' || (orderFinalized && accountingFinalized)) &&
+                node.id === nodes.at(-1)?.id))
+              ? assets.map(({ createdAt, ...a }) => ({
+                  ...a,
+                  byteLength: String(a.byteLength),
+                  ...retentionDates(createdAt),
+                }))
+              : [],
+        })),
+      }),
+    );
+  }
   app.get(
     path + '/submissions',
     {
-      schema: {
-        ...edu,
-        params: space,
-        response: { 200: z.array(SubmissionViewSchema), ...errors },
-      },
+      schema: { ...edu, params: space, response: { 200: SubmissionViewSchema.array(), ...errors } },
     },
     (req) =>
       authorized(req, 'read', 'Submission', async (tx, actor) => {
         if (actor.role !== 'TEACHER' && actor.role !== 'STUDENT') denied();
         await readableSpace(tx, actor, req.params.spaceId);
-        const rows = await tx.submission.findMany({
-          where: {
-            tenantId: actor.tenantId,
-            spaceId: req.params.spaceId,
-            ...(actor.role === 'STUDENT' ? { studentId: actor.userId } : {}),
-          },
-          orderBy: { submittedAt: 'desc' },
-          select: {
-            id: true,
-            studentId: true,
-            assignmentId: true,
-            workflowRunId: true,
-            submittedAt: true,
-            review: { select: { reviewerId: true, score: true, comment: true, recommended: true } },
-          },
-        });
-        return rows.map((s) => ({ ...s, submittedAt: s.submittedAt.toISOString() }));
+        return listSubmissions(tx, actor, req.params.spaceId);
       }),
   );
   app.get(
@@ -477,62 +585,23 @@ export function registerLedgerRoutes(
       authorized(req, 'read', 'WorkflowRun', async (tx, actor) => {
         if (actor.role !== 'TEACHER' && actor.role !== 'STUDENT') denied();
         const { spaceId } = req.params;
-        const archivedHistory =
-          (await readableSpace(tx, actor, spaceId)) === 'ARCHIVED' && actor.role === 'STUDENT';
-        const runs = await tx.workflowRun.findMany({
-          where: {
-            tenantId: actor.tenantId,
-            spaceId,
-            ...(actor.role === 'STUDENT' && { studentId: actor.userId }),
-          },
-          orderBy: { enqueuedAt: 'desc' },
-          select: {
-            id: true,
-            studentId: true,
-            assignmentId: true,
-            status: true,
-            billingUnit: true,
-            accountingFinalized: true,
-            frozenPoints: true,
-            settledPoints: true,
-            intentSnapshot: true,
-            enqueuedAt: true,
-            nodes: {
-              where: { isActiveAttempt: true },
-              orderBy: { stepIndex: 'asc' },
-              select: {
-                id: true,
-                stepIndex: true,
-                modelId: true,
-                status: true,
-                accountingFinalized: true,
-                assets: {
-                  select: { id: true, contentType: true, byteLength: true },
-                  orderBy: { id: 'asc' },
-                },
-              },
-            },
-          },
-        });
-        return runs.map(
-          ({ intentSnapshot, enqueuedAt, nodes, accountingFinalized: orderFinalized, ...run }) => ({
-            ...run,
-            enqueuedAt: enqueuedAt.toISOString(),
-            prompt: z.object({ prompt: z.string() }).safeParse(intentSnapshot).data?.prompt ?? '',
-            nodes: nodes.map(({ assets, accountingFinalized, ...node }) => ({
-              ...node,
-              assets:
-                node.status === 'SUCCEEDED' &&
-                (!archivedHistory || accountingFinalized) &&
-                (run.billingUnit === 'PER_STEP' ||
-                  (run.status === 'SUCCEEDED' &&
-                    (actor.role !== 'STUDENT' || (orderFinalized && accountingFinalized)) &&
-                    node.id === nodes.at(-1)?.id))
-                  ? assets.map((a) => ({ ...a, byteLength: String(a.byteLength) }))
-                  : [],
-            })),
-          }),
-        );
+        const status = await readableSpace(tx, actor, spaceId);
+        return listRuns(tx, actor, spaceId, status === 'ARCHIVED');
+      }),
+  );
+  app.get(
+    path + '/deliveries',
+    { schema: { ...edu, params: space, response: { 200: DeliverySnapshotSchema, ...errors } } },
+    (req) =>
+      authorized(req, 'read', 'WorkflowRun', async (tx, actor) => {
+        if (actor.role !== 'TEACHER' && actor.role !== 'STUDENT') denied();
+        requireAction(policyFor(actor.role), 'read', 'Submission');
+        const { spaceId } = req.params;
+        // All three queries share the GET route's RepeatableRead snapshot.
+        const status = await readableSpace(tx, actor, spaceId);
+        const runs = await listRuns(tx, actor, spaceId, status === 'ARCHIVED');
+        const submissions = await listSubmissions(tx, actor, spaceId);
+        return { runs, submissions };
       }),
   );
   app.post(

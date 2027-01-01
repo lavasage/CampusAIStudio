@@ -1,5 +1,6 @@
+import { teamSnapshot } from './teams.js';
 import type { Prisma } from '@prisma/client';
-import type { SessionUser, ReviewSchema } from '@campus-ai/shared';
+import type { SessionUser, GradeSubmissionSchema } from '@campus-ai/shared';
 import type { z } from 'zod';
 import { lockActiveMember, lockSpace } from './access.js';
 import { ApiError, denied } from './session.js';
@@ -115,8 +116,25 @@ export async function recordSubmission(
     !(await tx.submission.count({
       where: { tenantId: input.tenantId, workflowRunId: input.workflowRunId },
     }))
-  )
-    await tx.submission.create({ data: input });
+  ) {
+    const { tenantId, spaceId, assignmentId, studentId, workflowRunId } = input;
+    const task = await tx.assignment.findUniqueOrThrow({
+      where: { id: assignmentId, tenantId, spaceId },
+      select: { groupWork: true },
+    });
+    let snapshot: Prisma.InputJsonValue | undefined;
+    if (task.groupWork) {
+      snapshot = await teamSnapshot(tx, { tenantId, spaceId }, studentId, false);
+      if (!snapshot) {
+        const run = await tx.workflowRun.findFirstOrThrow({
+          where: { tenantId, id: workflowRunId },
+          select: { intentSnapshot: true },
+        });
+        snapshot = (run.intentSnapshot as { team?: Prisma.InputJsonValue }).team;
+      }
+    }
+    await tx.submission.create({ data: { ...input, teamSnapshot: snapshot } });
+  }
 }
 
 export async function gradeSubmission(
@@ -124,7 +142,7 @@ export async function gradeSubmission(
   actor: SessionUser,
   spaceId: string,
   submissionId: string,
-  review: z.infer<typeof ReviewSchema>,
+  review: z.infer<typeof GradeSubmissionSchema>,
   traceId: string,
 ) {
   const { tenantId, userId } = actor;
@@ -136,13 +154,43 @@ export async function gradeSubmission(
   });
   if (!target) denied();
   const key = { tenantId, spaceId, submissionId };
-  const data = { ...review, reviewerId: userId };
-  const result = await tx.submissionReview.upsert({
+  // All grading and ownership changes serialize on lockSpace. Re-read inside
+  // that lock so two first scores cannot both be accepted as new.
+  const { expectedVersion, ...fields } = review;
+  const current = await tx.submissionReview.findUnique({
     where: { tenantId_spaceId_submissionId: key },
-    create: { ...key, ...data },
-    update: data,
-    select: { id: true },
+    select: {
+      id: true,
+      version: true,
+      reviewerId: true,
+      score: true,
+      comment: true,
+      recommended: true,
+    },
   });
+  if ((expectedVersion ?? 0) !== (current?.version ?? 0)) {
+    // The response may have been lost after commit. Never acknowledge an
+    // earlier edit just because the content later changed back to it.
+    if (
+      current &&
+      expectedVersion !== undefined &&
+      current.version === expectedVersion + 1 &&
+      current.reviewerId === userId &&
+      current.score === fields.score &&
+      current.comment === fields.comment &&
+      current.recommended === fields.recommended
+    )
+      return { id: current.id };
+    throw new ApiError(409, 'REVIEW_CHANGED');
+  }
+  const data = { ...fields, reviewerId: userId };
+  const result = current
+    ? await tx.submissionReview.update({
+        where: { id: current.id, ...key, version: current.version },
+        data: { ...data, version: { increment: 1 } },
+        select: { id: true },
+      })
+    : await tx.submissionReview.create({ data: { ...key, ...data }, select: { id: true } });
   await appendAudit(tx, 'SUBMISSION_GRADED', traceId, tenantId, userId, submissionId);
   return result;
 }

@@ -1,11 +1,15 @@
+import { referenceImage, readImage } from './reference.js';
+import { gatewayParams } from '../../adapters/ai-gateway/capabilities.js';
 import type { NodeRun, PrismaClient } from '@prisma/client';
 import {
   MODEL_CATALOG,
   type AiSubmitRequest,
+  type StorageAdapter,
   type StorageObjectVerification,
 } from '@campus-ai/shared';
 import { lockRunAndNodes, type Tx } from '../ledger/locks.js';
 
+export { arkOrigins, allowedArkArtifact } from '../../adapters/ai-gateway/origins.js';
 export const WORKER_LEASE_MS = 60_000;
 export const SOURCE_LIFETIME_MS = 24 * 60 * 60 * 1000;
 export type LockedRun = Awaited<ReturnType<typeof lockRunAndNodes>>;
@@ -41,6 +45,7 @@ export type Work = {
   node: NodeRun;
   run: LockedRun;
   request: AiSubmitRequest;
+  referenceAssetId?: string;
   quantity: number;
   fence: Fence;
   action: 'submit' | 'recover' | 'poll' | 'transfer' | 'cancel';
@@ -138,7 +143,14 @@ export async function claimNode(
       return null;
     const snapshot = run.intentSnapshot as {
       prompt: string;
-      steps: { stepIndex: number; unitPoints: number; quantity: number }[];
+      steps: {
+        stepIndex: number;
+        unitPoints: number;
+        quantity: number;
+        resolution?: string;
+        durationSeconds?: number;
+        referenceAssetId?: string;
+      }[];
     };
     const step = snapshot.steps.find((s) => s.stepIndex === node.stepIndex);
     const model = MODEL_CATALOG.find((m) => m.id === node.modelId);
@@ -232,9 +244,21 @@ export async function claimNode(
       prompt: snapshot.prompt,
       unitPricePoints: step.unitPoints,
       quantity: step.quantity,
+      params: gatewayParams(model.category, {
+        resolution: step.resolution,
+        durationSeconds: step.durationSeconds,
+      }),
       traceId: run.traceId,
     };
-    return { node: claimed, run, request, quantity: step.quantity, fence, action };
+    return {
+      node: claimed,
+      run,
+      request,
+      referenceAssetId: step.referenceAssetId,
+      quantity: step.quantity,
+      fence,
+      action,
+    };
   });
 }
 
@@ -252,6 +276,36 @@ export async function withWork<T>(
     return change(tx, node, now);
   });
 }
+// Materialize only immediately before a new submission. Recovery polls need
+// neither a second asset read nor an original copy in the persistent task.
+export async function prepareSubmission(db: PrismaClient, storage: StorageAdapter, work: Work) {
+  const { request, referenceAssetId } = work;
+  if (referenceAssetId === undefined) return request;
+  if (request.category !== 'img' && request.category !== 'vid') return null;
+  const source = await referenceImage(db, work.run, referenceAssetId);
+  if (!source) return null;
+  let image: string | null;
+  try {
+    image = await readImage(storage, source);
+  } catch {
+    // No provider I/O has occurred. Do not leak storage paths or raw errors.
+    return null;
+  }
+  if (!image) return null;
+  const stillAllowed = await withWork(db, work, async (tx, node) => {
+    if (node.cancelRequested || node.upstreamTaskId) return false;
+    const current = await referenceImage(tx, work.run, referenceAssetId);
+    return (
+      current &&
+      current.key === source.key &&
+      current.hash === source.hash &&
+      current.type === source.type &&
+      current.length === source.length
+    );
+  });
+  return stillAllowed ? { ...request, params: { ...request.params, image } } : null;
+}
+
 export async function deferWork(
   db: PrismaClient,
   work: Work,
@@ -341,6 +395,32 @@ export async function beginTransfer(
     };
   });
 }
+// A pinned manifest reserves space before PUT. Even failed transfers may have written
+// their object. Count retained reservations until an operator reconciles them, never
+// double count a finalized AssetObject or charge again for the same retry.
+async function fitsStorageBudget(
+  tx: Tx,
+  tenantId: string,
+  key: string,
+  bytes: number,
+  capacity: number,
+) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(1842, hashtext(${tenantId}))`;
+  const [row] = await tx.$queryRaw<{ used: bigint }[]>`
+    WITH objects AS (
+      SELECT "objectKey" AS key, "byteLength" AS bytes FROM "AssetObject"
+      WHERE "tenantId"=${tenantId}
+      UNION ALL
+      SELECT part->>'key', (part->>'byteLength')::bigint
+      FROM "NodeRun" n CROSS JOIN LATERAL jsonb_array_elements(n."transferPlan") part
+      WHERE n."tenantId"=${tenantId} AND part ? 'byteLength'
+    )
+    SELECT COALESCE(SUM(bytes),0)::bigint AS used FROM (
+      SELECT key, MAX(bytes) AS bytes FROM objects WHERE key <> ${key} GROUP BY key
+    ) retained`;
+  return row!.used + BigInt(bytes) <= BigInt(capacity);
+}
+
 export async function pinSource(
   db: PrismaClient,
   work: Work,
@@ -348,11 +428,17 @@ export async function pinSource(
   sha256: string,
   byteLength: number,
   contentType: string,
+  storageMaxBytes?: number,
 ) {
   return withWork(db, work, async (tx, node, now) => {
     const plan = node.transferPlan as unknown as TransferUnit[];
     const unit = plan[index]!;
     if (unit.sha256 && (unit.sha256 !== sha256 || unit.byteLength !== byteLength)) return false;
+    if (
+      storageMaxBytes !== undefined &&
+      !(await fitsStorageBudget(tx, node.tenantId, unit.key, byteLength, storageMaxBytes))
+    )
+      return 'STORAGE_CAPACITY' as const;
     Object.assign(unit, { sha256, byteLength, contentType });
     const until = new Date(now.getTime() + WORKER_LEASE_MS);
     await tx.nodeRun.update({

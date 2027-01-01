@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { StorageAdapter, StoragePutInput } from '@campus-ai/shared';
 import { checkExpiry, missingObject, objectSegments, verifyBytes } from './object.js';
@@ -83,6 +83,19 @@ export class LocalStorageAdapter implements StorageAdapter {
     else await this.removeMetadata(input.key);
     await atomicWrite(path, input.body, input.signal);
     return { ...(await this.verifyObject(input.key)), contentType: input.contentType };
+  }
+
+  async openDownload(key: string, signal: AbortSignal) {
+    const file = await open(await this.objectPath(key), 'r');
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile()) throw new Error('Invalid storage object');
+      signal.throwIfAborted();
+      return { body: file.createReadStream({ signal }), byteLength: stat.size };
+    } catch (error) {
+      await file.close();
+      throw error;
+    }
   }
 
   async download(key: string) {

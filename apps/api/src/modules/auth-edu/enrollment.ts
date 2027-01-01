@@ -72,43 +72,104 @@ export async function importRoster(
   input: RosterImport,
   traceId: string,
 ) {
-  await teacherSpace(tx, actor, spaceId);
+  const space = await teacherSpace(tx, actor, spaceId);
+  if (space.type !== 'COURSE') denied();
   const rows = [...parseRoster(input)].sort((a, b) =>
     a.studentNumber < b.studentNumber ? -1 : a.studentNumber > b.studentNumber ? 1 : 0,
   );
   const numbers = rows.map((r) => r.studentNumber);
   if (new Set(numbers).size !== rows.length) conflict('DUPLICATE_STUDENT_NUMBER');
   const { tenantId } = actor;
-  // Roster registration never issues a shared credential. A managed account can be provisioned independently.
+  for (const row of rows) await numberLock(tx, tenantId, row.studentNumber);
+  const existing = await tx.rosterEntry.findMany({
+    where: { tenantId, spaceId, studentNumber: { in: numbers } },
+  });
+  // Reject contradictory duplicates in one batch. Precise conflicts are retained on standalone corrections.
+  if (
+    rows.length > 1 &&
+    existing.some((e) => rows.some((r) => r.studentNumber === e.studentNumber && r.name !== e.name))
+  )
+    conflict('DUPLICATE_STUDENT_NUMBER');
   await tx.user.createMany({
     data: rows.map((r) => ({
       tenantId,
       account: r.studentNumber,
       displayName: r.name,
+      role: 'STUDENT' as const,
       passwordHash: 'UNPROVISIONED',
-      role: 'STUDENT',
     })),
     skipDuplicates: true,
   });
-  const users = await tx.user.findMany({
+  const people = await tx.user.findMany({
     where: { tenantId, account: { in: numbers } },
-    select: { id: true, account: true, role: true, status: true },
+    select: { id: true, account: true, displayName: true, role: true, status: true },
   });
-  if (
-    users.length !== rows.length ||
-    users.some((u) => u.role !== 'STUDENT' || u.status !== 'ACTIVE')
-  )
+  if (people.length !== rows.length || people.some((u) => u.role !== 'STUDENT'))
     conflict('STUDENT_ACCOUNT_REQUIRED');
-  const members = users.map((u) => ({ tenantId, spaceId, userId: u.id }));
-  if (
-    await tx.spaceMember.count({
-      where: { tenantId, spaceId, userId: { in: users.map((u) => u.id) } },
-    })
-  )
-    conflict('DUPLICATE_STUDENT_NUMBER');
-  await tx.spaceMember.createMany({ data: members });
-  await openMemberWallets(tx, actor, spaceId, users, traceId);
+  const members = await tx.spaceMember.findMany({
+    where: { tenantId, spaceId, userId: { in: people.map((u) => u.id) } },
+  });
+  const add = [];
+  for (const u of people) {
+    const row = rows.find((r) => r.studentNumber === u.account)!;
+    const prior = existing.find((e) => e.studentNumber === u.account);
+    const mismatch = u.displayName !== row.name || (prior && prior.name !== row.name);
+    const key = { tenantId, spaceId, studentNumber: u.account };
+    const data = { userId: u.id, conflictName: mismatch ? row.name : null };
+    await tx.rosterEntry.upsert({
+      where: { tenantId_spaceId_studentNumber: key },
+      create: { ...key, ...data, name: u.displayName },
+      update: data,
+    });
+    if (!mismatch && u.status === 'ACTIVE' && !members.some((m) => m.userId === u.id)) add.push(u);
+  }
+  if (add.length) {
+    await tx.spaceMember.createMany({
+      data: add.map((u) => ({ tenantId, spaceId, userId: u.id })),
+    });
+    await openMemberWallets(tx, actor, spaceId, add, traceId);
+  }
+  await appendAudit(tx, 'ROSTER_PROCESSED', traceId, tenantId, actor.userId, spaceId);
   return { imported: rows.length };
+}
+
+export async function numberLock(tx: Tx, tenant: string, number: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([tenant, number])}, 0))`;
+}
+
+export async function addMember(
+  tx: Tx,
+  a: SessionUser,
+  spaceId: string,
+  userId: string,
+  traceId: string,
+  restore = false,
+) {
+  const { tenantId } = a;
+  const user = await tx.user.findFirst({
+    where: {
+      tenantId,
+      id: userId,
+      status: 'ACTIVE',
+      role: 'STUDENT',
+      identityClaims: { some: { status: 'VERIFIED' } },
+    },
+    select: { id: true, account: true },
+  });
+  if (!user) denied();
+  const key = { spaceId, tenantId, userId };
+  const old = await tx.spaceMember.findUnique({ where: { tenantId_spaceId_userId: key } });
+  if (old) {
+    if (old.status === 'ACTIVE') return old;
+    if (!restore || old.status !== 'EXITED') conflict('MEMBER_CONFIRMATION_REQUIRED');
+    return tx.spaceMember.update({
+      where: { id: old.id },
+      data: { status: 'ACTIVE', groupName: null, groupId: null, leader: false },
+    });
+  }
+  const result = await tx.spaceMember.create({ data: key });
+  await openMemberWallets(tx, a, spaceId, [user], traceId);
+  return result;
 }
 
 const inFlight = ['QUEUED', 'RUNNING', 'TRANSFERRING', 'UNKNOWN_TIMEOUT'] as const;
@@ -137,7 +198,10 @@ export async function completeExit(
   )
     return member.status;
   await returnMemberFunds(tx, space, member, key, actorId, traceId);
-  await tx.spaceMember.update({ where: { id: member.id }, data: { status: 'EXITED' } });
+  await tx.spaceMember.update({
+    where: { id: member.id },
+    data: { status: 'EXITED', leader: false, groupName: null, groupId: null },
+  });
   return 'EXITED';
 }
 

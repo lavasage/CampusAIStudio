@@ -1,0 +1,117 @@
+.campus-workspace #main .member-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 16px 0;
+}
+.member-tools > :first-child {
+  margin-right: auto;
+}
+.members-scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+.campus-workspace #main .members-scroll table {
+  width: 100%;
+  min-width: 820px;
+}
+.campus-workspace #main .members-scroll .member-row {
+  display: table-row;
+  background: none;
+}
+.campus-workspace #main .members-scroll td {
+  display: table-cell;
+  padding: 14px 8px;
+  vertical-align: middle;
+  text-align: left;
+}
+.members-scroll .avatar {
+  display: inline-grid;
+  margin-right: 8px;
+}
+.members-scroll small {
+  display: block;
+}
+#main [data-member-pane][hidden],
+#main:not([data-member-tab='2']) .member-requests,
+#main:is([data-member-tab='1'], [data-member-tab='2'], [data-member-tab='3']) .member-restores {
+  display: none;
+}
+.campus-workspace #main dialog.invite-drawer {
+  position: fixed;
+  inset: 12px 12px 12px auto;
+  width: min(460px, calc(100vw - 24px));
+  margin: 0;
+  height: calc(100dvh - 24px);
+  max-height: none;
+  overflow: auto;
+  border-radius: 18px;
+  border: 1px solid var(--divider);
+  padding: 20px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface) 91%, transparent);
+  backdrop-filter: blur(26px);
+  box-shadow: 0 12px 46px #0003;
+}
+.invite-drawer[open] {
+  animation: slide-in 0.18s ease-out;
+}
+@keyframes slide-in {
+  from {
+    transform: translateX(40px);
+    opacity: 0.3;
+  }
+}
+.invite-drawer::backdrop,
+.qr-projection::backdrop {
+  background: #16131166;
+}
+.invite-drawer .sec-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.invite-drawer .panel-form {
+  order: 3;
+}
+.campus-workspace #main dialog.invite-drawer .panel-form-grid {
+  grid-template-columns: 1fr;
+}
+.invite-drawer .invite-qr-card {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.invite-drawer .invite-qr-box {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+.campus-workspace #main dialog.qr-projection {
+  margin: auto;
+  background: white;
+  color: #201b17;
+  padding: 14px;
+  max-width: 95vw;
+  max-height: 96dvh;
+}
+.qr-projection svg {
+  width: min(80vw, 74vh);
+  height: auto;
+  display: block;
+}
+.qr-projection code {
+  display: block;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.resource-tabs {
+  margin: 12px 0;
+}
+#main .ledger-filters details {
+  padding: 8px;
+}
+#main .ledger-table #ledgerSort {
+  display: block;
+  width: 125px;
+}

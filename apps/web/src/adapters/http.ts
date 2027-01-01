@@ -19,6 +19,7 @@ export async function api<T>(
   options: {
     body?: unknown;
     key?: string;
+    expectedUser?: string;
     post?: boolean;
     status?: number;
     signal?: AbortSignal;
@@ -34,6 +35,7 @@ export async function api<T>(
       ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)])
       : AbortSignal.timeout(15000),
     headers: {
+      ...(options.expectedUser && { 'X-Expected-User': segment(options.expectedUser) }),
       ...(write && { 'Idempotency-Key': options.key ?? crypto.randomUUID() }),
       ...(options.body !== undefined && { 'Content-Type': 'application/json' }),
     },
@@ -43,7 +45,11 @@ export async function api<T>(
   });
   if (!response.ok) {
     const error = ApiErrorSchema.safeParse(await response.json().catch(() => null));
-    throw new RequestError(response.status, error.data?.code ?? 'REQUEST_FAILED');
+    const fallbackCode =
+      response.status === 404 || response.status === 405 || response.status === 501
+        ? 'ENDPOINT_NOT_READY'
+        : 'REQUEST_FAILED';
+    throw new RequestError(response.status, error.data?.code ?? fallbackCode);
   }
   if (response.status !== (options.status ?? 200))
     throw new RequestError(response.status, 'INVALID_RESPONSE');

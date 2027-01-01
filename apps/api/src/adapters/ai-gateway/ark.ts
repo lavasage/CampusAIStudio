@@ -1,3 +1,5 @@
+import { arkOrigins, allowedArkArtifact } from './origins.js';
+import { configuredModels, resolveArkRequest } from './capabilities.js';
 import { z } from 'zod';
 import { assertSafeIntegerPoints } from '@campus-ai/shared';
 import type {
@@ -18,7 +20,7 @@ import {
   type UnitOutput,
 } from './tasks.js';
 
-const idSchema = z.object({ id: z.string().min(1) });
+const idSchema = z.object({ id: z.string().regex(/^(?!\.{1,2}$)[A-Za-z0-9_:.~-]{1,160}$/) });
 const chatSchema = z.object({
   id: z.string().min(1),
   choices: z.array(z.object({ message: z.object({ content: z.string().min(1) }) })).nonempty(),
@@ -46,6 +48,9 @@ function videoTaskPath(id: string) {
 function videoResult(data: unknown, id: string, points?: number): AiPollResult {
   const task = videoSchema.parse(data);
   if (task.id !== id) throw new GatewayError('INVALID_RESPONSE');
+  // An apparent failure carrying a deliverable is not proof of zero charge.
+  if (task.content?.video_url && task.status !== 'succeeded')
+    return unknownTask(id, 'DISPUTED_PROVIDER_CHARGE');
   switch (task.status) {
     case 'queued':
       return { upstreamTaskId: id, status: 'QUEUED' };
@@ -74,15 +79,25 @@ function videoResult(data: unknown, id: string, points?: number): AiPollResult {
 }
 
 function httpError(status: number) {
+  if (status === 409 || status === 425) return new GatewayError('UPSTREAM_UNAVAILABLE', status);
   if (status === 429) return new GatewayError('RATE_LIMITED', status);
   if (status === 408 || status === 504) return new GatewayError('REQUEST_TIMEOUT', status);
   return new GatewayError(status >= 500 ? 'UPSTREAM_UNAVAILABLE' : 'UPSTREAM_REJECTED', status);
 }
 
+export function validateArkConfig(env: NodeJS.ProcessEnv) {
+  const apiKey = env.VOLC_ARK_API_KEY?.trim();
+  if (!apiKey) throw new Error('VOLC_ARK_API_KEY is required on the server');
+  if (!/^[\x21-\x7e]+$/.test(apiKey)) throw new Error('Invalid VOLC_ARK_API_KEY');
+  return { apiKey, ...arkOrigins(env) };
+}
+
 export class VolcengineArkAdapter implements AiProviderAdapter {
   readonly provider = 'volcengine-ark';
   readonly #apiKey: string;
+  private readonly models?: ReturnType<typeof configuredModels>;
   private readonly baseUrl: string;
+  private readonly hosts?: ReadonlySet<string>;
   private readonly controls: GatewayControls;
   private readonly submissions = new Submissions();
   private readonly tasks = new Map<
@@ -90,17 +105,20 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
     { points?: number; submissionResult?: AiPollResult; result?: AiPollResult }
   >();
 
-  constructor(
-    env: NodeJS.ProcessEnv,
-    private readonly fetcher: typeof fetch = fetch,
-  ) {
-    const apiKey = env.VOLC_ARK_API_KEY?.trim();
-    if (!apiKey) throw new Error('VOLC_ARK_API_KEY is required on the server');
+  private readonly fetcher: typeof fetch;
+  constructor(env: NodeJS.ProcessEnv, fetcher?: typeof fetch) {
+    this.fetcher = fetcher ?? fetch;
+    const { apiKey, baseUrl, hosts } = validateArkConfig(env);
+    this.hosts = hosts;
     this.#apiKey = apiKey;
-    this.baseUrl = (env.VOLC_ARK_BASE_URL ?? 'https://ark.cn-beijing.volces.com/api/v3').replace(
-      /\/+$/,
-      '',
-    );
+    this.baseUrl = baseUrl;
+    if (
+      env.AI_GATEWAY_PROVIDER !== undefined ||
+      env.NODE_ENV === 'production' ||
+      env.CAS_ARK_MODELS !== undefined ||
+      !fetcher
+    )
+      this.models = configuredModels(env);
     this.controls = new GatewayControls(env);
   }
 
@@ -128,6 +146,7 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
         body: payload,
       });
       if (!response.ok) {
+        if (response.status === 429) this.controls.retryAfter(response.headers.get('retry-after'));
         await response.body?.cancel();
         throw httpError(response.status);
       }
@@ -153,6 +172,12 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
     }
   }
 
+  private artifact(value: string) {
+    if (this.hosts && !allowedArkArtifact(this.hosts, value))
+      throw new GatewayError('INVALID_RESPONSE');
+    return value;
+  }
+
   submit(input: AiSubmitRequest) {
     return this.submissions.submit(input, (request) => this.submitOnce(request));
   }
@@ -160,7 +185,8 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
   private async submitOnce(request: AiSubmitRequest): Promise<AiSubmitReceipt> {
     const kind = modality(request.category);
     const points = unitPrice(request);
-    const { modelId: model, prompt, params } = request;
+    const { prompt } = request;
+    const { model, image, params } = resolveArkRequest(request, this.models);
     const acceptedAt = new Date().toISOString();
     let id = localTaskId('ark', request);
     let result: ReturnType<typeof completedTask> | ReturnType<typeof unknownTask>;
@@ -173,7 +199,12 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
             {
               ...params,
               model,
-              content: [{ type: 'text', text: prompt }],
+              content: [
+                { type: 'text', text: prompt },
+                ...(image
+                  ? [{ type: 'image_url', image_url: { url: image }, role: 'first_frame' }]
+                  : []),
+              ],
             },
             (data) => idSchema.parse(data).id,
             request.traceId,
@@ -216,6 +247,7 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
                   ...params,
                   model,
                   prompt,
+                  image,
                   response_format: 'url',
                   stream: false,
                 },
@@ -224,7 +256,7 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
                     .parse(data)
                     .data.map((item) =>
                       'url' in item
-                        ? { artifactUrl: item.url }
+                        ? { artifactUrl: this.artifact(item.url) }
                         : { errorCode: 'IMAGE_GENERATION_FAILED' },
                     ),
                 request.traceId,
@@ -294,7 +326,11 @@ export class VolcengineArkAdapter implements AiProviderAdapter {
         'GET',
         path,
         undefined,
-        (data) => videoResult(data, upstreamTaskId, task.points),
+        (data) => {
+          const response = videoResult(data, upstreamTaskId, task.points);
+          for (const url of response.artifactUrls ?? []) this.artifact(url);
+          return response;
+        },
         snapshot?.traceId,
       );
     } catch (error) {

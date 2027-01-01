@@ -11,6 +11,7 @@ import {
   OpsOverviewSchema,
   TicketDetailSchema,
   PatrolStatusSchema,
+  type StorageAdapter,
 } from '@campus-ai/shared';
 import { denied, requireSession } from '../auth-edu/session.js';
 import { appendAudit } from '../observability-audit/audit.js';
@@ -31,10 +32,54 @@ export function registerOpsRoutes(
   instance: FastifyInstance,
   db: PrismaClient,
   env: NodeJS.ProcessEnv,
+  storage: StorageAdapter,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   const queue = manualPatrolQueue(env);
-  app.addHook('onClose', () => queue.close());
+  let stopReading: (() => Promise<void>) | undefined;
+  const startReading = async () => {
+    stopReading ??= queue.watchStorage(db, storage);
+  };
+  app.addHook('onListen', startReading);
+  // Embedded servers using inject() have no listening socket.
+  if (env.WORKER_QUEUE_PREFIX) app.addHook('onReady', startReading);
+  app.addHook('onClose', async () => {
+    await stopReading?.();
+    await queue.close();
+  });
+  const health = z.object({ ready: z.boolean() });
+  function readiness(path: string, check: () => Promise<boolean>) {
+    app.get(
+      path,
+      { schema: { tags: ['system'], response: { 200: health, 503: health } } },
+      async (_req, reply) => {
+        reply.header('cache-control', 'no-store');
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const result = await Promise.race([
+            check(),
+            new Promise<null>((resolve) => {
+              timer = setTimeout(() => resolve(null), 3000);
+            }),
+          ]);
+          if (result) return reply.code(200).send({ ready: true });
+        } catch {
+          return reply.code(503).send({ ready: false }); // Keep upstream details private.
+        } finally {
+          clearTimeout(timer);
+        }
+        return reply.code(503).send({ ready: false });
+      },
+    );
+  }
+  readiness('/ready', async () => {
+    const [, ok] = await Promise.all([
+      db.assignment.findFirst({ select: { manualSubmission: true } }),
+      queue.ping(),
+    ]);
+    return ok;
+  });
+  readiness('/ready/worker', () => queue.generationReady(db));
   const base = '/api/v1/ops';
   const secured = { tags: ['operations'], security: [{ cookieSession: [] }] };
   const errors = {

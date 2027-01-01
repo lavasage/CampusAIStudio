@@ -106,8 +106,9 @@ export async function deliveryFailed(db: PrismaClient, row: LeasedEvent, error: 
     return 1;
   });
 }
-export async function relayOnce(db: PrismaClient, owner: string, send: Publisher) {
+export async function relayBatch(db: PrismaClient, owner: string, send: Publisher) {
   const events = await db.$transaction((tx) => claimOutbox(tx, owner));
+  let delivered = 0;
   async function deliver(row: LeasedEvent) {
     try {
       await send(row);
@@ -115,9 +116,13 @@ export async function relayOnce(db: PrismaClient, owner: string, send: Publisher
       await deliveryFailed(db, row, error);
       return;
     }
-    await published(db, row);
+    if (await published(db, row)) delivered++;
   }
   for (let start = 0; start < events.length; start += 10)
     await Promise.all(events.slice(start, start + 10).map(deliver));
-  return events.length;
+  return { claimed: events.length, delivered };
+}
+
+export async function relayOnce(db: PrismaClient, owner: string, send: Publisher) {
+  return (await relayBatch(db, owner, send)).claimed;
 }

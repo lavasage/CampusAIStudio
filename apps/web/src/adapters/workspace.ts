@@ -1,3 +1,17 @@
+import { openPolicyEditor } from './policy-editor.js';
+import { CampusTabs, type GraphState } from '../features/ia/workspace.js';
+import { localNavigation, chooseCanvas, studioTools } from '../features/ia/destinations.js';
+import { assignmentLabels } from '../features/ia/assignment-labels.js';
+import { current as currentTask } from '../features/ia/spaces.js';
+import { withAdmission } from '../features/ia/admission.js';
+import { handleSection } from '../features/ia/sections.js';
+import { readImageAsDataUrl, applyBrandTheme, syncSelectors } from '../features/ia/controls.js';
+import { publishing, wall } from '../features/review/wall.js';
+import { grading } from '../features/review/grading.js';
+import { bindMembers } from '../features/members/pages.js';
+import { bindLedger } from '../features/members/ledger.js';
+import { chrome, recent, verifySession, lockSubmit } from '../features/ia/chrome.js';
+import { renderDraftNotice } from './draft-notice.js';
 import {
   COPY,
   formatCopy,
@@ -6,13 +20,12 @@ import {
   IdResultSchema,
   ExitResultSchema,
   RosterResultSchema,
-  PublishAssignmentSchema,
   InterventionSchema,
   MemberChangeSchema,
   AllocationSchema,
   ReserveAllocationSchema,
   SupplementSchema,
-  ReviewSchema,
+  SharedAssetsSchema,
   RunAcceptedSchema,
   RunViewSchema,
   BudgetControlSchema,
@@ -23,6 +36,7 @@ import {
 import { shell } from 'virtual:campus-prototype';
 import { api, errorText, RequestError, segment } from './http.js';
 import {
+  formatPoints,
   assetUrl,
   assignmentOpen,
   c,
@@ -30,58 +44,176 @@ import {
   escapeHtml as esc,
   generationIntent,
   IntentKeys,
-  loadCampus,
   modules,
   terminal,
   type CampusData,
   type Draft,
   type Space,
 } from './campus-data.js';
+import {
+  AddAssistantSchema,
+  CreateAccountSchema,
+  CreateSemesterSchema,
+  ExtendedPublishAssignmentSchema,
+  MutationAckSchema,
+  RenameSpaceSchema,
+  SetSpaceGroupSchema,
+  UpdateAccountStatusSchema,
+  UpdateAssignmentSchema,
+  buildLimitsObject,
+  formatDueAt,
+  fromDatetimeLocalValue,
+  isPastDue,
+  toDatetimeLocalValue,
+} from './contracts.js';
+import { formatAssignmentLimitBadges } from './policy.js';
+import { validateRosterCsv } from './roster.js';
+import { sanitizePublicIdentifier } from './auth-contracts.js';
+import {
+  getPendingInvite,
+  extractInviteCode,
+  captureInviteFromLocation,
+} from '../invite-context.js';
+import {
+  BRAND_CHANGE_EVENT,
+  BUILTIN_CAMPUS_BG_URL,
+  BUILTIN_SCHOOL_LOGO_URL,
+  MAX_BG_DATA_LENGTH,
+  MAX_LOGO_DATA_LENGTH,
+  applyBrandVisuals,
+  loadBrandConfig,
+  resetBrandConfig,
+  resolveBrandTitle,
+  saveBrandConfig,
+  type BrandAccentPreset,
+  type BrandThemeMode,
+} from '../brand.js';
+import { restoreBoard } from '../state/studioBoardMachine.js';
+import { studioDrafts, teachingSnapshots } from './studio-board.js';
+import { filterThumbnail } from './display-format.js';
+import * as reviews from '../state/reviewModalMachine.js';
+import { restoreWorkspaceFocus } from '../features/studio/studioFocus.js';
 import { canvasControls } from './canvas.js';
 import {
   initialUI,
   ledgerFilters,
   media,
-  menuLabels,
+  mediaKind,
+  type CampusRole,
   menus,
   presentation,
   spacePath,
   type Page,
 } from './prototype-views.js';
 
-type Callbacks = { logout: () => void; expired: () => void; theme: () => void };
+export interface WorkspacePortalHosts {
+  navigation: { host: HTMLElement; role: CampusRole; page: Page; scoped: boolean };
+  tabs: CampusTabs['strip'] & { host: HTMLElement };
+  mark: HTMLElement | null;
+  preview: HTMLElement | null;
+  studio: {
+    host: HTMLElement;
+    draft: Draft;
+    graph: GraphState;
+    task: string;
+    edit: (index: number) => void;
+    draw: () => void;
+  } | null;
+  account: HTMLElement | null;
+  claims: HTMLElement | null;
+  invites: HTMLElement | null;
+  admission: HTMLElement | null;
+  teams: HTMLElement | null;
+  appeals: HTMLElement | null;
+  spaces: Space[];
+  space: Space | null;
+  refresh: () => void;
+  goInvites: () => void;
+}
+
+type Callbacks = {
+  logout: () => Promise<void>;
+  expired: () => void;
+  theme: () => void;
+  onPortalHosts?: (hosts: WorkspacePortalHosts | null) => void;
+};
 export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: Callbacks) {
   if (user.role === 'PLATFORM_OPS') throw Error('CAMPUS_REQUIRED');
   const role = user.role,
     controller = new AbortController(),
     { signal } = controller;
+  const pub = publishing(root, user, signal);
   const abort = () => controller.abort();
   root.innerHTML = shell;
+  const mark = root.querySelector<HTMLElement>('.brand-mark')!;
+  mark.replaceChildren();
+  mark.removeAttribute('aria-hidden');
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>('#' + id)!;
   const dialog = $<HTMLDialogElement>('dlg'),
     main = $('main');
+  for (const event of ['load', 'error'])
+    main.addEventListener(event, filterThumbnail, { capture: true, signal });
+  dialog.addEventListener(
+    'close',
+    () => {
+      if (!dialog.open)
+        dialog.querySelectorAll<HTMLMediaElement>('audio, video').forEach((item) => item.pause());
+    },
+    { signal },
+  );
   const state = initialUI(),
     keys = new IntentKeys(),
     drafts = new Map<string, Draft>(),
     canvas = canvasControls(root, signal);
+  if (role === 'STUDENT' && getPendingInvite()) {
+    state.page = 'invites';
+  }
   let data: CampusData,
     view: ReturnType<typeof presentation>,
     busy = false,
-    pendingPage: Page | undefined,
+    pendingPage:
+      | {
+          action: 'nav' | 'space' | 'logout' | 'launch' | 'historyTab' | 'activateTab' | 'closeTab';
+          value: string;
+        }
+      | undefined,
     refreshVersion = 0,
     term = '';
+  if (role === 'STUDENT')
+    window.addEventListener(
+      'hashchange',
+      () => {
+        if (!extractInviteCode() || !captureInviteFromLocation()) return;
+        if (view) go('invites');
+        else state.page = 'invites';
+      },
+      { signal },
+    );
   const polls = new Map<string, ReturnType<typeof setTimeout>>();
   const pausedPolls = new Set<string>();
   let formAction: (() => Promise<void>) | undefined;
-  const contextKey = () => JSON.stringify([state.k, state.asgn]);
+  // In-memory only: keep private feedback with this signed-in workspace.
+  const reviewEdits = new Map<string, reviews.ReviewEdit>();
+  let checkReview: (() => void) | undefined;
+  let rosterImportSpace: Space | undefined;
+  const contextKey = () => JSON.stringify([state.activeSpaceId, state.asgn]);
   const val = (id: string) => $<HTMLInputElement>(id)?.value ?? '';
   const checked = (id: string) => $<HTMLInputElement>(id)?.checked ?? false;
   const button = (label: string, a: string) =>
     '<button class="btn" type="button" data-a="' + a + '">' + esc(label) + '</button>';
+  const retryCard = () =>
+    '<section class="card load-error"><h2>' +
+    esc(c.loadFailedTitle) +
+    '</h2><p class="muted">' +
+    esc(c.loadFailedBody) +
+    '</p><div class="actions">' +
+    button(c.retryLoad, 'refresh') +
+    '</div></section>';
   const message = (s: string, err = false) => {
     if (signal.aborted) return;
     const node = dialog.open ? ($('form-status') ?? $('toast')) : $('toast');
     node.textContent = s;
+    node.dataset.tone = err ? 'error' : 'ok';
     node.setAttribute('role', err ? 'alert' : 'status');
   };
   function failure(error: unknown) {
@@ -93,21 +225,65 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       callbacks.expired();
       return;
     }
+    const entry = boards.status(state.activeSpaceId, state.asgn);
+    if (
+      !dialog.open &&
+      $('draft-notice') &&
+      (entry?.error === error ||
+        (entry?.conflict && error instanceof RequestError && error.code === 'DRAFT_CHANGED'))
+    ) {
+      // The editor already displays the error next to the recovery action.
+      $('toast').textContent = '';
+      return;
+    }
+    if (error instanceof Error && error.message === 'INVALID_POLICY_THRESHOLDS') {
+      message(c.policyThresholdOrder, true);
+      return;
+    }
+    if (error instanceof Error && error.message === 'INVALID_POLICY_STAGES') {
+      message(c.policyStagesInvalid, true);
+      return;
+    }
+    if (error instanceof Error && Object.hasOwn(COPY.errors.api, error.message)) {
+      message(COPY.errors.api[error.message as keyof typeof COPY.errors.api], true);
+      return;
+    }
     message(errorText(error), true);
   }
-  $('identity').textContent = [...new Set([user.displayName, user.account, COPY.roles[role]])].join(
-    ' · ',
-  );
+  $('identity').textContent = [
+    ...new Set(
+      [user.displayName, sanitizePublicIdentifier(user.account), COPY.roles[role]].filter(Boolean),
+    ),
+  ].join(' · ');
   $('tenant').textContent = '';
   $('tenant').hidden = true;
-  root.querySelector('.brand-text strong')!.textContent = user.tenantName;
-  root.querySelector('.brand-text span')!.textContent = COPY.brand.product;
+
+  function syncBrandChrome() {
+    const brand = loadBrandConfig();
+    const schoolTitle =
+      brand.schoolName || (user.tenantName === COPY.brand.school ? '' : user.tenantName);
+    const productTitle = brand.productName || COPY.brand.product;
+    root.querySelector('.brand-text strong')!.textContent = schoolTitle || productTitle;
+    root.querySelector('.brand-text span')!.textContent = schoolTitle ? productTitle : '';
+    applyBrandVisuals(brand);
+    document.title = resolveBrandTitle(brand);
+  }
+  syncBrandChrome();
+  window.addEventListener(BRAND_CHANGE_EVENT, syncBrandChrome, { signal });
   root.querySelector('[data-a="logout"]')!.textContent = COPY.login.session.logout;
+  const gatewayBadge = document.createElement('span');
+  gatewayBadge.id = 'gateway-mode';
+  gatewayBadge.className = 'gateway-pill';
+  gatewayBadge.hidden = true;
   const refreshButton = document.createElement('button');
   refreshButton.className = 'helpbtn';
   refreshButton.dataset.a = 'refresh';
   refreshButton.textContent = c.refresh;
-  $('identity').before(refreshButton);
+  $('identity').before(gatewayBadge, refreshButton);
+  const tabHost = root.querySelector<HTMLElement>('.bar-nav')!;
+  root.querySelector('.toptools')!.before($('nav'));
+  tabHost.className = 'tab-host';
+  chrome(root, user, signal);
   function themeLabel() {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     $('themeBtn').querySelector('span')!.textContent = COPY.theme[next].label;
@@ -119,57 +295,91 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     attributeFilter: ['data-theme'],
   });
   themeLabel();
+  const boards = studioDrafts(signal, user, failure, showDraftNotice);
+  const tabs = new CampusTabs(user, state, main, canvas, drafts, boards, draftFor, render, message);
+  window.addEventListener(
+    'popstate',
+    (e) => {
+      const id = tabs.history(e.state);
+      if (!id) return;
+      if (busy) pendingPage = { action: 'historyTab', value: id };
+      else void dispatch(() => action('historyTab', id));
+    },
+    { signal },
+  );
+  window.addEventListener(
+    'beforeunload',
+    (event) => {
+      if (tabs.unsaved) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    },
+    { signal },
+  );
+  function showDraftNotice() {
+    const notice = $('draft-notice');
+    if (!notice || signal.aborted) return;
+    const e = boards.status(state.activeSpaceId, state.asgn);
+    const share = root.querySelector<HTMLButtonElement>('[data-a="shareBoard"]');
+    if (share) share.disabled = !boards.canShare(state.activeSpaceId, state.asgn);
+    renderDraftNotice(notice, e);
+  }
+  function queueBoard() {
+    tabs.mark();
+    if (role === 'STUDENT' && state.page === 'studio' && state.asgn && view?.assignment?.isOpen) {
+      if ($('toast').textContent === c.boards.saved) $('toast').textContent = '';
+      boards.queue(state.activeSpaceId, state.asgn, state);
+    }
+  }
   function draftFor(k: string, assignmentId?: string) {
     const space = data.items.find((s) => s.id === k),
       a =
         space?.assignments.find((a) => a.id === assignmentId && a.isOpen) ??
-        space?.assignments.find((a) => a.isOpen);
-    if (k === state.k && (a?.id ?? '') === state.asgn) return;
+        (space ? currentTask(space) : undefined);
+    if (k === state.activeSpaceId && (a?.id ?? '') === state.asgn) return;
+    $('toast').textContent = '';
     const prior = createDraft();
     for (const key of Object.keys(prior) as (keyof Draft)[])
       Object.assign(prior, { [key]: state[key] });
-    if (state.k) drafts.set(contextKey(), prior);
-    state.k = k;
+    if (state.activeSpaceId) drafts.set(contextKey(), prior);
+    state.activeSpaceId = k;
     state.asgn = a?.id ?? '';
-    Object.assign(state, drafts.get(contextKey()) ?? createDraft(a));
+    Object.assign(state, drafts.get(contextKey()) ?? createDraft(a, space?.policy));
+  }
+  function editShot(index: number) {
+    if (busy || index < 0 || index >= 12) return;
+    while (state.shots.length <= index) state.shots.push('');
+    state.studioMod = 'script';
+    state.node = 'script';
+    if (state.outputMode === 'all') state.modelGroup = 'img';
+    render();
+    main.querySelector<HTMLInputElement>('[data-shot="' + index + '"]')?.focus();
   }
   function render(fit = false) {
     if (signal.aborted || !data) return;
     view = presentation(user, state, data);
-    const icons = {
-      home: 'home',
-      spaces: 'space',
-      members: 'people',
-      wallet: 'wallet',
-      handover: 'people',
-      ledger: 'ledger',
-      reviews: 'gallery',
-      studio: 'studio',
-      tasks: 'task',
-      gallery: 'gallery',
-    };
-    $('nav').innerHTML = menus[role]
-      .map(
-        (p) =>
-          '<button data-a="nav" data-v="' +
-          p +
-          '" ' +
-          (p === state.page ||
-          (p === 'spaces' && state.page === 'detail') ||
-          (p === 'tasks' && state.page === 'task')
-            ? 'class="on" aria-current="page"'
-            : '') +
-          '>' +
-          view.v.ic(icons[p]) +
-          '<span>' +
-          esc(menuLabels[p]) +
-          '</span></button>',
-      )
-      .join('');
     root.querySelector('.term')!.textContent =
       data.budget?.termCode ?? data.terms.find((t) => t.id === data.semesterId)?.termCode ?? '';
+    if (data.health?.aiGatewayProvider) {
+      const mock = data.health.aiGatewayProvider === 'mock';
+      gatewayBadge.hidden = false;
+      gatewayBadge.className = 'gateway-pill ' + (mock ? 'mock' : 'live');
+      gatewayBadge.textContent = mock ? c.gatewayModeMock : c.gatewayModeLive;
+      const hint = mock
+        ? c.gatewayModeMockHint
+        : formatCopy(c.gatewayModeLiveHint, { provider: data.health.aiGatewayProvider });
+      gatewayBadge.title = hint;
+      gatewayBadge.setAttribute('aria-label', hint);
+    } else {
+      gatewayBadge.hidden = true;
+    }
     main.dataset.page = state.page;
-    main.innerHTML = view.page();
+    main.dataset.layout = state.studioLayout;
+    main.innerHTML =
+      localNavigation(view.v, role, state.page, tabs.scoped) +
+      (tabs.choosing ? chooseCanvas(view.v, data, role) : view.page());
+    if (state.page === 'studio' && !tabs.choosing) studioTools(main, state, view.s);
     for (const entry of main.querySelectorAll<HTMLButtonElement>('[data-a="openStudio"]')) {
       entry.disabled =
         data.items.find((space) => space.id === entry.dataset.v)?.status === 'ARCHIVED';
@@ -177,43 +387,120 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     // Membership exit is a student self-service operation; the prototype's
     // per-member teacher shortcut has no corresponding authority.
     main.querySelectorAll('[data-a="exit"]').forEach((el) => el.remove());
+    if (state.page === 'reviews') wall(main, view, data, user, state, pub, signal);
+    delete main.dataset.memberTab;
+    if (state.page === 'members') bindMembers(main);
+    if (state.page === 'ledger') bindLedger(main, state);
     if (user.role === 'STUDENT' && state.page === 'detail' && view.s?.status === 'ACTIVE')
       main.insertAdjacentHTML('beforeend', view.v.btn(c.exit, 'leave', '', 'ghost small'));
-    if (state.page === 'studio') {
-      if (fit) canvas.fit();
-      else canvas.draw();
+    const appeals =
+      state.page === 'ledger' && (role === 'STUDENT' || role === 'SCHOOL_ADMIN')
+        ? document.createElement('div')
+        : null;
+    if (appeals) {
+      appeals.id = 'billing-appeals';
+      main.append(appeals);
     }
+    const studioHost = main.querySelector<HTMLElement>('#studio-graph');
+    callbacks.onPortalHosts?.({
+      navigation: {
+        host: $('nav'),
+        role,
+        page: state.page,
+        scoped: tabs.scoped,
+      },
+      tabs: { ...tabs.strip, host: tabHost },
+      mark,
+      preview: main.querySelector<HTMLElement>('#brand-preview-mark'),
+      studio: studioHost
+        ? {
+            host: studioHost,
+            draft: state,
+            graph: tabs.graph,
+            task: state.asgn,
+            edit: editShot,
+            draw: fit ? canvas.fit : canvas.draw,
+          }
+        : null,
+      appeals,
+      spaces: data.items,
+      account:
+        state.page === 'account' ? root.querySelector<HTMLElement>('#student-account-host') : null,
+      claims: root.querySelector<HTMLElement>('#identity-claims-host'),
+      invites:
+        state.page === 'invites' ? root.querySelector<HTMLElement>('#student-invites-host') : null,
+      admission:
+        state.page === 'detail' || state.page === 'members'
+          ? root.querySelector<HTMLElement>('#space-admission-host')
+          : null,
+      teams: state.page === 'detail' ? root.querySelector<HTMLElement>('#space-teams-host') : null,
+      space: view.s ?? null,
+      refresh: () => void dispatch(() => refresh()),
+      goInvites: () => {
+        if (role === 'STUDENT') go('invites');
+      },
+    });
+    if (state.page === 'studio' && !tabs.choosing) {
+      const narration = $<HTMLTextAreaElement>('narration');
+      if (narration) narration.maxLength = 2000;
+      if (role === 'STUDENT' && view.assignment?.isOpen && view.s?.status === 'ACTIVE') {
+        const key = contextKey(),
+          space = state.activeSpaceId,
+          task = state.asgn;
+        boards.load(space, task, (content) => {
+          if (signal.aborted) return;
+          const target = key === contextKey() ? state : drafts.get(key);
+          if (target) {
+            const current = data.items.find((item) => item.id === space);
+            const defaults = createDraft(
+              current?.assignments.find((a) => a.id === task),
+              current?.policy,
+            );
+            Object.assign(target, restoreBoard(defaults, content, !!current?.policy.gatewayRoutes));
+          }
+          if (target === state && state.page === 'studio') render();
+        });
+        showDraftNotice();
+      }
+    }
+    syncSelectors(main, busy);
   }
-  async function refresh() {
+  async function refresh(destination?: string) {
     const version = ++refreshVersion;
-    const next = await loadCampus(user, signal, term);
+    const cachedLedger = role === 'TEACHER' && destination === 'reviews' ? data?.ledger : undefined;
+    const next = await withAdmission(user, signal, term, cachedLedger);
+    await verifySession(user, signal);
     if (signal.aborted || version !== refreshVersion) return;
+    if (role === 'TEACHER' && data) next.items = reviews.mergeGrades(data.items, next.items);
     data = next;
     term = data.semesterId;
-    draftFor(
-      data.items.some((s) => s.id === state.k) ? state.k : (data.items[0]?.id ?? ''),
-      state.asgn,
-    );
-    render(true);
+    state.recent = recent(user, data.items);
+    tabs.update(data);
+    // A student may already be previewing a completed step while the order is settling.
+    // Refresh actions only, preserving the playing media and focus inside the dialog.
+    const sharing = dialog.open ? dialog.querySelector<HTMLElement>('[data-sharing-for]') : null;
+    if (sharing?.dataset.sharingFor) {
+      const actions = sharingActions(sharing.dataset.sharingFor);
+      if (!sharing.childElementCount || !actions) sharing.innerHTML = actions;
+    }
     if (role === 'STUDENT')
       for (const space of data.items)
         for (const run of space.runs)
           if (!terminal(run.status) && !pausedPolls.has(run.id)) poll(run.id);
   }
-  function go(page: Page, k?: string, a?: string) {
+  function resetGallery(selected = false) {
+    state.galleryType = state.gallerySpace = state.galleryExpiry = 'all';
+    state.gallerySelected = selected;
+  }
+  function go(page: Page, k?: string, a?: string, section?: string) {
+    $('toast').textContent = '';
     dialog.close();
-    if (k) draftFor(k, a);
-    state.page = page;
-    state.query = '';
-    state.filter = 'all';
-    state.filterEvent = state.filterActor = state.filterSpace = 'all';
-    state.ledgerSort = 'time_desc';
-    render(true);
-    main.scrollTop = 0;
-    main.focus({ preventScroll: true });
+    tabs.go(page, k, a, section);
   }
   function modal(title: string, html: string, save?: () => Promise<void>) {
+    rosterImportSpace = undefined;
     formAction = save;
+    checkReview = undefined;
     $('dlgtitle').textContent = title;
     $('dlgbody').innerHTML =
       '<form id="workspace-form">' +
@@ -233,15 +520,19 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     keys.confirmed(path, body);
     return result;
   }
-  async function saved(path: string, body?: unknown) {
+  async function saved(path: string, body?: unknown, successText = c.saved) {
     await write(path, body);
-    dialog.close();
-    message(c.saved);
+    await refreshAfterWrite(successText);
+  }
+  async function refreshAfterWrite(successText: string) {
     try {
       await refresh();
+      dialog.close();
+      if (!signal.aborted) message(successText);
     } catch (error) {
       if (signal.aborted) return;
-      main.innerHTML = button(c.retryLoad, 'refresh');
+      dialog.close();
+      main.innerHTML = retryCard();
       if (error instanceof RequestError && error.status === 401) failure(error);
       else message(c.savedRefreshFailed, true);
     }
@@ -293,8 +584,260 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       },
     );
   }
+  function openCreateSemester() {
+    modal(
+      c.newSemester,
+      input(
+        'termCode',
+        c.termCode,
+        'text',
+        '',
+        'maxlength="64" placeholder="' + esc(c.termCodePlaceholder) + '"',
+      ) +
+        input('regularPoints', c.regularPointsInput, 'number', '0', 'min="0" step="1"') +
+        input('reservePoints', c.reservePointsInput, 'number', '0', 'min="0" step="1"'),
+      async () => {
+        const regularPoints = numberValue('regularPoints');
+        const reservePoints = numberValue('reservePoints');
+        if (
+          !Number.isInteger(regularPoints) ||
+          !Number.isInteger(reservePoints) ||
+          regularPoints < 0 ||
+          reservePoints < 0 ||
+          regularPoints + reservePoints <= 0
+        ) {
+          message(c.semesterTotalPositive, true);
+          return;
+        }
+        const body = CreateSemesterSchema.parse({
+          termCode: val('termCode'),
+          regularPoints,
+          reservePoints,
+        });
+        const { id } = await write('/semesters', body);
+        term = id;
+        dialog.close();
+        message(c.semesterCreated);
+        await refresh();
+      },
+    );
+  }
+  function openRemoveMember(s: Space, userId: string) {
+    const target = s.view.members?.find((m) => m.userId === userId);
+    if (!target) return;
+    modal(
+      c.removeMember,
+      view.v.row(target.displayName, target.studentNumber ?? c.absent) +
+        '<p class="field-hint">' +
+        esc(c.removeMemberHint) +
+        '</p>' +
+        textField('removeReason', c.reason),
+      async () => {
+        const path = spacePath(s) + '/members/' + segment(userId) + '/remove';
+        const body = ReasonSchema.parse({ reason: val('removeReason') });
+        const result = await api(path, ExitResultSchema, {
+          body,
+          post: true,
+          key: keys.key(path, body),
+          signal,
+        });
+        keys.confirmed(path, body);
+        await refreshAfterWrite(
+          result.status === 'PENDING_EXIT' ? c.memberPendingExit : c.memberRemoved,
+        );
+      },
+    );
+  }
+  function openAssignGroup(s: Space, userId: string) {
+    const target = s.view.members?.find((m) => m.userId === userId);
+    if (!target) return;
+    const currentGroup = s.groups.find((g) => g.userId === userId)?.groupName ?? '';
+    modal(
+      c.setGroup,
+      view.v.row(target.displayName, target.studentNumber ?? c.absent) +
+        '<div class="due-row">' +
+        view.v.field(
+          c.groupName,
+          view.v.inp(
+            'groupName',
+            currentGroup,
+            'text',
+            'maxlength="64" placeholder="' + esc(c.groupPlaceholder) + '"',
+          ),
+        ) +
+        view.v.btn(c.clearGroup, 'clearGroup', '', 'ghost small') +
+        '</div>' +
+        '<p class="field-hint">' +
+        esc(c.groupNoSeparateWallet) +
+        '</p>',
+      async () => {
+        const path = spacePath(s) + '/groups';
+        const rawGroup = val('groupName').trim();
+        const body = SetSpaceGroupSchema.parse({
+          userId,
+          groupName: rawGroup || null,
+        });
+        await api(path, MutationAckSchema, {
+          body,
+          post: true,
+          key: keys.key(path, body),
+          signal,
+        });
+        keys.confirmed(path, body);
+        dialog.close();
+        message(c.groupSaved);
+        await refresh();
+      },
+    );
+  }
+  function stageDatalist(s: Space) {
+    if (!s.policy.stages.length) return '';
+    return (
+      '<datalist id="policyStagesList">' +
+      s.policy.stages.map((st) => '<option value="' + esc(st.name) + '"></option>').join('') +
+      '</datalist>'
+    );
+  }
+  function limitFieldsHtml(
+    prefix: 'limit' | 'editLimit',
+    initial?: Space['assignments'][number]['limits'],
+  ) {
+    const { v } = view;
+    const openAttr =
+      initial &&
+      (initial.perRun != null ||
+        initial.perDay != null ||
+        initial.concurrent != null ||
+        initial.maxSeconds != null ||
+        (initial.resolutions && initial.resolutions.length > 0))
+        ? ' open'
+        : '';
+    return (
+      '<details class="limit-fieldset"' +
+      openAttr +
+      '><summary>' +
+      esc(c.assignmentLimits) +
+      '</summary><div class="form2">' +
+      v.field(
+        c.limitPerRun,
+        v.inp(
+          prefix + 'PerRun',
+          initial?.perRun != null ? String(initial.perRun) : '',
+          'number',
+          'min="1" max="100" step="1"',
+        ),
+      ) +
+      v.field(
+        c.limitPerDay,
+        v.inp(
+          prefix + 'PerDay',
+          initial?.perDay != null ? String(initial.perDay) : '',
+          'number',
+          'min="1" max="10000" step="1"',
+        ),
+      ) +
+      v.field(
+        c.limitConcurrent,
+        v.sel(
+          prefix + 'Concurrent',
+          [
+            ['', c.limitConcurrentAny],
+            ['1', '1'],
+            ['2', '2'],
+          ],
+          initial?.concurrent != null ? String(initial.concurrent) : '',
+        ),
+      ) +
+      v.field(
+        c.limitMaxSeconds,
+        v.inp(
+          prefix + 'MaxSeconds',
+          initial?.maxSeconds != null ? String(initial.maxSeconds) : '',
+          'number',
+          'min="1" max="600" step="1"',
+        ),
+      ) +
+      '</div>' +
+      v.field(
+        c.limitResolutions,
+        v.inp(
+          prefix + 'Resolutions',
+          initial?.resolutions?.join(', ') ?? '',
+          'text',
+          'maxlength="200" placeholder="720p, 1080p"',
+        ),
+      ) +
+      '</details>'
+    );
+  }
+  function openAddAssistant(s: Space) {
+    modal(
+      c.addAssistant,
+      input(
+        'assistantAccount',
+        c.assistantAccount,
+        'text',
+        '',
+        'maxlength="128" placeholder="' + esc(c.assistantAccountPlaceholder) + '"',
+      ),
+      async () => {
+        const body = AddAssistantSchema.parse({ account: val('assistantAccount') });
+        await saved(spacePath(s) + '/assistants', body, c.assistantAdded);
+      },
+    );
+  }
+  function openRemoveAssistant(s: Space, userId: string) {
+    const target = s.assistants.find((a) => a.id === userId);
+    if (!target) return;
+    modal(
+      c.removeAssistant,
+      view.v.row(target.displayName, target.account) + textField('removeAssistantReason', c.reason),
+      async () => {
+        const path = spacePath(s) + '/members/' + segment(userId) + '/remove';
+        const body = ReasonSchema.parse({ reason: val('removeAssistantReason') });
+        await api(path, ExitResultSchema, {
+          body,
+          post: true,
+          key: keys.key(path, body),
+          signal,
+        });
+        keys.confirmed(path, body);
+        dialog.close();
+        message(c.assistantRemoved);
+        await refresh();
+      },
+    );
+  }
+  function openRejectSupplement(s: Space, requestId: string) {
+    const target = s.supplements.find((m) => m.id === requestId);
+    if (!target || target.status !== 'PENDING') return;
+    modal(
+      c.rejectSupplementTitle,
+      view.v.row(target.evidence, formatPoints(target.requestedPoints) + ' ' + c.pay) +
+        textField('rejectReason', c.rejectReasonLabel),
+      async () => {
+        const body = ReasonSchema.parse({ reason: val('rejectReason') });
+        await saved(
+          spacePath(s) + '/supplements/' + segment(requestId) + '/reject',
+          body,
+          c.supplementRejected,
+        );
+      },
+    );
+  }
+  function openRenameSpace(s: Space) {
+    modal(
+      c.renameSpace,
+      input('renameSpaceName', c.newSpaceName, 'text', s.name, 'maxlength="200"'),
+      async () => {
+        const body = RenameSpaceSchema.parse({ name: val('renameSpaceName') });
+        await saved(spacePath(s) + '/rename', body, c.renamed);
+      },
+    );
+  }
   function openPublish(s: Space) {
     const { v } = view;
+    const labels = assignmentLabels(s.type);
     const models = MODEL_CATALOG.map(
       (m) =>
         '<label class="check-option"><input type="checkbox" name="models" value="' +
@@ -306,32 +849,329 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         '</label>',
     ).join('');
     modal(
-      c.publish,
-      input('title', c.title) +
+      labels.publish,
+      input('title', labels.title, 'text', '', 'maxlength="200"') +
+        v.field(
+          labels.stageName,
+          v.inp(
+            'stage',
+            s.policy.stages.find((stage) => [c.boards.draft, 'Draft', 'draft'].includes(stage.name))
+              ?.name ??
+              s.policy.stages[0]?.name ??
+              '',
+            'text',
+            'maxlength="80" list="policyStagesList" placeholder="' + esc(c.stagePlaceholder) + '"',
+          ),
+        ) +
+        stageDatalist(s) +
+        v.field(
+          labels.requirements,
+          '<textarea id="requirements" rows="4" maxlength="4000" placeholder="' +
+            esc(c.requirementsPlaceholder) +
+            '"></textarea>',
+        ) +
+        v.field(c.dueAt, v.inp('dueAt', '', 'datetime-local')) +
+        '<p class="field-hint">' +
+        esc(c.dueAtHint) +
+        '</p>' +
         v.field(c.billing, v.sel('billing', options(c.mode), 'PER_STEP')) +
         '<label class="check-option"><input type="checkbox" id="classroom" checked>' +
         esc(c.classroom) +
-        '</label><fieldset><legend>' +
+        '</label>' +
+        '<label class="check-option"><input type="checkbox" id="manualSubmission">' +
+        esc(labels.manualSubmissionToggle) +
+        '</label><p class="field-hint">' +
+        esc(labels.manualSubmissionHint) +
+        '</p>' +
+        '<label class="check-option"><input type="checkbox" id="groupWork">' +
+        esc(labels.groupWorkToggle) +
+        '</label><p class="field-hint">' +
+        esc(c.groupWorkHint) +
+        '</p><fieldset><legend>' +
         esc(c.models) +
         '</legend>' +
         models +
-        '</fieldset>',
+        '</fieldset>' +
+        limitFieldsHtml('limit'),
       async () => {
         const allowedModelIds = Array.from(
           root.querySelectorAll<HTMLInputElement>('input[name=models]:checked'),
         ).map((el) => el.value);
+        const requirements = val('requirements').trim();
+        const dueAt = fromDatetimeLocalValue(val('dueAt'));
+        const stage = val('stage').trim();
+        const limits = buildLimitsObject({
+          perRun: val('limitPerRun'),
+          perDay: val('limitPerDay'),
+          concurrent: val('limitConcurrent'),
+          maxSeconds: val('limitMaxSeconds'),
+          resolutions: val('limitResolutions'),
+        });
+        const payload = ExtendedPublishAssignmentSchema.parse({
+          title: val('title'),
+          billingUnit: val('billing'),
+          isClassroomMode: checked('classroom'),
+          allowedModelIds,
+          ...(requirements ? { requirements } : {}),
+          ...(dueAt ? { dueAt } : {}),
+          ...(stage ? { stage } : {}),
+          ...(limits ? { limits } : {}),
+          ...(checked('manualSubmission') ? { manualSubmission: true } : {}),
+          ...(checked('groupWork') ? { groupWork: true } : {}),
+        });
+        await saved(spacePath(s) + '/assignments', payload, labels.saved);
+      },
+    );
+  }
+  function openEditAssignment(s: Space, assignmentId: string) {
+    const a = s.assignments.find((item) => item.id === assignmentId);
+    if (!a) return;
+    const { v } = view;
+    const labels = assignmentLabels(s.type);
+    modal(
+      labels.editAssignment,
+      input('editTitle', labels.title, 'text', a.title, 'maxlength="200"') +
+        v.row(
+          labels.submissionMode,
+          a.manualSubmission ? c.manualSubmissionMode : labels.autoSubmissionMode,
+        ) +
+        v.field(
+          labels.stageName,
+          v.inp(
+            'editStage',
+            a.stage ?? '',
+            'text',
+            'maxlength="80" list="policyStagesList" placeholder="' + esc(c.stagePlaceholder) + '"',
+          ),
+        ) +
+        stageDatalist(s) +
+        v.field(
+          labels.requirements,
+          '<textarea id="editRequirements" rows="5" maxlength="4000" placeholder="' +
+            esc(c.requirementsPlaceholder) +
+            '">' +
+            esc(a.requirements ?? '') +
+            '</textarea>',
+        ) +
+        '<div class="due-row">' +
+        v.field(c.dueAt, v.inp('editDueAt', toDatetimeLocalValue(a.dueAt), 'datetime-local')) +
+        v.btn(c.clearDueAt, 'clearDueAt', '', 'ghost small') +
+        '</div>' +
+        '<p class="field-hint">' +
+        esc(c.dueAtHint) +
+        '</p>' +
+        limitFieldsHtml('editLimit', a.limits) +
+        '<label class="check-option"><input type="checkbox" id="editOpen" ' +
+        (a.isOpen ? 'checked' : '') +
+        '>' +
+        esc(labels.assignmentOpenToggle) +
+        '</label>',
+      async () => {
+        const stageRaw = val('editStage').trim();
+        const limits = buildLimitsObject({
+          perRun: val('editLimitPerRun'),
+          perDay: val('editLimitPerDay'),
+          concurrent: val('editLimitConcurrent'),
+          maxSeconds: val('editLimitMaxSeconds'),
+          resolutions: val('editLimitResolutions'),
+        });
+        const body = UpdateAssignmentSchema.parse({
+          title: val('editTitle'),
+          requirements: val('editRequirements'),
+          dueAt: fromDatetimeLocalValue(val('editDueAt')),
+          isOpen: checked('editOpen'),
+          stage: stageRaw || null,
+          limits: limits ?? null,
+        });
         await saved(
-          spacePath(s) + '/assignments',
-          PublishAssignmentSchema.parse({
-            title: val('title'),
-            billingUnit: val('billing'),
-            isClassroomMode: checked('classroom'),
-            allowedModelIds,
-          }),
+          spacePath(s) + '/assignments/' + segment(a.id) + '/update',
+          body,
+          labels.assignmentUpdated,
         );
       },
     );
   }
+  function openViewAssignment(s: Space, assignmentId: string) {
+    const a = s.assignments.find((item) => item.id === assignmentId);
+    if (!a) return;
+    const { v } = view;
+    const modelNames = a.allowedModelIds
+      .map((id) => MODEL_CATALOG.find((m) => m.id === id)?.name ?? id)
+      .join(' · ');
+    const overdue = a.isOpen && isPastDue(a.dueAt);
+    const limitBadges = formatAssignmentLimitBadges(a);
+    modal(
+      a.title,
+      v.row(c.status, a.isOpen ? c.open : c.closed) +
+        v.row(
+          c.submissionMode,
+          a.manualSubmission ? c.manualSubmissionMode : c.autoSubmissionMode,
+        ) +
+        (a.groupWork ? v.row(c.groupWorkBadge, c.yes) : '') +
+        (a.stage?.trim() ? v.row(c.stageTag, a.stage.trim()) : '') +
+        v.row(c.billing, c.mode[a.billingUnit]) +
+        v.row(c.dueAt, formatDueAt(a.dueAt) + (overdue ? ' · ' + c.overdueNotice : '')) +
+        v.row(c.assignedModels, modelNames || c.unspecified) +
+        (limitBadges.length ? v.row(c.limitsSummary, limitBadges.join(' · ')) : '') +
+        '<div class="asgn-detail-req"><strong>' +
+        esc(c.requirements) +
+        '</strong><p class="asgn-req">' +
+        esc(a.requirements?.trim() || c.noRequirements) +
+        '</p></div>',
+    );
+  }
+  function renderRosterPreview(space: Space) {
+    const preview = $('roster-preview');
+    if (!preview) return;
+    const raw = val('csv');
+    if (!raw.trim()) {
+      preview.innerHTML = '';
+      return;
+    }
+    const existingByNumber = new Map<string, string>();
+    for (const m of space.view.members ?? []) {
+      if (m.studentNumber) existingByNumber.set(m.studentNumber, m.displayName);
+    }
+    const result = validateRosterCsv(raw);
+    let sameExistingCount = 0;
+    const conflictNotes: string[] = [];
+    for (const r of result.rows) {
+      const prevName = existingByNumber.get(r.studentNumber);
+      if (prevName !== undefined) {
+        if (prevName.trim() === r.name.trim()) sameExistingCount++;
+        else
+          conflictNotes.push(
+            formatCopy(c.rosterExistingConflictHint, { line: r.line, value: r.studentNumber }),
+          );
+      }
+    }
+    if (!result.errors.length) {
+      const sameNote =
+        sameExistingCount > 0
+          ? '<p class="field-hint">' +
+            esc(formatCopy(c.rosterExistingSameHint, { count: sameExistingCount })) +
+            '</p>'
+          : '';
+      const conflictHtml = conflictNotes.length
+        ? '<div class="roster-errors" role="alert"><ul>' +
+          conflictNotes
+            .slice(0, 10)
+            .map((note) => '<li>' + esc(note) + '</li>')
+            .join('') +
+          '</ul></div>'
+        : '';
+      preview.innerHTML =
+        '<p class="roster-ok">' +
+        esc(formatCopy(c.rosterValidCount, { count: result.rows.length })) +
+        '</p>' +
+        sameNote +
+        conflictHtml;
+      return;
+    }
+    const maxVisible = 10;
+    const shown = result.errors
+      .slice(0, maxVisible)
+      .map((err) => '<li>' + esc(err.message) + '</li>')
+      .join('');
+    const overflow =
+      result.errors.length > maxVisible
+        ? '<p class="muted">' +
+          esc(formatCopy(c.rosterMoreErrors, { count: result.errors.length - maxVisible })) +
+          '</p>'
+        : '';
+    preview.innerHTML =
+      '<div class="roster-errors" role="alert"><strong>' +
+      esc(formatCopy(c.rosterErrorCount, { count: result.errors.length })) +
+      '</strong><ul>' +
+      shown +
+      '</ul>' +
+      overflow +
+      '</div>';
+  }
+  function openCreateAccount() {
+    const { v } = view;
+    modal(
+      c.createAccount,
+      '<p class="field-hint">' +
+        esc(c.createAccountStaffOnlyHint) +
+        '</p>' +
+        input('accountName', c.accountName, 'text', '', 'maxlength="128" autocomplete="off"') +
+        input(
+          'accountDisplayName',
+          c.accountDisplayName,
+          'text',
+          '',
+          'maxlength="128" autocomplete="off"',
+        ) +
+        v.field(
+          c.accountRole,
+          v.sel(
+            'accountRole',
+            [
+              ['TEACHER', COPY.roles.TEACHER],
+              ['TA', COPY.roles.TA],
+            ],
+            'TEACHER',
+          ),
+        ) +
+        input(
+          'accountPassword',
+          c.accountPassword,
+          'password',
+          '',
+          'minlength="12" maxlength="1024" autocomplete="new-password"',
+        ) +
+        input(
+          'accountPasswordConfirm',
+          c.accountPasswordConfirm,
+          'password',
+          '',
+          'minlength="12" maxlength="1024" autocomplete="new-password"',
+        ),
+      async () => {
+        const password = val('accountPassword');
+        if (password.length < 12) {
+          message(c.passwordTooShort, true);
+          return;
+        }
+        if (password !== val('accountPasswordConfirm')) {
+          message(c.passwordMismatch, true);
+          return;
+        }
+        const body = CreateAccountSchema.parse({
+          account: val('accountName'),
+          displayName: val('accountDisplayName'),
+          role: val('accountRole'),
+          password,
+        });
+        await saved('/accounts', body, c.accountCreated);
+      },
+    );
+  }
+  function openToggleAccount(userId: string) {
+    const target = data.accounts.find((a) => a.id === userId);
+    if (!target || target.id === user.userId) return;
+    const nextDisabled = target.status === 'ACTIVE';
+    modal(
+      nextDisabled ? c.disableAccount : c.enableAccount,
+      view.v.row(
+        target.displayName,
+        sanitizePublicIdentifier(target.account, c.absent) + ' · ' + COPY.roles[target.role],
+      ) +
+        '<p class="field-hint">' +
+        esc(nextDisabled ? c.disableAccountHint : c.enableAccountHint) +
+        '</p>' +
+        textField('accountReason', c.accountReason),
+      async () => {
+        const body = UpdateAccountStatusSchema.parse({
+          disabled: nextDisabled,
+          reason: val('accountReason'),
+        });
+        await saved('/accounts/' + segment(target.id) + '/status', body, c.accountStatusUpdated);
+      },
+    );
+  }
+
   function openAdjustment(s: Space, id: string) {
     const admin = role === 'SCHOOL_ADMIN',
       path = spacePath(s) + '/members/' + segment(id);
@@ -362,11 +1202,19 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     );
   }
   function openImport(s: Space) {
+    if (s.type !== 'COURSE') return;
     modal(
       c.import,
       view.v.field(c.rosterFile, '<input id="rosterFile" type="file" accept=".csv,text/csv">') +
-        textField('csv', c.csvHint),
+        textField('csv', c.csvHint) +
+        '<div id="roster-preview" aria-live="polite"></div>',
       async () => {
+        const check = validateRosterCsv(val('csv'));
+        renderRosterPreview(s);
+        if (check.errors.length) {
+          message(c.rosterFixErrors, true);
+          return;
+        }
         const path = spacePath(s) + '/roster/import',
           body = { csv: val('csv') };
         const { imported } = await api(path, RosterResultSchema, {
@@ -375,35 +1223,89 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           signal,
         });
         keys.confirmed(path, body);
-        dialog.close();
-        message(formatCopy(c.imported, { count: imported }));
-        await refresh();
+        await refreshAfterWrite(
+          imported === 0 ? c.importedNone : formatCopy(c.imported, { count: imported }),
+        );
       },
     );
+    rosterImportSpace = s;
   }
   function openReview(id: string) {
     const s = data.items.find((s) => s.submissions.some((w) => w.id === id)),
       sub = s?.submissions.find((w) => w.id === id);
     if (!s || !sub) return;
+    const spaceId = s.id;
+    const { assignmentId, studentId } = sub;
+    const target = () => {
+      if (
+        state.page === 'detail' &&
+        (state.activeSpaceId !== spaceId || val('monitor') !== assignmentId)
+      )
+        return;
+      return data.items
+        .find((item) => item.id === spaceId && item.canManage)
+        ?.submissions.find(
+          (row) =>
+            row.id === id && row.assignmentId === assignmentId && row.studentId === studentId,
+        );
+    };
+    const initial = reviewEdits.get(id);
+    let version = initial?.version ?? sub.reviewVersion ?? 0;
     const review = sub.review,
       can = s.canManage && role === 'TEACHER';
+    if (can && !target()) throw new RequestError(409, 'REVIEW_CHANGED');
+    const assignment = s.assignments.find((item) => item.id === assignmentId);
+    const student = s.view.members?.find((item) => item.userId === studentId);
     const delivered =
       s.runs.find((r) => r.id === sub.workflowRunId)?.nodes.flatMap((n) => n.assets) ?? [];
-    const body = delivered.map((a) => view.v.btn(c.preview, 'asset', a.id, 'ghost small')).join('');
+    const mediaLabels: Record<string, string> = { image: c.image, video: c.video, audio: c.audio };
+    const choices = delivered
+      .map((a, i) => {
+        const kind = mediaLabels[mediaKind(a) ?? ''] ?? c.delivery;
+        const label = delivered.length > 1 ? c.preview + ' ' + (i + 1) + ' · ' + kind : c.preview;
+        return view.v.btn(label, 'asset', a.id, 'ghost small');
+      })
+      .join('');
+    const body = choices
+      ? '<div class="actions review-choices">' +
+        choices +
+        '</div>' +
+        (can ? '<section id="review-preview" aria-live="polite"></section>' : '')
+      : '';
     modal(
-      c.reviewNote,
-      body +
+      [
+        c.reviewNote,
+        assignment?.title,
+        student?.displayName,
+        sanitizePublicIdentifier(student?.studentNumber, ''),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      view.v.row(
+        c.submittedAt,
+        new Date(sub.submittedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }),
+      ) +
+        body +
+        (can
+          ? button(c.refreshReviews, 'refresh') +
+            '<section id="review-change" aria-live="polite" hidden></section>'
+          : '') +
         (can
           ? input(
               'score',
               c.score,
               'number',
-              String(review?.score ?? ''),
+              initial?.score ?? String(review?.score ?? ''),
               'min="0" max="100" step="1"',
             ) +
-            textField('comment', c.comment, review?.comment) +
+            view.v.field(
+              c.comment,
+              '<textarea required id="comment" maxlength="4000">' +
+                esc(initial?.comment ?? review?.comment ?? '') +
+                '</textarea>',
+            ) +
             '<label class="check-option"><input id="recommend" type="checkbox" ' +
-            (review?.recommended ? 'checked' : '') +
+            ((initial?.recommended ?? review?.recommended) ? 'checked' : '') +
             '>' +
             esc(c.recommend) +
             '</label>'
@@ -412,41 +1314,200 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
               view.v.row(c.comment, review.comment) +
               (review.recommended ? view.v.badge(c.recommend) : '')
             : view.v.empty(c.pending)),
-      can
-        ? async () =>
-            saved(
-              spacePath(s) + '/submissions/' + segment(id) + '/review',
-              ReviewSchema.parse({
-                score: numberValue('score'),
-                comment: val('comment'),
-                recommended: checked('recommend'),
-              }),
-            )
-        : undefined,
+      can ? submitReview : undefined,
     );
+    if (!can) return;
+    const nextWork = grading(root, view, id, pub, openAsset);
+    const form = $<HTMLFormElement>('workspace-form');
+    const score = $<HTMLInputElement>('score');
+    const comment = $<HTMLTextAreaElement>('comment');
+    const recommend = $<HTMLInputElement>('recommend');
+    const choice = $('review-change');
+    const save = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const path = spacePath(s) + '/submissions/' + segment(id) + '/review';
+    const current = () => dialog.open && form.isConnected && !signal.aborted;
+    const inputValues = () => ({
+      score: score.value,
+      comment: comment.value,
+      recommended: recommend.checked,
+      version,
+    });
+    form.addEventListener('input', () => reviewEdits.set(id, inputValues()));
+    function reconcile() {
+      const sync = reviews.syncReview(version, target());
+      save.hidden = sync.kind !== 'ready';
+      choice.hidden = sync.kind !== 'conflict';
+      if (sync.kind === 'forbidden') return message(COPY.errors.api.FORBIDDEN, true);
+      if (sync.kind === 'stale') return message(c.savedRefreshFailed, true);
+      if (sync.kind !== 'conflict') return;
+      const { remote } = sync;
+      message(COPY.errors.api.REVIEW_CHANGED, true);
+      choice.innerHTML =
+        '<strong>' +
+        esc(c.reviewLatest) +
+        '</strong>' +
+        view.v.row(
+          formatCopy(c.graded, { score: remote.score }),
+          remote.comment,
+          remote.recommended ? view.v.badge(c.recommend) : '',
+        ) +
+        '<div class="actions"><button class="ghost" type="button" id="use-latest">' +
+        esc(c.reviewUseLatest) +
+        '</button><button class="btn" type="button" id="keep-edit">' +
+        esc(c.reviewKeepEdit) +
+        '</button></div>';
+      const decide = (action: 'useLatest' | 'keepEdit') => {
+        if (busy || !current()) return;
+        const result = reviews.decideReview(sync, action, inputValues());
+        version = result.edit.version;
+        if (result.kind === 'clean') {
+          score.value = result.edit.score;
+          comment.value = result.edit.comment;
+          recommend.checked = result.edit.recommended;
+          reviewEdits.delete(id);
+        } else reviewEdits.set(id, result.edit);
+        choice.hidden = true;
+        save.hidden = false;
+        message(result.kind === 'clean' ? c.reviewLoaded : c.reviewNotSaved);
+        score.focus();
+      };
+      $('use-latest').onclick = () => decide('useLatest');
+      $('keep-edit').onclick = () => decide('keepEdit');
+    }
+    checkReview = reconcile;
+    if (initial) message(c.reviewNotSaved);
+    reconcile();
+    async function submitReview() {
+      if (!current() || save.hidden) return;
+      const row = target();
+      if (!row || reviews.syncReview(version, row).kind !== 'ready') {
+        reconcile();
+        return;
+      }
+      const sent = inputValues();
+      reviewEdits.set(id, sent);
+      const submission = reviews.prepareReview(sent);
+      const { body } = submission;
+      try {
+        await api(path, IdResultSchema, { body, post: true, expectedUser: user.userId, signal });
+      } catch (error) {
+        if (!(error instanceof RequestError) || error.code !== 'REVIEW_CHANGED') throw error;
+        await refresh();
+        if (current()) reconcile();
+        return;
+      }
+      const accepted = reviews.acknowledgeReview(submission, user.userId);
+      version = accepted.reviewVersion;
+      Object.assign(row, accepted);
+      let refreshed = true;
+      try {
+        await refresh();
+      } catch (error) {
+        if (error instanceof RequestError && error.status === 401) throw error;
+        refreshed = false;
+        if (state.page === 'detail' && !current()) main.innerHTML = retryCard();
+        else render();
+      }
+      const result = reviews.finishReview(sent, inputValues(), refreshed);
+      if (result.kind === 'dirty') reviewEdits.set(id, result.edit);
+      else reviewEdits.delete(id);
+      if (!current()) {
+        if (!signal.aborted && !refreshed) message(c.savedRefreshFailed, true);
+        return;
+      }
+      if (result.kind === 'dirty') {
+        message(c.reviewLaterEdits);
+        if (result.reconcile) reconcile();
+        return;
+      }
+      if (
+        refreshed &&
+        nextWork &&
+        view.works.some((w) => w.id === nextWork && w.statusCode === 'PENDING')
+      )
+        return openReview(nextWork);
+      dialog.close();
+      message(refreshed ? c.saved : c.savedRefreshFailed, !refreshed);
+    }
+  }
+  function retention(until?: string) {
+    if (!until) return '';
+    const date = new Date(until);
+    const remaining = date.getTime() - Date.now();
+    return view.v.row(
+      c.boards.retain,
+      date.toLocaleString('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        hour12: false,
+      }),
+      remaining <= 7 * 86400000
+        ? view.v.badge(remaining <= 0 ? c.boards.expired : c.boards.soon, 'warn')
+        : '',
+    );
+  }
+  function sharingActions(id: string) {
+    const r = view.records.find((record) =>
+      record.nodes.some((n) => n.assets.some((a) => a.id === id)),
+    );
+    const a = r?.nodes.flatMap((n) => n.assets).find((a) => a.id === id);
+    if (!r || !a) return '';
+    const space = data.items.find((s) => s.id === r.space);
+    const share =
+      role === 'STUDENT' &&
+      space?.status === 'ACTIVE' &&
+      ['SUCCEEDED', 'PARTIAL_SUCCEEDED'].includes(r.status) &&
+      !!mediaKind(a);
+    return share
+      ? view.v.btn(c.shareGroup, 'shareGroup', id, 'ghost small') +
+          (space.type === 'PROJECT'
+            ? view.v.btn(c.shareProject, 'shareProject', id, 'ghost small')
+            : '') +
+          view.v.btn(c.makePrivate, 'makePrivate', id, 'ghost small')
+      : '';
   }
   function openAsset(id: string) {
     const r = view.records.find((r) => r.nodes.some((n) => n.assets.some((a) => a.id === id))),
       a = r?.nodes.flatMap((n) => n.assets).find((a) => a.id === id);
     if (!a || !r) return;
-    modal(
-      c.preview,
+    const content =
       media(a, c.delivery) +
-        view.v.row(c.byteSize, a.byteLength + ' B') +
-        '<div class="actions"><a class="btn" href="' +
-        esc(assetUrl(id)) +
-        '" download>' +
-        esc(c.download) +
-        '</a>' +
-        (role === 'STUDENT' &&
-        assignmentOpen(
-          data.items.find((space) => space.id === r.space),
-          r.assignmentId,
-        )
-          ? view.v.btn(c.useAgain, 'useAgain', r.id, 'ghost')
-          : '') +
-        '</div>',
-    );
+      retention(a.retainUntil) +
+      view.v.row(c.byteSize, a.byteLength + ' B') +
+      '<div class="actions"><a class="btn" href="' +
+      esc(assetUrl(id)) +
+      '" download>' +
+      esc(c.download) +
+      '</a>' +
+      '<span class="actions" data-sharing-for="' +
+      esc(id) +
+      '">' +
+      sharingActions(id) +
+      '</span>' +
+      (role === 'STUDENT' &&
+      assignmentOpen(
+        data.items.find((space) => space.id === r.space),
+        r.assignmentId,
+      )
+        ? view.v.btn(c.useAgain, 'useAgain', r.id, 'ghost')
+        : '') +
+      '</div>';
+    // Replacing the grading form with a second modal discards the teacher's unsaved edits.
+    const preview = dialog.open && dialog.querySelector<HTMLElement>('#review-preview');
+    if (!preview) {
+      const panel = main.querySelector<HTMLElement>('#asset-details');
+      if (panel && matchMedia('(min-width: 1100px)').matches) {
+        panel.innerHTML = content;
+        panel.focus();
+        return;
+      }
+      return modal(c.preview, content);
+    }
+    for (const choice of dialog.querySelectorAll<HTMLElement>('.review-choices [data-a="asset"]')) {
+      choice.setAttribute('aria-pressed', String(choice.dataset.v === id));
+    }
+    preview.innerHTML = content;
   }
   function poll(id: string) {
     if (polls.has(id)) return;
@@ -473,6 +1534,19 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       } catch (e) {
         polls.delete(id);
         pausedPolls.add(id);
+        // A changed session can deny both the save and this background poll.
+        // Keep the actionable alert, but still surface unrelated poll failures.
+        const draftError = boards.status(state.activeSpaceId, state.asgn)?.error;
+        if (
+          e instanceof RequestError &&
+          e.status === 403 &&
+          draftError instanceof RequestError &&
+          draftError.status === 403 &&
+          draftError.message === e.message &&
+          !dialog.open &&
+          $('draft-notice')?.hidden === false
+        )
+          return;
         failure(e);
       }
     };
@@ -487,7 +1561,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       return;
     }
     const path = '/workflows/runs' + (rerun ? '/' + segment(state.task) + '/rerun' : '');
-    const body = rerun ? { spaceId: s.id } : generationIntent(s.id, a!, state);
+    const body = rerun ? { spaceId: s.id } : generationIntent(s.id, a!, state, s.policy);
     const receipt = await api(path, RunAcceptedSchema, {
       body,
       key: keys.key(path, body),
@@ -495,17 +1569,153 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       signal,
     });
     keys.confirmed(path, body);
-    state.task = receipt.runId;
+    poll(receipt.runId);
+    await refresh();
+    go('task', s.id, receipt.runId);
     message(
       formatCopy(c.accepted, { frozen: receipt.frozenPoints, available: receipt.availablePoints }),
     );
-    state.page = 'task';
-    poll(receipt.runId);
-    await refresh();
   }
   async function action(a: string, value: string) {
-    if (a === 'logout') {
-      callbacks.logout();
+    if (
+      [
+        'nav',
+        'space',
+        'section',
+        'openStudio',
+        'launch',
+        'task',
+        'useAgain',
+        'detailFunds',
+        'refresh',
+      ].includes(a)
+    )
+      await verifySession(user, signal);
+    return performAction(a, value);
+  }
+  async function workspaceAction(a: string, value: string): Promise<void> {
+    if (a === 'activateTab' || a === 'historyTab' || a === 'closeTab') {
+      if (a !== 'closeTab') await refresh(value);
+      dialog.close();
+      $('toast').textContent = '';
+      return tabs.action(a, value);
+    }
+    if (a === 'studioLayout') {
+      state.studioLayout = value;
+      render();
+      return;
+    }
+    if (a === 'galleryFolder') {
+      state.galleryFolder = value;
+      resetGallery();
+      state.query = '';
+      render();
+      return;
+    }
+    if (a === 'sharedFolder') {
+      draftFor(value);
+      await performAction('sharedWorks', value);
+      return;
+    }
+    if (a === 'galleryDetails') {
+      openAsset(value);
+      return;
+    }
+    if (a === 'toggleTasks') {
+      const pane = main.querySelector<HTMLDetailsElement>('.task-drawer');
+      if (pane) {
+        pane.open = !pane.open;
+        if (pane.open) pane.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
+  }
+  async function openRequest(value: string) {
+    const [spaceId, id] = JSON.parse(value) as [string, string];
+    await refresh();
+    const target = data.items.find((item) => item.id === spaceId);
+    if (!target?.supplements.some((m) => m.id === id && m.status === 'PENDING')) {
+      go('home');
+      return message(COPY.workspace.requestExpired, true);
+    }
+    go('wallet', spaceId);
+    const button = Array.from(main.querySelectorAll<HTMLButtonElement>('[data-a="approve"]')).find(
+      (b) => b.dataset.v === id,
+    );
+    if (!button) return message(COPY.workspace.requestExpired, true);
+    const row = button.closest('.row') ?? button;
+    row.classList.add('request-target');
+    row.scrollIntoView({ block: 'center' });
+    button.focus({ preventScroll: true });
+  }
+  function approveRequest(space: Space, id: string) {
+    const item = space.supplements.find((m) => m.id === id && m.status === 'PENDING');
+    if (!item) return message(COPY.workspace.requestExpired, true);
+    modal(
+      COPY.workspace.confirmApproval,
+      view.v.row(space.name, item.evidence) +
+        view.v.row(COPY.workspace.requestAmount, formatPoints(item.requestedPoints) + ' ' + c.pay),
+      async () => {
+        const current = data.items
+          .find((x) => x.id === space.id)
+          ?.supplements.find((x) => x.id === id);
+        if (
+          !current ||
+          current.status !== 'PENDING' ||
+          current.requestedPoints !== item.requestedPoints ||
+          current.evidence !== item.evidence
+        ) {
+          dialog.close();
+          go('home');
+          message(COPY.workspace.requestExpired, true);
+          return;
+        }
+        await saved(spacePath(space) + '/supplements/' + segment(id) + '/approve');
+      },
+    );
+    dialog.querySelector('button[type=submit]')!.textContent = c.approve;
+  }
+  async function performAction(a: string, value: string) {
+    if (a === 'logout' || a === 'discardExit') {
+      if (a === 'discardExit' && !dialog.querySelector('[data-a="discardExit"]')) return;
+      dialog.close();
+      root.inert = true;
+      try {
+        if (a === 'discardExit') boards.discard();
+        else {
+          const failed = await boards.flush();
+          if (failed && !signal.aborted) {
+            const course = data?.items.find((item) => item.id === failed.space);
+            const task = course?.assignments.find((item) => item.id === failed.task);
+            if (task?.isOpen && course?.status === 'ACTIVE')
+              go('studio', failed.space, failed.task);
+            root.inert = false;
+            modal(
+              c.boards.unsaved,
+              '<p>' +
+                esc(
+                  [
+                    course?.name,
+                    task?.title,
+                    failed.conflict ? COPY.errors.api.DRAFT_CHANGED : c.boards.saveError,
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                ) +
+                '</p>' +
+                '<div class="actions">' +
+                button(c.boards.stay, 'close') +
+                (failed.conflict ? '' : button(c.boards.retryExit, 'logout')) +
+                button(c.boards.discardExit, 'discardExit') +
+                '</div>',
+            );
+            return;
+          }
+        }
+        if (!signal.aborted) await callbacks.logout();
+      } finally {
+        root.inert = false;
+      }
       return;
     }
     if (a === 'theme') {
@@ -518,7 +1728,17 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     if (a === 'refresh') {
       pausedPolls.clear();
-      await refresh();
+      if (
+        state.page === 'studio' &&
+        boards.status(state.activeSpaceId, state.asgn)?.error &&
+        boards.status(state.activeSpaceId, state.asgn)?.version === undefined
+      )
+        await boards.retry(state.activeSpaceId, state.asgn);
+      await refresh(state.page);
+      if (dialog.open && checkReview) {
+        message(c.reviewsUpdated);
+        checkReview();
+      }
       if (
         state.page === 'task' &&
         state.task &&
@@ -528,22 +1748,18 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       return;
     }
     if (!view) return;
+    if (workspaceActions.has(a)) return workspaceAction(a, value);
+    if (handleSection(state, a, value, go, render)) return;
     const { s, v, records } = view;
     switch (a) {
       case 'nav':
         if ((menus[role] as readonly string[]).includes(value)) {
-          await refresh();
+          await refresh(value);
           go(value as Page);
         }
         return;
-      case 'space':
-        go('detail', value);
-        return;
-      case 'openStudio':
-        go('studio', value);
-        return;
       case 'launch': {
-        const [k, id] = value.includes('|') ? value.split('|') : [state.k, value];
+        const [k, id] = value.includes('|') ? value.split('|') : [state.activeSpaceId, value];
         go('studio', k, id);
         return;
       }
@@ -553,17 +1769,214 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'create':
         openCreate();
         return;
+      case 'createSemester':
+        if (role === 'SCHOOL_ADMIN') openCreateSemester();
+        return;
+      case 'editPolicy':
+        if (role === 'SCHOOL_ADMIN' && data.semesterPolicy && !data.semesterPolicyUnavailable) {
+          openPolicyEditor({ data, view, modal, dialog, input, val, numberValue, message, saved });
+        }
+        return;
+      case 'addAssistant':
+        if (s && role === 'TEACHER' && s.canManage && !s.assistantsUnavailable) {
+          openAddAssistant(s);
+        }
+        return;
+      case 'removeAssistant':
+        if (s && role === 'TEACHER' && s.canManage) openRemoveAssistant(s, value);
+        return;
+      case 'exportProgress':
+        if (s && role === 'TEACHER' && s.canManage) {
+          const link = document.createElement('a');
+          link.href = '/api/v1/spaces/' + segment(s.id) + '/progress.csv';
+          link.download = 'progress.csv';
+          link.click();
+        }
+        return;
+      case 'rejectSupplement':
+        if (s && role === 'SCHOOL_ADMIN') openRejectSupplement(s, value);
+        return;
+      case 'submitWork': {
+        if (role !== 'STUDENT') return;
+        const [spaceId, runId] = value.split('|');
+        if (!spaceId || !runId) return;
+        await saved(
+          '/spaces/' + segment(spaceId) + '/runs/' + segment(runId) + '/submit-work',
+          {},
+          c.workSubmitted,
+        );
+        return;
+      }
+      case 'removeMember':
+        if (s && role === 'TEACHER' && s.canManage) openRemoveMember(s, value);
+        return;
+      case 'assignGroup':
+        if (s && role === 'TEACHER' && s.canManage && !s.groupsUnavailable)
+          openAssignGroup(s, value);
+        return;
+      case 'clearGroup': {
+        const inputEl = $<HTMLInputElement>('groupName');
+        if (inputEl) inputEl.value = '';
+        return;
+      }
+      case 'dailyLimit':
+        if (s?.canManage)
+          modal(
+            c.spaceDaily,
+            v.field(
+              c.studentDaily,
+              v.inp(
+                'dailyLimit',
+                String(s.view.dailyRunLimit ?? ''),
+                'number',
+                'min="1" max="100000" placeholder="' + esc(c.unsetDaily) + '"',
+              ),
+            ),
+            async () =>
+              saved(spacePath(s) + '/daily-limit', {
+                dailyRunLimit: val('dailyLimit') === '' ? null : numberValue('dailyLimit'),
+              }),
+          );
+        return;
+      case 'renameSpace':
+        if (s && s.canManage) openRenameSpace(s);
+        return;
       case 'detailFunds':
-        go('wallet', value);
+        await openRequest(value);
         return;
       case 'publish':
         if (s) openPublish(s);
+        return;
+      case 'editAssignment':
+        if (s && s.canManage) openEditAssignment(s, value);
+        return;
+      case 'viewAssignment':
+        if (s) openViewAssignment(s, value);
+        return;
+      case 'clearDueAt': {
+        const inputEl = $<HTMLInputElement>('editDueAt');
+        if (inputEl) inputEl.value = '';
+        return;
+      }
+      case 'toggleAssignmentOpen':
+        if (s && s.canManage) {
+          const target = s.assignments.find((item) => item.id === value);
+          if (target) {
+            const preservedLimits = target.limits
+              ? buildLimitsObject({
+                  perRun: target.limits.perRun != null ? String(target.limits.perRun) : '',
+                  perDay: target.limits.perDay != null ? String(target.limits.perDay) : '',
+                  concurrent:
+                    target.limits.concurrent != null ? String(target.limits.concurrent) : '',
+                  maxSeconds:
+                    target.limits.maxSeconds != null ? String(target.limits.maxSeconds) : '',
+                  resolutions: target.limits.resolutions?.join(', ') ?? '',
+                })
+              : undefined;
+            const body = UpdateAssignmentSchema.parse({
+              title: target.title,
+              requirements: target.requirements ?? '',
+              dueAt: target.dueAt ?? null,
+              isOpen: !target.isOpen,
+              ...(target.stage?.trim() ? { stage: target.stage.trim() } : {}),
+              ...(preservedLimits ? { limits: preservedLimits } : {}),
+            });
+            await saved(
+              spacePath(s) + '/assignments/' + segment(target.id) + '/update',
+              body,
+              c.assignmentUpdated,
+            );
+          }
+        }
+        return;
+      case 'createAccount':
+        if (role === 'SCHOOL_ADMIN') openCreateAccount();
+        return;
+      case 'correctName': {
+        const target = data.accounts.find(
+          (item) => item.id === value && item.role === 'STUDENT' && item.verified,
+        );
+        if (!target || role !== 'SCHOOL_ADMIN') return;
+        modal(
+          c.correctName,
+          view.v.row(target.account, target.displayName) +
+            textField('newStudentName', c.studentGate.nameLabel) +
+            textField('changeEvidence', c.accountReason),
+          async () =>
+            saved('/accounts/' + segment(target.id) + '/student-name', {
+              previous: target.displayName,
+              name: val('newStudentName').trim(),
+              reason: val('changeEvidence').trim(),
+            }),
+        );
+        return;
+      }
+      case 'toggleAccount':
+        if (role === 'SCHOOL_ADMIN') openToggleAccount(value);
+        return;
+      case 'useCampusLogo': {
+        const el = $<HTMLInputElement>('brandLogoUrl');
+        if (el) el.value = BUILTIN_SCHOOL_LOGO_URL;
+        return;
+      }
+      case 'clearBrandLogo': {
+        const el = $<HTMLInputElement>('brandLogoUrl');
+        if (el) el.value = '';
+        return;
+      }
+      case 'useCampusBg': {
+        const el = $<HTMLInputElement>('brandBgUrl');
+        if (el) el.value = BUILTIN_CAMPUS_BG_URL;
+        return;
+      }
+      case 'clearBrandBg': {
+        const el = $<HTMLInputElement>('brandBgUrl');
+        if (el) el.value = '';
+        return;
+      }
+      case 'clearBrandAccentColor': {
+        const el = $<HTMLInputElement>('brandAccentColor');
+        if (el) el.value = '';
+        return;
+      }
+      case 'saveBrand':
+        if (role === 'SCHOOL_ADMIN') {
+          try {
+            const savedBrand = saveBrandConfig({
+              schoolName: val('brandSchoolName'),
+              productName: val('brandProductName'),
+              logoUrl: val('brandLogoUrl'),
+              backgroundUrl: val('brandBgUrl'),
+              themeMode: val('brandThemeMode') as BrandThemeMode,
+              accentPreset: val('brandAccent') as BrandAccentPreset,
+              accentColor: val('brandAccentColor'),
+              smsLoginEnabled: checked('brandSmsLogin'),
+            });
+            if (savedBrand.themeMode === 'light' || savedBrand.themeMode === 'dark') {
+              applyBrandTheme(savedBrand.themeMode);
+            }
+            syncBrandChrome();
+            render();
+            message(c.brandSaved);
+          } catch (err) {
+            message(err instanceof Error ? err.message : c.brandInvalidUrl, true);
+          }
+        }
+        return;
+      case 'resetBrand':
+        if (role === 'SCHOOL_ADMIN') {
+          resetBrandConfig();
+          applyBrandTheme('light');
+          syncBrandChrome();
+          render();
+          message(c.brandResetDone);
+        }
         return;
       case 'editCap':
         if (s) openAdjustment(s, value);
         return;
       case 'import':
-        if (s) openImport(s);
+        if (s && s.type === 'COURSE') openImport(s);
         return;
       case 'memo':
         if (s)
@@ -579,7 +1992,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           );
         return;
       case 'approve':
-        if (s) await saved(spacePath(s) + '/supplements/' + segment(value) + '/approve');
+        if (s) approveRequest(s, value);
         return;
       case 'fund':
         if (s) {
@@ -651,7 +2064,8 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (m) {
           state.studioMod = m[0];
           state.node = m[2];
-          state.modelGroup = m[2] === 'vid' ? 'vid' : m[2] === 'aud' ? 'aud' : 'img';
+          if (state.outputMode === 'all')
+            state.modelGroup = m[2] === 'vid' ? 'vid' : m[2] === 'aud' ? 'aud' : 'img';
           if (m[0] === 'director') state.previewStep = 2;
         }
         break;
@@ -659,9 +2073,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'modelGroup':
         if (value === 'img' || value === 'vid' || value === 'aud') state.modelGroup = value;
         break;
-      case 'model':
-        state[(state.modelGroup + 'Model') as 'imgModel' | 'vidModel' | 'audModel'] = value;
+      case 'model': {
+        const slot = (state.modelGroup + 'Model') as 'imgModel' | 'vidModel' | 'audModel';
+        state[slot] = state[slot] === value ? '' : value;
+        if (state.modelGroup === 'img') state.imgResolution = '';
+        if (state.modelGroup === 'vid') {
+          state.vidResolution = '';
+          state.vidDuration = '';
+        }
         break;
+      }
       case 'previewStep':
         state.previewStep = Number(value);
         break;
@@ -695,6 +2116,52 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'zoomFit':
         canvas.fit();
         return;
+      case 'savePrivate': {
+        const current = boards.status(state.activeSpaceId, state.asgn);
+        if (current?.error && !current.pending && current.version === undefined) {
+          if (await boards.retry(state.activeSpaceId, state.asgn)) message(c.boards.restored);
+        } else if (await boards.save(state.activeSpaceId, state.asgn, state))
+          message(c.boards.saved);
+        return;
+      }
+      case 'retryDraft': {
+        const dirty = !!boards.status(state.activeSpaceId, state.asgn)?.pending;
+        if (await boards.retry(state.activeSpaceId, state.asgn))
+          message(dirty ? c.boards.saved : c.boards.restored);
+        return;
+      }
+      case 'keepLocal':
+      case 'keepRemote':
+        if (await boards.resolve(state.activeSpaceId, state.asgn, a === 'keepLocal'))
+          message(a === 'keepLocal' ? c.boards.saved : c.boards.restored);
+        return;
+      case 'shareBoard': {
+        const space = state.activeSpaceId,
+          task = state.asgn;
+        const confirmShare = await boards.prepareShare(space, task, state);
+        if (
+          signal.aborted ||
+          state.page !== 'studio' ||
+          space !== state.activeSpaceId ||
+          task !== state.asgn
+        )
+          return;
+        modal(c.boards.share, '<p>' + esc(c.boards.confirm) + '</p>', async () => {
+          // Consume the confirmation once, including on a stale version or a failed request.
+          formAction = undefined;
+          dialog.close();
+          if (state.page !== 'studio' || space !== state.activeSpaceId || task !== state.asgn)
+            return;
+          if (await confirmShare(state)) message(c.boards.sent);
+        });
+        return;
+      }
+      case 'teachingSnapshots': {
+        if (!s || s.id !== value) return;
+        const html = await teachingSnapshots(value, signal);
+        if (view.s?.id === value && !signal.aborted) modal(c.boards.shared, html);
+        return;
+      }
       case 'generate':
         await generate();
         return;
@@ -708,8 +2175,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'task': {
         const r = records.find((r) => r.id === value);
         if (r) {
-          state.task = r.id;
-          go('task', r.space, r.assignmentId);
+          go('task', r.space, r.id);
           if (!terminal(r.status)) poll(r.id);
         }
         return;
@@ -717,6 +2183,115 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'work':
         openReview(value);
         return;
+      case 'galleryExpiry':
+        state.galleryExpiry = value;
+        break;
+      case 'gallerySelected':
+        resetGallery(!state.gallerySelected);
+        break;
+      case 'galleryReset':
+        resetGallery(state.gallerySelected);
+        break;
+      case 'galleryClear':
+        state.gallerySelection.clear();
+        resetGallery();
+        break;
+      case 'sharedWorks': {
+        if (!s || value !== s.id) return;
+        const list = await api(spacePath(s) + '/shared-assets', SharedAssetsSchema, { signal });
+        if (signal.aborted || view.s?.id !== value) return;
+        if (!list.length) {
+          modal(c.sharedWorks, v.empty(c.noneShared));
+          return;
+        }
+        const kinds = { image: c.image, audio: c.audio, video: c.video };
+        modal(
+          c.sharedWorks,
+          v.field(
+            c.boards.mediaType,
+            v.sel('mediaType', [['', c.boards.allMedia], ...Object.entries(kinds)], ''),
+          ) +
+            (s.type === 'PROJECT'
+              ? v.field(
+                  c.boards.scope,
+                  v.sel(
+                    'mediaScope',
+                    [
+                      ['', c.boards.allScope],
+                      ['PROJECT', c.projectScope],
+                      ['GROUP', c.teamScope],
+                    ],
+                    '',
+                  ),
+                )
+              : '') +
+            '<section id="sharedResults" aria-live="polite"></section>',
+        );
+        const results = $('sharedResults');
+        const filter = () => {
+          if (view.s?.id !== value || signal.aborted) {
+            results.replaceChildren();
+            return;
+          }
+          const type = val('mediaType'),
+            scope = val('mediaScope');
+          const matches = list.filter(
+            (item) => (!type || mediaKind(item) === type) && (!scope || item.scope === scope),
+          );
+          const total = matches.reduce((sum, item) => sum + BigInt(item.byteLength), 0n);
+          results.innerHTML = !matches.length
+            ? v.empty(c.boards.noMatch)
+            : v.row(
+                s.name,
+                matches.length +
+                  ' / ' +
+                  list.length +
+                  ' · ' +
+                  formatPoints(total.toString()) +
+                  ' B',
+              ) +
+              matches
+                .map(
+                  (item) =>
+                    '<article>' +
+                    v.row(
+                      item.title,
+                      item.author + ' · ' + (item.scope === 'GROUP' ? c.teamScope : c.projectScope),
+                      v.badge(
+                        kinds[mediaKind(item) as keyof typeof kinds] ?? c.noPreview,
+                        'neutral',
+                      ),
+                    ) +
+                    media(item, item.title) +
+                    retention(item.retainUntil) +
+                    '<a class="btn ghost" href="' +
+                    esc(assetUrl(item.id)) +
+                    '" download>' +
+                    esc(c.download) +
+                    ' · ' +
+                    esc(formatPoints(item.byteLength)) +
+                    ' B</a></article>',
+                )
+                .join('');
+        };
+        $('mediaType').addEventListener('change', filter);
+        $('mediaScope')?.addEventListener('change', filter);
+        filter();
+        return;
+      }
+      case 'shareGroup':
+      case 'shareProject':
+      case 'makePrivate': {
+        const scope = a === 'makePrivate' ? 'PRIVATE' : a === 'shareGroup' ? 'GROUP' : 'PROJECT';
+        const title =
+          scope === 'PRIVATE' ? c.makePrivate : scope === 'GROUP' ? c.shareGroup : c.shareProject;
+        modal(
+          title,
+          '<p>' + esc(scope === 'PRIVATE' ? c.withdrawScope : c.confirmScope) + '</p>',
+          async () => saved('/assets/' + segment(value) + '/share', { scope }, c.visibilitySaved),
+        );
+        return;
+      }
       case 'asset':
         openAsset(value);
         return;
@@ -747,23 +2322,37 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       default:
         return;
     }
+    if (['setRatio', 'setCamera', 'toggleLock', 'storyboard', 'useAgain', 'model'].includes(a))
+      queueBoard();
     render();
   }
+
   async function dispatch(fn: () => Promise<void>) {
     if (busy) return;
     busy = true;
+    syncSelectors(main, busy);
     root.setAttribute('aria-busy', 'true');
+    const release = lockSubmit(dialog, c.saving);
     try {
       await fn();
     } catch (e) {
       failure(e);
     } finally {
+      release();
       busy = false;
+      syncSelectors(main, busy);
       root.removeAttribute('aria-busy');
       if (pendingPage && !signal.aborted) {
         const page = pendingPage;
         pendingPage = undefined;
-        void dispatch(() => action('nav', page));
+        // Recheck the exact dashboard destination after the navigation refresh.
+        if (page.action === 'launch') {
+          const [space, task] = page.value.split('|');
+          const target = data?.items.find((item) => item.id === space);
+          if (task && assignmentOpen(target, task))
+            void dispatch(() => action('launch', page.value));
+        } else if (page.action !== 'space' || data?.items.some((space) => space.id === page.value))
+          void dispatch(() => action(page.action, page.value));
       }
     }
   }
@@ -773,21 +2362,53 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       const el = (e.target as Element).closest<HTMLElement>('[data-a]');
       if (!el || el.matches(':disabled')) return;
       e.preventDefault();
+      if (busy && (el.dataset.a === 'activateTab' || el.dataset.a === 'closeTab')) {
+        if (pendingPage?.action !== 'logout')
+          pendingPage = { action: el.dataset.a, value: el.dataset.v! };
+        return;
+      }
+      if (busy && el.dataset.a === 'logout') {
+        pendingPage = { action: 'logout', value: '' };
+        return;
+      }
       if (
         busy &&
         el.dataset.a === 'nav' &&
         (menus[role] as readonly string[]).includes(el.dataset.v ?? '')
       ) {
-        pendingPage = el.dataset.v as Page;
+        pendingPage = { action: 'nav', value: el.dataset.v! };
         return;
       }
-      void dispatch(() => action(el.dataset.a!, el.dataset.v ?? ''));
+      if (
+        busy &&
+        el.dataset.a === 'space' &&
+        el.dataset.v &&
+        data?.items.some((space) => space.id === el.dataset.v)
+      ) {
+        pendingPage = { action: 'space', value: el.dataset.v };
+        return;
+      }
+      if (
+        busy &&
+        state.page === 'home' &&
+        role === 'STUDENT' &&
+        el.dataset.a === 'launch' &&
+        el.dataset.v &&
+        pendingPage?.action !== 'logout'
+      ) {
+        pendingPage = { action: 'launch', value: el.dataset.v };
+        return;
+      }
+      void dispatch(() => action(el.dataset.a!, el.dataset.v ?? '')).then(() =>
+        restoreWorkspaceFocus(main, el),
+      );
     },
     { signal },
   );
   root.addEventListener(
     'submit',
     (e) => {
+      if ((e.target as HTMLElement | null)?.id !== 'workspace-form') return;
       e.preventDefault();
       if (formAction) void dispatch(formAction);
     },
@@ -801,14 +2422,45 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         el.id as 'prompt' | 'styleRef' | 'narration'
       ];
       if (key) state[key] = el.value;
-      if (el.dataset.shot !== undefined) state.shots[Number(el.dataset.shot)] = el.value;
+      if (el.dataset.shot !== undefined) {
+        const index = Number(el.dataset.shot);
+        if (!Number.isInteger(index) || index < 0 || index >= 12) return;
+        while (state.shots.length < index) state.shots.push('');
+        state.shots[index] = el.value;
+      }
+      if (key || el.dataset.shot !== undefined) queueBoard();
       if (el.id === 'searchText' && state.page === 'ledger') {
         state.query = el.value;
         const next = presentation(user, state, data);
         const wrapper = document.createElement('div');
         wrapper.innerHTML = next.v.ledgerPage();
+        const sort = main.querySelector('#ledgerSort');
+        if (sort) main.querySelector('.ledger-filters')?.append(sort);
         for (const id of ['ledgerResults', 'ledgerCount'])
           $(id).replaceChildren(...wrapper.querySelector('#' + id)!.childNodes);
+        bindLedger(main, state);
+      }
+      if (el.id === 'studentFilter' && state.page === 'detail' && view?.s) {
+        state.studentFilter = el.value;
+        const next = presentation(user, state, data);
+        const target = $('classProgressList');
+        if (target && next.s) target.innerHTML = next.classProgressRows(next.s);
+      }
+      if (el.id === 'accountSearch' && state.page === 'accounts') {
+        state.accountQuery = el.value;
+        const next = presentation(user, state, data);
+        const tableState = next.accountsTable();
+        const wrap = $('accountsTableWrap');
+        const count = $('accountsCount');
+        if (wrap) wrap.innerHTML = tableState.html;
+        if (count) count.textContent = String(tableState.count);
+      }
+      if (el.id === 'csv' && dialog.open && rosterImportSpace) {
+        renderRosterPreview(rosterImportSpace);
+      }
+      if (el.id === 'vidDuration' && state.page === 'studio') {
+        state.vidDuration = el.value;
+        queueBoard();
       }
     },
     { signal },
@@ -817,32 +2469,110 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     'change',
     (e) => {
       const el = e.target as HTMLInputElement;
+      if (el.dataset.galleryId && state.page === 'gallery') {
+        const id = el.dataset.galleryId;
+        if (el.checked) state.gallerySelection.add(id);
+        else state.gallerySelection.delete(id);
+        render();
+        for (const option of main.querySelectorAll<HTMLInputElement>('[data-gallery-id]'))
+          if (option.dataset.galleryId === id) option.focus({ preventScroll: true });
+        return;
+      }
       void dispatch(async () => {
         switch (el.id) {
-          case 'termPick':
-            term = el.value;
-            await refresh();
+          case 'spaceStatus':
+            state.spaceStatus = el.value;
+            break;
+          case 'termPick': {
+            const previous = term;
+            try {
+              term = el.value;
+              await refresh();
+            } catch (error) {
+              term = el.value = previous;
+              throw error;
+            }
+            state.gallerySelection.clear();
+            resetGallery();
             return;
+          }
           case 'spacePick':
-            draftFor(el.value);
+            await verifySession(user, signal);
+            state.recent = recent(user, data.items, el.value);
+            return tabs.changeSpace(el.value);
+          case 'outputMode':
+            state.outputMode = el.value;
+            if (el.value === 'img' || el.value === 'vid') state.modelGroup = el.value;
+            if (el.value === 'all') state.referenceAssetId = '';
+            queueBoard();
+            break;
+          case 'referenceAsset':
+            state.referenceAssetId = el.value;
+            state.imgResolution = state.vidResolution = state.vidDuration = '';
+            queueBoard();
             break;
           case 'assignPick':
-            draftFor(state.k, el.value);
+            return go('studio', state.activeSpaceId, el.value);
+          case 'monitor':
+            state.monitor = el.value;
+            state.studentFilter = '';
+            state.progressFilter = 'all';
             break;
           case 'filter':
-          case 'monitor':
+          case 'reviewPick':
+          case 'gallerySpace':
+          case 'galleryType':
+          case 'accountRoleFilter':
+          case 'accountStatusFilter':
           case 'filterSpace':
           case 'filterActor':
           case 'filterEvent':
+          case 'ledgerFrom':
+          case 'ledgerUntil':
+          case 'ledgerTask':
           case 'ledgerSort':
           case 'soundtrack':
+          case 'imgResolution':
+          case 'vidResolution':
+          case 'vidDuration':
             state[el.id] = el.value;
+            if (['soundtrack', 'imgResolution', 'vidResolution', 'vidDuration'].includes(el.id))
+              queueBoard();
             break;
           case 'rosterFile': {
             const file = el.files?.[0];
             if (file) {
               if (file.size > 128000) throw new RequestError(400, 'INVALID_ROSTER');
               $<HTMLTextAreaElement>('csv').value = await file.text();
+              if (rosterImportSpace) renderRosterPreview(rosterImportSpace);
+            }
+            return;
+          }
+          case 'brandLogoFile': {
+            const file = el.files?.[0];
+            if (file) {
+              try {
+                $<HTMLInputElement>('brandLogoUrl').value = await readImageAsDataUrl(
+                  file,
+                  MAX_LOGO_DATA_LENGTH,
+                );
+              } catch (err) {
+                message(err instanceof Error ? err.message : c.brandFileInvalid, true);
+              }
+            }
+            return;
+          }
+          case 'brandBgFile': {
+            const file = el.files?.[0];
+            if (file) {
+              try {
+                $<HTMLInputElement>('brandBgUrl').value = await readImageAsDataUrl(
+                  file,
+                  MAX_BG_DATA_LENGTH,
+                );
+              } catch (err) {
+                message(err instanceof Error ? err.message : c.brandFileInvalid, true);
+              }
             }
             return;
           }
@@ -850,13 +2580,14 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             return;
         }
         render(true);
-      });
+      }).then(() => restoreWorkspaceFocus(main, el));
     },
     { signal },
   );
   signal.addEventListener(
     'abort',
     () => {
+      callbacks.onPortalHosts?.(null);
       themeObserver.disconnect();
       for (const timer of polls.values()) clearTimeout(timer);
       polls.clear();
@@ -867,8 +2598,19 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   main.innerHTML = '<p class="empty" role="status">' + esc(c.loading) + '</p>';
   void refresh().catch((e) => {
     if (signal.aborted) return;
-    main.innerHTML = button(c.retryLoad, 'refresh');
+    main.innerHTML = retryCard();
     failure(e);
   });
   return abort;
 }
+
+const workspaceActions = new Set([
+  'activateTab',
+  'historyTab',
+  'closeTab',
+  'studioLayout',
+  'galleryFolder',
+  'sharedFolder',
+  'galleryDetails',
+  'toggleTasks',
+]);

@@ -54,6 +54,131 @@ afterAll(async () => {
 });
 
 describe('PostgreSQL education, governance and audit routes', () => {
+  it('matches actor keywords by ledger ID in JSON and CSV only for authorized readers', async () => {
+    const s = await school(db, 'ACTOR', 1);
+    const student = s.students[0]!;
+    await db.user.update({
+      where: { id: s.teacher.userId },
+      data: { displayName: '项目负责人', account: 'T001' },
+    });
+    await db.user.update({
+      where: { id: s.admin.userId },
+      data: { displayName: '试点校管理员', account: 'ADM01' },
+    });
+    const c = await space(db, s, 'COURSE', 100);
+    await json(adjust(s.teacher, c.path, student, 'GRANT', 3));
+    await json(
+      request(
+        s.admin,
+        memberPath(c.path, student) + '/interventions',
+        {
+          action: 'GRANT',
+          points: 2,
+          reason: 'EQA-Budget',
+          approver: 'Office',
+        },
+        'POST',
+        { 'idempotency-key': 'actor-test' },
+      ),
+    );
+    expect(await json(request(s.admin, '/spaces'))).toMatchObject([
+      { ownerUserId: s.teacher.userId },
+    ]);
+    for (const reader of [student, s.teacher])
+      expect((await json(request(reader, '/spaces')))[0]).not.toHaveProperty('ownerUserId');
+    type Entry = {
+      id: string;
+      actorId: string;
+      actorAccount: string | null;
+      eventType: string;
+      reason: string;
+    };
+    await db.walletLedgerEntry.create({
+      data: {
+        tenantId: s.tenantId,
+        spaceId: c.spaceId,
+        actorId: 'SYSTEM',
+        targetStudent: student.userId,
+        eventType: 'SETTLED',
+        deltaPoints: 13,
+        reason: 'Settlement',
+      },
+    });
+    const all: Entry[] = await json(request(s.admin, '/ledger'));
+    for (const date of ['from=2099-01-01T00:00:00.000Z', 'until=1999-01-01T00:00:00.000Z']) {
+      expect(await json(request(s.admin, '/ledger?' + date))).toEqual([]);
+      const csv = await request(s.admin, '/ledger/export.csv?' + date);
+      expect(csv.status).toBe(200);
+      expect((await csv.text()).trim().split('\r\n')).toHaveLength(1);
+    }
+    expect(all.filter((row) => row.actorAccount === 'ADM01')).toHaveLength(2);
+    const personal: Entry[] = await json(request(student, '/ledger'));
+    expect(personal.length).toBeGreaterThan(0);
+    for (const row of personal) expect(row).toMatchObject({ actorId: '', actorAccount: null });
+    const eventQuery = new URLSearchParams({
+      spaceId: c.spaceId,
+      q: COPY.campus.ledgerEvents.SETTLED,
+    });
+    const settled = all.filter((r) => r.eventType === 'SETTLED').map((r) => r.id);
+    expect(settled).toHaveLength(1);
+    expect((await json(request(s.admin, '/ledger?' + eventQuery))).map((r: Entry) => r.id)).toEqual(
+      settled,
+    );
+    const exported = await request(s.admin, '/ledger/export.csv?' + eventQuery);
+    expect(
+      (await exported.text())
+        .split('\r\n')
+        .slice(1)
+        .map((r) => r.split('"')[1]),
+    ).toEqual(settled);
+    for (const [q, actorId, eventType] of [
+      [COPY.campus.systemActor, 'SYSTEM', ''],
+      ['SyStEm', 'SYSTEM', ''],
+      ['系', 'SYSTEM', ''],
+      ['项目负责人', s.teacher.userId, ''],
+      ['t001', s.teacher.userId, ''],
+      ['试点校管理员', s.admin.userId, ''],
+      ['ADM01', s.admin.userId, ''],
+      ['adm01', s.admin.userId, ''],
+      ['ADM01', s.admin.userId, 'COURSE_GRANT'],
+      ['EQA-Budget', '', ''],
+      ['missing-keyword', '', ''],
+      ['T001', s.teacher.userId, 'COURSE_GRANT'],
+    ] as const) {
+      const params = new URLSearchParams({
+        q,
+        spaceId: c.spaceId,
+        ...(eventType ? { eventType, actorId } : {}),
+      });
+      const expected = all
+        .filter(
+          (row) =>
+            (actorId ? row.actorId === actorId : row.reason === q) &&
+            (!eventType || row.eventType === eventType),
+        )
+        .map((row) => row.id);
+      if (q !== 'missing-keyword') expect(expected.length).toBeGreaterThan(0);
+      for (const reader of [s.admin, s.teacher]) {
+        const rows: Entry[] = await json(request(reader, '/ledger?' + params));
+        expect(rows.map((row) => row.id)).toEqual(expected);
+        if (q.toLowerCase() === 'adm01') {
+          expect(rows).toHaveLength(eventType ? 1 : 2);
+          for (const row of rows) expect(row.actorAccount).toBe('ADM01');
+        }
+      }
+      const csv = await request(s.admin, '/ledger/export.csv?' + params);
+      expect(csv.status).toBe(200);
+      expect(
+        (await csv.text())
+          .split('\r\n')
+          .slice(1)
+          .map((line) => line.split('"')[1]),
+      ).toEqual(expected);
+      params.delete('actorId');
+      expect(await json(request(student, '/ledger?' + params))).toEqual([]);
+      await json(request(student, '/ledger/export.csv?' + params), 403);
+    }
+  });
   it('posts the campus funding intent once across simultaneous retries and rejects changed terms', async () => {
     const s = await school(db, 'WEB-FUND', 1),
       course = await space(db, s, 'COURSE', 0);
@@ -501,6 +626,10 @@ describe('PostgreSQL education, governance and audit routes', () => {
   it('imports UTF-8 rosters atomically, rejects existing or repeated numbers and enforces the 100-person boundary', async () => {
     const s = await school(db, 'ROSTER', 1),
       c = await space(db, s, 'COURSE', 50, []);
+    await db.user.update({
+      where: { id: s.students[0]!.userId },
+      data: { displayName: '原有学生' },
+    });
     const post = (body: unknown) => request(s.teacher, c.path + '/roster/import', body);
     const raw = (body: Uint8Array | string) =>
       fetch('http://127.0.0.1:' + testPort + '/api/v1' + c.path + '/roster/import', {

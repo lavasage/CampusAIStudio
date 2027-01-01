@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { BillingUnit, Role, SessionUser, SpaceType, SubmitRun } from '@campus-ai/shared';
 import { expect } from 'vitest';
+import { openMemberWallets } from '../src/modules/ledger/member-funds.js';
 import { ApiError } from '../src/modules/auth-edu/session.js';
 import type { Tx } from '../src/modules/ledger/locks.js';
 
@@ -109,12 +110,27 @@ export async function space(
       request(s.teacher, path + '/roster/import', {
         rows: students.map((p) => ({ studentNumber: p.account, name: p.displayName })),
       }),
+      type === 'PROJECT' ? 403 : 200,
     );
-    if (type === 'PROJECT')
+    if (type === 'PROJECT') {
+      // Ledger tests start with accepted members. The target-invitation route has its own integration tests.
+      await db.$transaction(async (tx) => {
+        await tx.spaceMember.createMany({
+          data: students.map((p) => ({ tenantId: s.tenantId, spaceId, userId: p.userId })),
+        });
+        await openMemberWallets(
+          tx,
+          s.teacher,
+          spaceId,
+          students.map((p) => ({ id: p.userId, account: p.account })),
+          'fixture-accepted',
+        );
+      });
       await db.memberWallet.updateMany({
         where: { tenantId: s.tenantId, spaceId },
         data: { personalLimitPoints: 2_000 },
       });
+    }
   }
   const { id: assignmentId } = await json(
     request(s.teacher, path + '/assignments', {

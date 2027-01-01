@@ -21,6 +21,7 @@ export function modality(category: AiSubmitRequest['category']) {
     case 'text':
     case 'embedding':
       return category;
+    case 'aud':
     default:
       throw new Error('Unsupported AI model category');
   }
@@ -69,9 +70,13 @@ export class Submissions {
       throw new Error('Incomplete AI submission');
     }
     const key = submissionKey(request);
+    // Retain only a digest of any reference image in the idempotency registry.
+    const comparable = structuredClone(request);
+    if (typeof comparable.params?.image === 'string')
+      comparable.params.image = createHash('sha256').update(comparable.params.image).digest('hex');
     const entry = this.entries.get(key);
     if (entry) {
-      if (!isDeepStrictEqual(entry.request, request))
+      if (!isDeepStrictEqual(entry.request, comparable))
         throw new Error('Conflicting idempotency key');
       return structuredClone(await entry.receipt);
     }
@@ -82,7 +87,7 @@ export class Submissions {
         this.entries.delete(key);
         throw error;
       });
-    this.entries.set(key, { request: snapshot, receipt });
+    this.entries.set(key, { request: comparable, receipt });
     return structuredClone(await receipt);
   }
 }

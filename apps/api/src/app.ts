@@ -1,4 +1,5 @@
 import './environment.js';
+import { resolveAiGatewayProvider } from './adapters/ai-gateway/index.js';
 import { randomUUID } from 'node:crypto';
 import Fastify, { LogController } from 'fastify';
 import { PrismaClient } from '@prisma/client';
@@ -35,18 +36,31 @@ export interface BuildAppOptions {
 }
 
 export async function buildApp(options: BuildAppOptions = {}) {
+  const aiGatewayProvider = resolveAiGatewayProvider({
+    ...process.env,
+    AI_GATEWAY_PROVIDER: options.aiGatewayProvider ?? process.env.AI_GATEWAY_PROVIDER,
+  });
+  if (
+    process.env.NODE_ENV === 'production' &&
+    (!process.env.STORAGE_PROVIDER ||
+      !process.env.REDIS_URL ||
+      !process.env.DATABASE_URL ||
+      !process.env.WORKER_QUEUE_PREFIX)
+  )
+    throw new Error('Missing production storage, database or queue configuration');
+  if (
+    process.env.STORAGE_PROVIDER !== undefined &&
+    !['local', 's3'].includes(process.env.STORAGE_PROVIDER)
+  )
+    throw new Error('Unsupported STORAGE_PROVIDER');
   const storageProvider: StorageProviderKind =
     options.storageAdapter?.provider ??
     options.storageProvider ??
     (process.env.STORAGE_PROVIDER === 's3' ? 's3' : 'local');
-  const aiGatewayProvider: AiGatewayProviderKind =
-    options.aiGatewayProvider ??
-    (process.env.AI_GATEWAY_PROVIDER === 'volcengine-ark' ? 'volcengine-ark' : 'mock');
-
   const app = Fastify({
     logger: process.env.NODE_ENV !== 'test',
     requestIdHeader: false,
-    logController: new LogController({ requestIdLogLabel: 'traceId' }),
+    logController: new LogController({ requestIdLogLabel: 'traceId', disableRequestLogging: true }),
     genReqId(req) {
       const trace = req.headers['x-trace-id'];
       return typeof trace === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(trace)
@@ -101,7 +115,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
             },
           });
         }
-        if (input.url === '/api/v1/ledger/export.csv' && status === '200')
+        if (input.url.endsWith('.csv') && status === '200')
           Object.assign(schema, { content: { 'text/csv': { schema: { type: 'string' } } } });
       }
       return result;

@@ -1,0 +1,197 @@
+.ia-home:not(:has(aside, #workspace-inbox)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ia-home > div {
+  container-type: inline-size;
+}
+.ia-actions,
+.ia-gallery {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.campus-workspace #main .ia-home :is(.ia-work, .ia-task, .ia-action) {
+  min-width: 0;
+  min-height: 0;
+  white-space: normal;
+  text-align: left;
+  background: none;
+  color: var(--ink);
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  font: inherit;
+  font-size: 14px;
+}
+.campus-workspace #main .ia-home .ia-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--glass);
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  padding: 16px;
+  box-shadow: var(--glint);
+  font-size: 13px;
+}
+.ia-action strong {
+  font:
+    600 30px/1.2 ui-monospace,
+    Consolas,
+    monospace;
+  color: var(--red-ink);
+}
+.ia-action span:last-child {
+  margin-left: auto;
+  color: var(--secondary);
+}
+.ia-clear {
+  color: var(--secondary);
+  font-size: 13px;
+  margin: 0;
+}
+.ia-home :is(.ia-work, .ia-task) :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ia-home small {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.ia-work strong {
+  margin: 9px 0 3px;
+}
+.ia-film {
+  display: block;
+  overflow: hidden;
+  aspect-ratio: 16/9;
+  border-radius: 8px;
+  background:
+    radial-gradient(ellipse at 26% 85%, #79503488, transparent 60%),
+    linear-gradient(125deg, #251a15, #49382e 55%, #191411);
+  position: relative;
+}
+.ia-film:before {
+  content: '';
+  position: absolute;
+  inset: 6% 4%;
+  border-block: 3px dashed #dcb78e52;
+}
+.ia-film > span,
+.ia-film video {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background-size: cover;
+  background-position: center;
+  object-fit: cover;
+}
+.campus-workspace #main .ia-home .ia-task {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--divider);
+  border-radius: 0;
+}
+.ia-task > span {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.ia-task > span:last-child {
+  text-align: right;
+  font-size: 12px;
+}
+.ia-meter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font:
+    13px ui-monospace,
+    Consolas,
+    monospace;
+}
+.ia-meter progress {
+  appearance: none;
+  width: clamp(48px, 12cqw, 120px);
+  height: 3px;
+  border: 0;
+  background: var(--divider);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.ia-meter progress::-webkit-progress-bar {
+  background: transparent;
+}
+.ia-meter progress::-webkit-progress-value {
+  background: linear-gradient(90deg, #b8906b, #c52620);
+}
+.ia-meter progress::-moz-progress-bar {
+  background: #b8906b;
+}
+.ia-home summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--secondary);
+  padding: 8px 0;
+}
+.campus-workspace #main .ia-home :is(.ia-work, .ia-task, .ia-action):hover {
+  color: var(--red-ink);
+  background: var(--red-wash);
+}
+.campus-workspace #main .ia-home .ia-quick {
+  display: flex;
+  flex-flow: row nowrap;
+  justify-content: flex-start;
+  gap: 8px;
+  align-items: center;
+  overflow: auto;
+  min-width: 0;
+  padding: 10px;
+}
+.ia-quick > * {
+  flex: none;
+  white-space: nowrap;
+}
+@media (min-width: 1150px) {
+  .campus-workspace:not(.compact-side) #main .ia-home .ia-quick {
+    display: none;
+  }
+}
+@container (width < 760px) {
+  .ia-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ia-gallery {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ia-gallery .ia-work:nth-child(4) {
+    display: none;
+  }
+}
+@container (width < 520px) {
+  .ia-gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ia-gallery .ia-work:nth-child(4) {
+    display: block;
+  }
+  .campus-workspace #main .ia-home .ia-action {
+    gap: 6px;
+    padding: 10px;
+    font-size: 12px;
+  }
+  .ia-action strong {
+    font-size: 23px;
+  }
+  .ia-task small {
+    font-size: 11px;
+  }
+}

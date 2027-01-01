@@ -32,3 +32,6 @@ playwright-report/
 test-results/
 .local-storage/
 *.tsbuildinfo
+
+# Internal project documents live outside the source tree.
+/docs/

@@ -1,7 +1,9 @@
+import { createServer } from 'node:net';
+import { takeTestCode } from '../../api/src/modules/auth-edu/verification.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { Redis } from 'ioredis';
 import { createTestDatabase } from '../../api/tests/database.js';
 import { buildApp } from '../../api/src/app.js';
@@ -15,6 +17,19 @@ export default async function setup() {
   const dest = new URL(redisUrl);
   if (dest.hostname !== '127.0.0.1' || dest.port !== '48171')
     throw Error('Browser tests require local Redis on 48171');
+  if (
+    process.env.NODE_ENV === 'production' ||
+    (process.env.AI_GATEWAY_PROVIDER && process.env.AI_GATEWAY_PROVIDER !== 'mock')
+  )
+    throw Error('Use isolated tests only');
+  Object.assign(process.env, {
+    NODE_ENV: 'test',
+    CAS_TENANT_CODE: 'BFA',
+    CAS_DEMO_ACCOUNTS: '1',
+    CAS_VERIFICATION_MODE: 'mock',
+    CAS_TEST_INBOX: '1',
+    CAS_VERIFICATION_SECRET: randomUUID() + randomUUID(),
+  });
   const port = Number(process.env.API_PORT ?? 48152);
   const db = await createTestDatabase('wp5'),
     prefix = 'cais-wp5-' + randomUUID();
@@ -35,7 +50,24 @@ export default async function setup() {
       await redis.unlink(...owned.slice(index, index + 256));
     if ((await redis.keys(prefix + ':*')).length) throw Error('Temporary browser keys remain');
   }
+  // One random local pipe per disposable Playwright fixture. No HTTP endpoint, logs or files.
+  const address =
+    process.platform === 'win32'
+      ? '\\\\.\\pipe\\cas-' + randomUUID()
+      : join('/tmp', 'cas-' + randomUUID() + '.sock');
+  const inbox = createServer((socket) => {
+    socket.setTimeout(3000, () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    socket.once('data', (buf) => {
+      const contact = buf.toString('utf8');
+      if (!/^(?:r1-[a-f0-9]{8}@campus\.test|1390000\d{4})$/.test(contact)) return socket.end();
+      socket.end(takeTestCode(contact, 'REGISTER') ?? '');
+    });
+  });
   async function cleanup() {
+    if (inbox.listening) inbox.close();
+    delete process.env.CAS_E2E_INBOX;
+    delete process.env.CAIS_E2E_SCHEMA;
     const errors: unknown[] = [];
     for (const release of [
       () => server?.close(),
@@ -63,6 +95,28 @@ export default async function setup() {
     const users = Object.fromEntries(
       (await db.db.user.findMany({ where: { tenantId } })).map((u) => [u.account, u.id]),
     );
+    // A second verified classmate for shared-browser and stale-tab tests.
+    const demo = await db.db.user.findUniqueOrThrow({ where: { id: users.S2401! } });
+    const peer = await db.db.user.create({
+      data: {
+        tenantId,
+        account: 'S2403',
+        displayName: 'Peer',
+        role: 'STUDENT',
+        passwordHash: demo.passwordHash,
+      },
+    });
+    await db.db.identityClaim.create({
+      data: {
+        tenantId,
+        userId: peer.id,
+        studentNumber: peer.account,
+        name: peer.displayName,
+        status: 'VERIFIED',
+        reviewedAt: new Date(),
+        reason: 'ISOLATED_DEMO',
+      },
+    });
     const term = await db.db.semesterBudget.findFirstOrThrow({ where: { tenantId } });
     // Independent closed terms let the administrator inspect exact published
     // watermarks while the other browser sessions spend in the pilot term.
@@ -101,6 +155,7 @@ export default async function setup() {
     });
     const spaceId = space.id;
     process.env.CAIS_E2E_PROJECT = spaceId;
+    process.env.CAIS_E2E_SCHEMA = new URL(db.url).searchParams.get('schema')!;
     await db.db.spaceMember.createMany({
       data: ['TA01', 'S2401'].map((account) => ({ tenantId, spaceId, userId: users[account]! })),
     });
@@ -167,6 +222,21 @@ export default async function setup() {
     });
     await server.listen({ host: '127.0.0.1', port });
     stop = await startWorker(env);
+    console.log(
+      'BROWSER FIXTURE',
+      JSON.stringify({
+        schema: process.env.CAIS_E2E_SCHEMA,
+        queue: prefix,
+        objects: basename(dir),
+        tenantId,
+        reserved: incident.id,
+      }),
+    );
+    await new Promise<void>((resolve, reject) => {
+      inbox.once('error', reject);
+      inbox.listen(address, resolve);
+    });
+    process.env.CAS_E2E_INBOX = address;
     return cleanup;
   } catch (e) {
     await cleanup();

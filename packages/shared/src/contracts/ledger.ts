@@ -1,7 +1,11 @@
 import { z } from 'zod';
+import { StudioBoardSchema } from './studio-board.js';
+import { AssignmentDetailSchema } from './school.js';
 import { BillingUnitSchema, SpaceTypeSchema } from '../rbac.js';
 import { GrantSchema, SupplementSchema, ReviewSchema } from './education.js';
 
+export { StudioBoardSchema };
+export { StudioRevisionSchema, TeachingSnapshotsSchema } from './studio-board.js';
 export const IdentifierSchema = z.string().trim().min(1).max(160);
 export const IdempotencyHeadersSchema = z
   .object({
@@ -36,6 +40,7 @@ export const SpaceListSchema = z.array(
   z.object({
     id: IdentifierSchema,
     semesterId: IdentifierSchema,
+    ownerUserId: IdentifierSchema.nullable().optional(),
     ownerName: z.string().nullable().optional(),
     canManage: z.boolean().optional(),
     type: SpaceTypeSchema,
@@ -76,16 +81,23 @@ export const InterventionSchema = MemberChangeSchema.extend({
 }).describe(
   'One approved adjustment per Idempotency-Key within a tenant. Reusing the key with a different space, member, action, points, reason or approver returns 409.',
 );
-export const PublishAssignmentSchema = z
-  .object({
-    title: z.string().trim().min(1).max(200),
-    isClassroomMode: z.boolean(),
-    allowedModelIds: z.array(IdentifierSchema).min(1).max(50),
-    billingUnit: BillingUnitSchema,
-  })
-  .strict();
+export const PublishAssignmentSchema = AssignmentDetailSchema.extend({
+  title: z.string().trim().min(1).max(200),
+  isClassroomMode: z.boolean(),
+  allowedModelIds: z.array(IdentifierSchema).min(1).max(50),
+  billingUnit: BillingUnitSchema,
+}).strict();
 export const WorkflowStepSchema = z
-  .object({ modelId: IdentifierSchema, quantity: z.number().int().min(1).max(100) })
+  .object({
+    modelId: IdentifierSchema,
+    referenceAssetId: IdentifierSchema.optional(),
+    quantity: z.number().int().min(1).max(100),
+    resolution: z
+      .string()
+      .regex(/^\d{3,5}(?:p|x\d{3,5})$/)
+      .optional(),
+    durationSeconds: z.number().int().positive().max(3600).optional(),
+  })
   .strict();
 export const SubmitRunSchema = z
   .object({
@@ -93,6 +105,7 @@ export const SubmitRunSchema = z
     assignmentId: IdentifierSchema,
     prompt: z.string().trim().min(1).max(16_000),
     steps: z.array(WorkflowStepSchema).min(1).max(32),
+    board: StudioBoardSchema.optional(),
   })
   .strict();
 export const RunAcceptedSchema = z.object({
@@ -115,6 +128,7 @@ export const SubmissionViewSchema = z.object({
   studentId: IdentifierSchema,
   workflowRunId: IdentifierSchema.nullable(),
   submittedAt: z.string().datetime(),
+  reviewVersion: z.number().int().nonnegative().optional(),
   review: ReviewSchema.extend({ reviewerId: IdentifierSchema }).nullable(),
 });
 export const SemesterListSchema = z.array(z.object({ id: IdentifierSchema, termCode: z.string() }));
@@ -126,6 +140,7 @@ export const SupplementViewSchema = z.object({
   evidence: z.string(),
   status: z.enum(['PENDING', 'APPROVED', 'REJECTED']),
   approvedBy: z.string().nullable(),
+  rejectionReason: z.string().nullable().optional(),
 });
 export const ExitResultSchema = z.object({ status: z.enum(['PENDING_EXIT', 'EXITED']) });
 export const ReversalSchema = GrantSchema.extend({
@@ -138,6 +153,8 @@ export const EntryIdSchema = z
 export const LedgerQuerySchema = z
   .object({
     spaceId: IdentifierSchema.optional(),
+    from: z.string().datetime().optional(),
+    until: z.string().datetime().optional(),
     actorId: IdentifierSchema.optional(),
     eventType: IdentifierSchema.optional(),
     q: z.string().trim().min(1).max(200).optional(),
@@ -155,6 +172,7 @@ export const LedgerRowSchema = z.object({
   spaceName: z.string().nullable(),
   semesterId: z.string().nullable(),
   actorId: z.string(),
+  actorAccount: z.string().nullable(),
   eventType: z.string(),
   deltaPoints: z.number().int(),
   signedPoints: z.number().int(),

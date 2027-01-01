@@ -15,6 +15,7 @@ const member = z.object({
   personalLimitPoints: points.optional(),
 });
 export const SpaceViewSchema = z.object({
+  dailyRunLimit: z.number().int().positive().optional(),
   id: z.string(),
   name: z.string(),
   type: SpaceTypeSchema,
@@ -51,4 +52,8 @@ export const ReviewSchema = z
     recommended: z.boolean(),
   })
   .strict();
+// Existing clients can still submit a first grade. Changing one requires its revision.
+export const GradeSubmissionSchema = ReviewSchema.extend({
+  expectedVersion: z.number().int().min(0).max(2147483646).optional(),
+});
 export const IdResultSchema = z.object({ id: z.string() });
