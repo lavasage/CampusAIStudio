@@ -195,7 +195,7 @@ function WorkspaceChrome({
   return (
     <>
       {hosts && createPortal(<WorkspaceNavigation {...hosts.navigation} />, hosts.navigation.host)}
-      {hosts && createPortal(<TabStrip {...hosts.tabs}/>,hosts.tabs.host)}
+      {hosts && createPortal(<TabStrip {...hosts.tabs} />, hosts.tabs.host)}
       {hosts?.mark &&
         createPortal(<BrandLockup {...logo} className="brand-custom-logo" />, hosts.mark)}
       {hosts?.preview &&
