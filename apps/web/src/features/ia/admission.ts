@@ -9,10 +9,10 @@ export async function withAdmission(
   user: SessionUser,
   signal: AbortSignal,
   term: string,
-  reviewOnly: boolean,
+  cachedLedger?: CampusData['ledger'],
 ) {
-  const data: CampusData = await loadCampus(user, signal, term, reviewOnly);
-  if (reviewOnly || !(user.role === 'TEACHER' || user.role === 'SCHOOL_ADMIN')) return data;
+  const data: CampusData = await loadCampus(user, signal, term, cachedLedger);
+  if (!(user.role === 'TEACHER' || user.role === 'SCHOOL_ADMIN')) return data;
   const [claims, items] = await Promise.all([
     fetchIdentityClaims(signal).catch(() => undefined),
     Promise.all(

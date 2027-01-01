@@ -1,4 +1,4 @@
-.ia-home:not(:has(aside)) {
+.ia-home:not(:has(aside, #workspace-inbox)) {
   grid-template-columns: minmax(0, 1fr);
 }
 .ia-home > div {

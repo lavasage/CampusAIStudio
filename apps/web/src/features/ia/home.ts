@@ -221,7 +221,8 @@ function ongoing(v: Views, spaces: Space[], role: CampusRole) {
     );
   if (!tasks.length) return '';
   const student = role === 'STUDENT';
-  const rows = tasks.map((item) => taskRow(item.s, item.a, role === 'TEACHER', student));
+  const first = student ? tasks.find(({ s, a }) => !stats(s, a).submitted) : undefined;
+  const rows = tasks.map((item) => taskRow(item.s, item.a, role === 'TEACHER', first === item));
   const more =
     rows.length > 4
       ? '<details><summary>' +
@@ -246,6 +247,6 @@ export function home(v: Views, data: CampusData, ui: UI, role: CampusRole,name='
   const actions=(teacher?v.btn('＋ '+labels.newSpace,'create'):student?v.btn(labels.invites,'nav','invites','ghost'):'');
   const cards=ui.recent.flatMap(id=>data.items.filter(s=>s.id===id)).map(s=>v.row(s.name,(s.type==='PROJECT'?c.project:labels.course)+' · '+formatPoints(available(s))+' '+c.pay,v.btn(labels.enterSpace,'space',s.id,'ghost small')+(student&&s.status==='ACTIVE'?v.btn(labels.launch,'openStudio',s.id,'btn small'):'')));
   return v.heading(c.home)+'<div class="library">'+v.row(l.greet+name,term,actions)+
-  '<div class="ia-home"><div><section class="ia-quick">'+v.card(l.objects,cards.join('')||v.empty(c.noSpace),v.btn(c.spaces,'nav','spaces','ghost'))+'</section>'+
-  (teacher?recentWorks(v,spaces):'')+'</div><aside><h2>'+l.inbox+'</h2>'+(todo||v.empty(labels.clearInbox))+'</aside></div></div>';
+  '<div class="ia-home"><div><section class="workspace-projects">'+v.card(l.objects,cards.join('')||v.empty(c.noSpace),v.btn(c.spaces,'nav','spaces','ghost'))+'</section>'+
+  (teacher?recentWorks(v,spaces):'')+'</div><section aria-labelledby="workspace-inbox"><h2 id="workspace-inbox">'+l.inbox+'</h2>'+(todo||v.empty(labels.clearInbox))+'</section></div></div>';
 }
