@@ -1,0 +1,162 @@
+.campus-workspace #appbar .bar-top #nav {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+}
+.campus-workspace #appbar #nav .campus-pages {
+  display: flex;
+  flex-flow: row nowrap;
+  margin-inline: auto;
+  white-space: nowrap;
+}
+.campus-workspace #appbar #nav button[aria-current] {
+  color: var(--red-ink);
+  background: var(--quiet);
+}
+.campus-workspace .tab-host {
+  min-width: 0;
+  background: var(--rail, var(--quiet));
+  border-bottom: 1px solid var(--divider);
+}
+.workspace-tabs {
+  display: flex;
+  padding-inline: 12px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.workspace-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-inline-end: 1px solid var(--divider);
+}
+.workspace-tab:has([aria-current]) {
+  background: var(--surface);
+  box-shadow: inset 0 -2px var(--red-ink);
+}
+.campus-workspace .workspace-tab button {
+  font: inherit;
+  font-size: 13px;
+  background: transparent;
+  border: none;
+  color: var(--secondary);
+  padding: 0 14px;
+  height: 36px;
+  max-width: min(55vw, 240px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.campus-workspace .workspace-tab button:is(:hover, [aria-current]) {
+  color: var(--ink);
+}
+.campus-workspace .workspace-tab button[data-a='closeTab'] {
+  padding: 0;
+  width: 28px;
+  height: 28px;
+  margin-right: 4px;
+  font-size: 17px;
+  border-radius: 5px;
+}
+.workspace-tab button[data-a='closeTab']:hover {
+  background: var(--divider);
+}
+.workspace-tab button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+@media (max-width: 760px) {
+  .campus-workspace #appbar .bar-top {
+    flex-wrap: wrap;
+  }
+  .campus-workspace #appbar .bar-top #nav {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .workspace-tabs {
+    padding-inline: 0;
+  }
+}
+/* R10 places both navigation rows above the stage. */
+html[data-theme] .campus-workspace #frame:has(#appbar .tab-host) {
+  display: grid;
+  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+html[data-theme] .campus-workspace #frame #appbar {
+  display: block;
+  min-width: 0;
+  grid-area: 1 / 1;
+}
+html[data-theme] .campus-workspace #frame #stage {
+  grid-area: 2 / 1;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+
+.campus-workspace #main .request-target {
+  outline: 2px solid var(--red-ink);
+  outline-offset: 3px;
+  background: var(--red-wash);
+}
+
+.workspace-tab .canvas-activity {
+  color: var(--red-ink);
+  font-size: 12px;
+  white-space: nowrap;
+  margin-inline-end: 6px;
+}
+
+@media (max-width: 800px) {
+  .campus-workspace #appbar .bar-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    gap: 0 6px;
+    padding-block: 4px;
+  }
+  .campus-workspace #appbar .brand-wrap {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  .campus-workspace #appbar .toptools {
+    display: flex;
+    grid-area: 1 / 2;
+    width: auto;
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+  .campus-workspace #appbar .bar-top #nav {
+    grid-area: 2 / 1 / 3 / -1;
+    width: 100%;
+    flex-direction: row;
+  }
+  .campus-workspace #appbar #nav button {
+    padding-inline: 10px;
+  }
+  .campus-workspace #appbar .personal summary {
+    max-width: 24vw;
+  }
+  .campus-workspace #appbar .brand-text > span {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  .campus-workspace #appbar .brand-wrap:has(img) .brand-text {
+    display: none;
+  }
+  .campus-workspace #appbar .toptools {
+    max-width: 62vw;
+  }
+  .campus-workspace #appbar .gateway-pill {
+    white-space: nowrap;
+  }
+  .campus-workspace #appbar #nav button {
+    padding-inline: 7px;
+    font-size: 13px;
+  }
+}
