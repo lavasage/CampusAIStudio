@@ -1,4 +1,4 @@
-import {clearWorkspace} from './state/workspaceTabs.js';
+import { clearWorkspace } from './state/workspaceTabs.js';
 import { BrandLockup } from './components/BrandLockup.js';
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
 import { COPY, type SessionUser } from '@campus-ai/shared';
@@ -169,14 +169,14 @@ export function App() {
   }, [brand, ops, path]);
 
   function authenticated(nextUser: SessionUser) {
-clearWorkspace();
+    clearWorkspace();
     setSession({ phase: 'authenticated', user: nextUser });
   }
   async function signOut() {
     if (logout === 'pending') return;
     setLogout('pending');
     if (await endSession()) {
-clearWorkspace();
+      clearWorkspace();
       setLogout('idle');
       setStudentGate({ phase: 'idle' });
       setSession({ phase: 'guest' });
