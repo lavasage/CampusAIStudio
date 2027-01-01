@@ -129,6 +129,8 @@ test('single-school registration and pending invitation survive a roster check a
     await save(teacher);
     await expect(row).toContainText('Orbit');
     await student.reload();
+    await expect(student.locator('#main')).toHaveAttribute('data-page', 'invites');
+    await act(student, 'nav', 'home');
     await expect(student.locator('#main')).toHaveAttribute('data-page', 'home');
     await expect(student.locator('#main')).toContainText(course);
     const focusCard = student.locator('.workspace-projects .card');

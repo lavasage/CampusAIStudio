@@ -597,30 +597,8 @@ test('Chromium renderer crash recovers pending changes in the same tab', async (
   await session.send('Page.reload');
   await session.send('Network.setBlockedURLs', { urls: [] });
   await session.send('Network.disable');
-  async function clickInRestoredTab(selector: string) {
-    await expect
-      .poll(async () => {
-        const { result } = await session.send('Runtime.evaluate', {
-          expression:
-            '(()=>{const el=document.querySelector(' +
-            JSON.stringify(selector) +
-            ');if(!el)return false;el.click();return true})()',
-        });
-        return result.value;
-      })
-      .toBe(true);
-  }
-  await clickInRestoredTab('[data-a=nav][data-v=spaces]');
-  await clickInRestoredTab('[data-a=space][data-v="' + f.space + '"]');
-  await clickInRestoredTab(
-    '[data-a=launch][data-v="' +
-      f.task +
-      '"], [data-a=launch][data-v="' +
-      f.space +
-      '|' +
-      f.task +
-      '"]',
-  );
+  // R10 restores the active canvas in the replacement renderer.
+  // Read the recovered draft without navigating through a different assignment.
   await expect
     .poll(
       async () =>
@@ -727,6 +705,8 @@ test.describe('R1 independent draft regressions', () => {
     await open(p, f);
     await p.route('**' + f.path, (r) => r.abort());
     await prompt(p).fill('unsaved pending');
+    await act(p, 'nav', 'home');
+    await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
     await p.reload();
     await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
     await p.unroute('**' + f.path);
@@ -989,6 +969,8 @@ test.describe('R1 persistence invariants', () => {
     await open(p, f);
     await p.route('**' + f.path, (r) => r.abort());
     await prompt(p).fill('retry after choice');
+    await act(p, 'nav', 'home');
+    await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
     await p.reload();
     await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
     await p.unroute('**' + f.path);
@@ -1130,6 +1112,8 @@ test.describe('Overlapping requests', () => {
       await pick.selectOption(f.other);
       await expect(button(p, 'shareBoard')).toBeEnabled();
       await prompt(p).fill('B pending in cache');
+      await act(p, 'nav', 'home');
+      await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
       await p.reload();
       await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
       await p.unroute('**' + f.path);
@@ -1206,6 +1190,8 @@ test.describe('Overlapping requests', () => {
       await open(p, f);
       await p.route('**' + f.path, (route) => route.abort());
       await prompt(p).fill('single pending');
+      await act(p, 'nav', 'home');
+      await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
       await p.reload();
       await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
       await p.unroute('**' + f.path);
