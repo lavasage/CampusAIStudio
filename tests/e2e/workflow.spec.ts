@@ -111,13 +111,13 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await student.screenshot({ path: info.outputPath('studio-header-390.png') });
     await student.setViewportSize({ width: 1440, height: 900 });
     await expect(student.locator('.monitor header')).toBeInViewport();
-    await expect(student.locator('.bar-nav')).toHaveCSS(
+    await expect(student.locator('.tab-host')).toHaveCSS(
       'background-color',
       'rgba(24, 20, 17, 0.88)',
     );
     await act(student, 'theme');
     await expect(student.locator('html')).toHaveAttribute('data-theme', 'light');
-    await expect(student.locator('.bar-nav')).toHaveCSS(
+    await expect(student.locator('.tab-host')).toHaveCSS(
       'background-color',
       'rgba(255, 255, 255, 0.76)',
     );
@@ -152,7 +152,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await act(student, 'savePrivate');
     await expect(student.locator('#toast')).toContainText(c.boards.saved);
     await student.reload();
-    await expect(student.locator('#main')).toHaveAttribute('data-page', 'home');
+    await expect(student.locator('#main')).toHaveAttribute('data-page', 'studio');
     await expect(student.locator('.bar-top')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await act(student, 'nav', 'spaces');
     await act(student, 'space', space);
@@ -228,17 +228,11 @@ test('teacher to budget to mobile generation and protected review, then archive'
       .click();
     await expect(restorer.locator('#prompt')).toHaveValue('A sunlit courtyard, second shot');
     await restorer.locator('#prompt').fill('recovered after submission');
-    await restorer.reload();
-    await act(restorer, 'nav', 'spaces');
-    await act(restorer, 'space', space);
     const restored = restorer.waitForResponse(
       (r) => r.url().endsWith('/board') && r.request().method() === 'POST',
     );
-    await restorer
-      .locator('.asgn-card')
-      .filter({ hasText: assignment })
-      .locator('[data-a=launch]')
-      .click();
+    await restorer.reload();
+    await expect(restorer.locator('#main')).toHaveAttribute('data-page', 'studio');
     await expect(restorer.locator('#prompt')).toHaveValue('recovered after submission');
     const savedDraft = await restored;
     expect(savedDraft.request().postDataJSON().share).toBe(false);
@@ -246,7 +240,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     expect(await (await teacher.request.get(published)).json()).toEqual(snapshots);
     await restorer.close();
     await teacher.reload();
-    await expect(teacher.locator('#main')).toHaveAttribute('data-page', 'home');
+    await expect(teacher.locator('#main')).toHaveAttribute('data-page', 'detail');
     await act(teacher, 'nav', 'spaces');
     await act(teacher, 'space', space);
     await act(teacher, 'teachingSnapshots');
@@ -407,7 +401,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
       releaseRead();
     }
     await expect(student.locator('#main')).toHaveAttribute('data-page', 'reviews');
-    await expect(student.locator('#nav [aria-current=page]')).toHaveText(c.gallery);
+    await expect(student.locator('#nav [aria-current=page]')).toHaveText(copy.workspace.gallery);
     await expect(student.locator('#main h1')).toHaveText(c.reviews);
     await expect(student.locator('#toast')).toBeEmpty();
     await student
@@ -477,7 +471,7 @@ test('teacher to budget to mobile generation and protected review, then archive'
     await act(student, 'savePrivate');
     await expect(student.locator('#toast')).toContainText(c.boards.saved);
     await student.reload();
-    await expect(student.locator('#main')).toHaveAttribute('data-page', 'home');
+    await expect(student.locator('#main')).toHaveAttribute('data-page', 'studio');
     await reopen();
     await expect(student.locator('#outputMode')).toHaveValue('vid');
     await expect(refs).toHaveValue(refId);
@@ -672,26 +666,49 @@ test('TA registers a reserve request and the funded project exposes its shared b
     await expect(page.getByRole('button', { name: copy.login.submit, exact: true })).toBeVisible();
   };
   await signIn(page, 'TA');
-  await act(page, 'nav', 'members');
-  await page.locator('#spacePick').selectOption(project!);
+  await act(page, 'space', project!);
+  await page.locator('.ia-tabs [data-v^="members|"]').click();
+  await expect(page.locator('#spacePick')).toHaveValue(project!);
   await expect(page.locator('[data-a=editCap],[data-a=import],[data-a=approve]')).toHaveCount(0);
   await page.locator('.ia-tabs [data-v^="resources|"]').click();
   await page.locator('.resource-tabs [data-v^="supplements|"]').click();
-  await act(page, 'memo');
-  await page.locator('#points').fill('300');
-  await page.locator('#why').fill(evidence);
-  await confirm(page);
-  await expect(page.locator('#main')).toContainText(evidence);
+  const other = 'Other request ' + randomUUID().slice(0, 8);
+  for (const reason of [other, evidence]) {
+    await act(page, 'memo');
+    await page.locator('#points').fill('300');
+    await page.locator('#why').fill(reason);
+    await confirm(page);
+    await expect(page.locator('#main')).toContainText(reason);
+  }
   await leave();
   await signIn(page, 'SCHOOL_ADMIN');
-  await act(page, 'nav', 'wallet');
-  await page.locator('#spacePick').selectOption(project!);
-  await act(page, 'approve');
-  await expect(page.locator('#main')).toContainText(c.pendingStatus.APPROVED);
+  await page.locator('.row').filter({ hasText: evidence }).locator('[data-a=detailFunds]').click();
+  await expect(page.locator('#spacePick')).toHaveValue(project!);
+  const target = page.locator('.request-target');
+  await expect(target).toContainText(evidence);
+  await expect(target).toBeInViewport();
+  await target.locator('[data-a=approve]').click();
+  await expect(page.locator('dialog')).toContainText(evidence);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog')).not.toBeVisible();
+  const request = (reason: string) => page.locator('#main .row').filter({ hasText: reason });
+  await expect(request(other)).toContainText(c.pendingStatus.PENDING);
+  await request(evidence).locator('[data-a=approve]').click();
+  await page.locator('dialog').getByRole('button', { name: c.approve, exact: true }).click();
+  await expect(request(evidence)).toContainText(c.pendingStatus.APPROVED);
+  await expect(request(other)).toContainText(c.pendingStatus.PENDING);
+  await act(page, 'nav', 'home');
+  await expect(page.locator('#main')).toHaveAttribute('data-page', 'home');
+  await expect(request(other).locator('[data-a=detailFunds]')).toBeVisible();
+  await expect(request(evidence)).toHaveCount(0);
+  await page.reload();
+  await expect(request(other).locator('[data-a=detailFunds]')).toBeVisible();
+  await expect(request(evidence)).toHaveCount(0);
   await leave();
   await signIn(page, 'TEACHER');
-  await act(page, 'nav', 'members');
-  await page.locator('#spacePick').selectOption(project!);
+  await act(page, 'space', project!);
+  await page.locator('.ia-tabs [data-v^="members|"]').click();
+  await expect(page.locator('#spacePick')).toHaveValue(project!);
   await act(page, 'editCap');
   await page.locator('#action').selectOption('SET_LIMIT');
   await page.locator('#points').fill('150');

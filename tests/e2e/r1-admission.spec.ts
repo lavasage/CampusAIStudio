@@ -131,7 +131,7 @@ test('single-school registration and pending invitation survive a roster check a
     await student.reload();
     await expect(student.locator('#main')).toHaveAttribute('data-page', 'home');
     await expect(student.locator('#main')).toContainText(course);
-    const focusCard = student.locator(mobile ? '.ia-quick' : '#appbar .bar-nav');
+    const focusCard = student.locator('.workspace-projects .card');
     await expect(focusCard).toContainText(course);
     await expect(focusCard.locator('[data-a=space][data-v="' + id + '"]')).toBeVisible();
     await expect(focusCard).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.76)');

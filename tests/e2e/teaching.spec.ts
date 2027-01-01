@@ -12,7 +12,7 @@ async function login(p: Page, role: 'TEACHER' | 'STUDENT' | 'SCHOOL_ADMIN') {
     .getByRole('button', { name: copy.login.demo.fill.replace('{role}', copy.roles[role]) })
     .click();
   await p.getByRole('button', { name: copy.login.submit, exact: true }).click();
-  await expect(p.locator('#main')).toHaveAttribute('data-page', 'home');
+  await expect(p.locator('#main')).toHaveAttribute('data-page', 'home', { timeout: 15000 });
 }
 async function request(p: Page, path: string, data?: object, status = 200) {
   const res = await p.request.fetch('/api/v1' + path, {

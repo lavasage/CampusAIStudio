@@ -13,13 +13,16 @@ for (const role of ['TEACHER', 'TA', 'STUDENT', 'SCHOOL_ADMIN'] as const) {
       await page.getByRole('button', { name, exact: true }).click();
     await expect(page.locator('#main')).toHaveCSS('scrollbar-width', 'none');
     const buttons = page.locator('#campus-pages [data-a=nav]');
-    await expect(buttons).toHaveCount(role === 'SCHOOL_ADMIN' ? 8 : 3);
-    if (role !== 'SCHOOL_ADMIN')
-      await expect(buttons).toHaveText([
-        copy.campus.home,
-        copy.campus.spaces,
-        role === 'STUDENT' ? copy.campus.gallery : copy.campus.reviews,
-      ]);
+    const w = copy.workspace;
+    const destinations = {
+      SCHOOL_ADMIN: [w.home, w.spaces, w.wallet, w.accounts],
+      TA: [w.home, copy.campus.spaces, copy.campus.reviews],
+      TEACHER: [w.home, w.studio, w.gallery],
+      STUDENT: [w.home, w.studio, w.gallery],
+    };
+    await expect(buttons).toHaveText(destinations[role]);
+    await expect(page.locator('.workspace-tab [data-v=home]')).toHaveCount(1);
+    await expect(page.locator('.workspace-tab [data-a=closeTab]')).toHaveCount(0);
     const menu = page.locator('.toptools summary');
     await menu.press('Enter');
     await expect(page.locator('#themeBtn')).toBeVisible();
@@ -40,7 +43,7 @@ for (const role of ['TEACHER', 'TA', 'STUDENT', 'SCHOOL_ADMIN'] as const) {
             .first()
             .evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length),
         )
-        .toBe(3);
+        .toBe(4);
     }
     await act(page, 'layout', 'list');
     await expect(page.locator('.ia-list')).toBeVisible();
@@ -52,11 +55,11 @@ for (const role of ['TEACHER', 'TA', 'STUDENT', 'SCHOOL_ADMIN'] as const) {
       await expect(pick).toHaveValue(id);
     }
     await page.reload();
+    await expect(page.locator('#main')).toHaveAttribute('data-page', 'detail');
+    await expect(pick).toHaveValue(id);
+    await page.locator('#campus-pages [data-v=home]').click();
     await expect(page.locator('#main')).toHaveAttribute('data-page', 'home');
-    await expect(page.locator('.ia-home aside [data-a=space]')).toHaveCount(0);
-    const recent = page
-      .locator('.recent-links [data-a=space]:visible, .ia-quick [data-a=space]:visible')
-      .first();
+    const recent = page.locator('.workspace-projects [data-a=space]:visible').first();
     await expect(recent).toHaveAttribute('data-v', id);
     await recent.click();
     await expect(pick).toHaveValue(id);
