@@ -1,3 +1,4 @@
+import {adminHome} from './destinations.js';
 import type { Pending } from './admission.js';
 type Space = BaseSpace & Pending;
 type CampusData = Omit<BaseData, 'items'> & Pending & { items: Space[] };
@@ -220,8 +221,7 @@ function ongoing(v: Views, spaces: Space[], role: CampusRole) {
     );
   if (!tasks.length) return '';
   const student = role === 'STUDENT';
-  const first = student ? tasks.find(({ s, a }) => !stats(s, a).submitted) : undefined;
-  const rows = tasks.map((item) => taskRow(item.s, item.a, role === 'TEACHER', first === item));
+  const rows = tasks.map((item) => taskRow(item.s, item.a, role === 'TEACHER', student));
   const more =
     rows.length > 4
       ? '<details><summary>' +
@@ -234,44 +234,18 @@ function ongoing(v: Views, spaces: Space[], role: CampusRole) {
       : '';
   return v.card(student ? labels.myTasks : labels.ongoing, rows.slice(0, 4).join('') + more);
 }
-function compactRecent(v: Views, data: CampusData, ui: UI) {
-  const links = ui.recent
-    .flatMap((id) => data.items.filter((s) => s.id === id))
-    .map((s) => v.btn(s.name, 'space', s.id, 'ghost small'));
-  return links.length
-    ? '<div class="ia-quick card"><small>' + labels.recent + '</small>' + links.join('') + '</div>'
-    : '';
-}
-export function home(v: Views, data: CampusData, ui: UI, role: CampusRole) {
+export function home(v: Views, data: CampusData, ui: UI, role: CampusRole,name='') {
   const teacher = role === 'TEACHER',
     student = role === 'STUDENT';
   const spaces = data.items.filter((s) => s.status === 'ACTIVE');
   const term = data.terms.find((t) => t.id === data.semesterId)?.termCode ?? labels.home;
-  const main =
-    (teacher && (spaces.length || data.pendingCount)
-      ? inbox(v, data, spaces) + recentWorks(v, spaces)
-      : '') + ongoing(v, spaces, role);
-  const aside = resources(v, spaces, role);
-  return (
-    v.heading(c.home) +
-    '<div class="library">' +
-    v.row(
-      term,
-      '',
-      (teacher ? v.btn('＋ ' + labels.newSpace, 'create') : '') +
-        v.btn(c.spaces, 'nav', 'spaces', 'ghost'),
-    ) +
-    '<div class="ia-home"><div>' +
-    (main ||
-      v.card(
-        teacher ? labels.firstSpace : labels.spaces,
-        student
-          ? v.btn(labels.invites, 'nav', 'invites')
-          : v.btn(c.spaces, 'nav', 'spaces', 'ghost'),
-      )) +
-    compactRecent(v, data, ui) +
-    '</div>' +
-    (aside ? '<aside>' + aside + '</aside>' : '') +
-    '</div></div>'
-  );
+  const reminders=resources(v,spaces,role);
+  if(role==='SCHOOL_ADMIN')return adminHome(v,data,data.pendingCount??0,reminders);
+  const todo=(teacher?inbox(v,data,spaces):'')+ongoing(v,spaces,role)+reminders;
+  const l=COPY.workspace;
+  const actions=(teacher?v.btn('＋ '+labels.newSpace,'create'):student?v.btn(labels.invites,'nav','invites','ghost'):'');
+  const cards=ui.recent.flatMap(id=>data.items.filter(s=>s.id===id)).map(s=>v.row(s.name,(s.type==='PROJECT'?c.project:labels.course)+' · '+formatPoints(available(s))+' '+c.pay,v.btn(labels.enterSpace,'space',s.id,'ghost small')+(student&&s.status==='ACTIVE'?v.btn(labels.launch,'openStudio',s.id,'btn small'):'')));
+  return v.heading(c.home)+'<div class="library">'+v.row(l.greet+name,term,actions)+
+  '<div class="ia-home"><div><section class="ia-quick">'+v.card(l.objects,cards.join('')||v.empty(c.noSpace),v.btn(c.spaces,'nav','spaces','ghost'))+'</section>'+
+  (teacher?recentWorks(v,spaces):'')+'</div><aside><h2>'+l.inbox+'</h2>'+(todo||v.empty(labels.clearInbox))+'</aside></div></div>';
 }

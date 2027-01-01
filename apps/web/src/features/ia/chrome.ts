@@ -64,15 +64,15 @@ export function chrome(root: HTMLElement, user: SessionUser, signal: AbortSignal
     user.role === 'STUDENT'
       ? ['invites', 'account', 'reviews', 'tasks', 'ledger']
       : user.role === 'TEACHER'
-        ? ['claims', 'tasks', 'ledger']
+        ? ['claims', 'tasks', 'ledger', 'reviews']
         : user.role === 'SCHOOL_ADMIN'
-          ? ['members']
+          ? []
           : [];
   for (const page of pages) {
     const button = document.createElement('button');
     button.dataset.a = 'nav';
     button.dataset.v = page;
-    button.textContent = page === 'reviews' ? COPY.campus.ia.feedback : menuLabels[page];
+    button.textContent = page === 'reviews' && user.role === 'STUDENT' ? COPY.campus.ia.feedback : menuLabels[page];
     panel.append(button);
   }
   panel.append(root.querySelector('[data-a="logout"]')!);
@@ -93,14 +93,6 @@ export function chrome(root: HTMLElement, user: SessionUser, signal: AbortSignal
     },
     { signal },
   );
-  const collapse = document.createElement('button');
-  collapse.className = 'helpbtn collapse-side';
-  collapse.textContent = '☰';
-  collapse.setAttribute('aria-label', COPY.campus.ia.collapse);
-  collapse.setAttribute('aria-expanded', 'true');
-  collapse.onclick = () =>
-    collapse.setAttribute('aria-expanded', String(!root.classList.toggle('compact-side')));
-  root.querySelector('.brand-wrap')!.append(collapse);
 }
 export function lockSubmit(dialog: HTMLDialogElement, label: string) {
   const button = dialog.open

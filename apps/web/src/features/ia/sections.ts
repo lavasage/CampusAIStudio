@@ -4,31 +4,29 @@ export function handleSection(
   state: UI,
   action: string,
   value: string,
-  go: (page: Page, id?: string, task?: string) => void,
+  go: (page: Page, id?: string, task?: string,section?:string) => void,
   render: () => void,
 ) {
   if (action === 'openStudio') {
-    go('studio', value, state.asgn);
+    go('studio', value, value===state.activeSpaceId?state.asgn:undefined);
     return true;
   }
   if (action === 'space') {
-    state.section = 'overview';
-    state.monitor = state.reviewAssignment = '';
     go('detail', value);
     return true;
   }
   if (action === 'section') {
     const [section = 'overview', id, task = ''] = value.split('|');
-    state.section = section;
+
     if (section === 'ledger') {
-      go('ledger', id);
+      go('ledger', id,undefined,section);
       return true;
     }
-    state.monitor = state.reviewAssignment = task === 'pending' ? '' : task;
+
     go(
       section === 'review' ? 'reviews' : section === 'members' ? 'members' : 'detail',
       id,
-      task || undefined,
+      task || undefined,section,
     );
     return true;
   }

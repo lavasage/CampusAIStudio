@@ -288,6 +288,11 @@ export function studioDrafts(
     flush,
     discard: () => discard(entries, persist),
     status: (space: string, task: string) => entries.get(url(space, task)),
+    release: (key:string)=>{
+      const [space,task]=JSON.parse(key);
+      const e=entries.get(url(space,task));
+      if(e&&!e.writing&&!e.pending){e.apply=undefined;entries.delete(e.path)}
+    },
     retry: (space: string, task: string) => write(get(space, task)),
   };
 }

@@ -1,3 +1,4 @@
+import {library} from '../features/ia/destinations.js';
 import { memberPage, resourceTabs } from '../features/members/pages.js';
 import type { Pending } from '../features/ia/admission.js';
 import { catalog, context, assignmentTable, available, current } from '../features/ia/spaces.js';
@@ -57,7 +58,7 @@ export const menus = {
     'handover',
     'brand',
   ],
-  TEACHER: ['home', 'spaces', 'reviews', 'members', 'claims', 'studio', 'tasks', 'ledger'],
+  TEACHER: ['home', 'gallery', 'spaces', 'reviews', 'members', 'claims', 'studio', 'tasks', 'ledger'],
   TA: ['home', 'spaces', 'members', 'reviews'],
   STUDENT: [
     'home',
@@ -109,6 +110,7 @@ export function initialUI() {
     wallSearch: '',
     reviewPick: '',
     gallerySpace: 'all',
+    galleryFolder:'all',studioLayout:'split',
     galleryType: 'all',
     galleryExpiry: 'all',
     gallerySelected: false,
@@ -848,7 +850,9 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
     );
     const selected = all.filter((x) => ui.gallerySelection.has(x.asset.id));
     const scoped = (ui.gallerySelected ? selected : all).filter(
-      ({ r, kind }) =>
+      ({r,kind,asset,model})=>
+        (ui.galleryFolder==='all'||(ui.galleryFolder==='own'?r.studentId===user.userId:runSubmitted(data.items.find(s=>s.id===r.space),r.id)))&&
+        [r.prompt,asset.id,modelName(model),spaceTitle(r.space),data.items.find(s=>s.id===r.space)?.assignments.find(a=>a.id===r.assignmentId)?.title].join(' ').toLowerCase().includes(ui.query.trim().toLowerCase())&&
         (ui.gallerySpace === 'all' || r.space === ui.gallerySpace) &&
         (ui.galleryType === 'all' || kind === ui.galleryType),
     );
@@ -876,7 +880,8 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       .join('');
     const toolbar =
       filters(
-        field(c.selectSpace, sel('gallerySpace', optionsSpace(true), ui.gallerySpace)) +
+        field(COPY.workspace.search,v.inp('searchText',ui.query,'search'))+btn(c.ia.query,'search','','ghost small')+
+          field(c.selectSpace, sel('gallerySpace', optionsSpace(true), ui.gallerySpace)) +
           field(
             g.media,
             sel('galleryType', [['all', c.all], ...Object.entries(kinds)], ui.galleryType),
@@ -950,13 +955,13 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
       .join('');
     return (
       heading(c.gallery) +
-      card(
+      library(v,data,ui,student,card(
         ui.gallerySelected ? g.selected : c.artifacts,
         toolbar +
           '<div class="works">' +
           (tiles || empty(!all.length ? c.noRuns : g.empty)) +
           '</div>',
-      )
+      ))
     );
   }
   function resources(space: Space) {
@@ -1053,7 +1058,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
                       );
                     })
                     .join('') ||
-                    empty(s.type === 'PROJECT' ? COPY.screening.noStage : c.noAssignment)) +
+                    empty(s.type === 'PROJECT' ? COPY.screening.noStage : c.noAssignment)+field(c.prompt,area('prompt',ui.draft,3))+badge(COPY.workspace.local)+(teacher&&s.canManage?btn(s.type==='PROJECT'?c.ia.newStage:c.ia.publish,'publish') : '')) +
                   '</div>',
               )) +
           (teacher ? classProgress(s) : '') +
@@ -1673,7 +1678,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
             : '') +
           picker +
           specSection
-        : empty(s.type === 'PROJECT' ? COPY.screening.noStage : c.noAssignment)) +
+        : empty(s.type === 'PROJECT' ? COPY.screening.noStage : c.noAssignment)+field(c.prompt,area('prompt',ui.draft,3))+badge(COPY.workspace.local)+(teacher&&s.canManage?btn(s.type==='PROJECT'?c.ia.newStage:c.ia.publish,'publish') : '')) +
       '</div>' +
       (a
         ? '<div class="quote"><div class="quote-line"><div><small>' +
@@ -1762,7 +1767,7 @@ export function presentation(user: SessionUser, ui: UI, data: CampusData) {
   function page() {
     switch (ui.page) {
       case 'home':
-        return home(v, data, ui, user.role as CampusRole);
+        return home(v, data, ui, user.role as CampusRole,user.displayName);
       case 'spaces':
         return catalog(v, data, ui, user.role as CampusRole);
       case 'detail':

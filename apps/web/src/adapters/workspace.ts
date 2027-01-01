@@ -1,3 +1,6 @@
+import {openPolicyEditor} from './policy-editor.js';
+import {CampusTabs,type GraphState} from '../features/ia/workspace.js';
+import {localNavigation,chooseCanvas,studioTools} from '../features/ia/destinations.js';
 import { assignmentLabels } from '../features/ia/assignment-labels.js';
 import { current as currentTask } from '../features/ia/spaces.js';
 import { withAdmission } from '../features/ia/admission.js';
@@ -64,11 +67,7 @@ import {
   toDatetimeLocalValue,
 } from './contracts.js';
 import {
-  nextVersion,
-  buildNextSemesterPolicy,
   formatAssignmentLimitBadges,
-  formatPolicyStagesText,
-  type PolicyModelFormRow,
 } from './policy.js';
 import { validateRosterCsv } from './roster.js';
 import { sanitizePublicIdentifier } from './auth-contracts.js';
@@ -110,12 +109,14 @@ import {
 } from './prototype-views.js';
 
 export interface WorkspacePortalHosts {
-  navigation: { host: HTMLElement; role: CampusRole; page: Page; recent: Space[]; scoped: boolean };
+  navigation: { host: HTMLElement; role: CampusRole; page: Page; scoped: boolean };
+ tabs:CampusTabs['strip']&{host:HTMLElement};
   mark: HTMLElement | null;
   preview: HTMLElement | null;
   studio: {
     host: HTMLElement;
     draft: Draft;
+    graph:GraphState;
     task: string;
     edit: (index: number) => void;
     draw: () => void;
@@ -172,7 +173,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   let data: CampusData,
     view: ReturnType<typeof presentation>,
     busy = false,
-    pendingPage: { action: 'nav' | 'space' | 'logout' | 'launch'; value: string } | undefined,
+    pendingPage: { action: 'nav' | 'space' | 'logout' | 'launch' | 'historyTab' | 'activateTab' | 'closeTab'; value: string } | undefined,
     refreshVersion = 0,
     term = '';
   if (role === 'STUDENT')
@@ -276,6 +277,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   refreshButton.dataset.a = 'refresh';
   refreshButton.textContent = c.refresh;
   $('identity').before(gatewayBadge, refreshButton);
+  const tabHost = root.querySelector<HTMLElement>('.bar-nav')!;
+  root.querySelector('.toptools')!.before($('nav'));
+  tabHost.className='tab-host';
   chrome(root, user, signal);
   function themeLabel() {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -289,6 +293,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
   });
   themeLabel();
   const boards = studioDrafts(signal, user, failure, showDraftNotice);
+  const tabs=new CampusTabs(user,state,main,canvas,drafts,boards,draftFor,render);
+  window.addEventListener('popstate',e=>{
+    const id=tabs.history(e.state);
+    if(!id)return;
+    if(busy)pendingPage={action:'historyTab',value:id};
+    else void dispatch(()=>action('historyTab',id));
+  },{signal});
+  window.addEventListener('beforeunload',event=>{
+   if(tabs.unsaved){event.preventDefault();event.returnValue=true;}
+  },{signal});
   function showDraftNotice() {
     const notice = $('draft-notice');
     if (!notice || signal.aborted) return;
@@ -298,6 +312,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     renderDraftNotice(notice, e);
   }
   function queueBoard() {
+    tabs.mark();
     if (role === 'STUDENT' && state.page === 'studio' && state.asgn && view?.assignment?.isOpen) {
       if ($('toast').textContent === c.boards.saved) $('toast').textContent = '';
       boards.queue(state.activeSpaceId, state.asgn, state);
@@ -346,7 +361,9 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       gatewayBadge.hidden = true;
     }
     main.dataset.page = state.page;
-    main.innerHTML = view.page();
+    main.dataset.layout=state.studioLayout;
+    main.innerHTML = localNavigation(view.v,role,state.page,tabs.scoped)+(tabs.choosing?chooseCanvas(view.v,data,role):view.page());
+    if(state.page==='studio'&&!tabs.choosing)studioTools(main,view.v,state,view.s);
     for (const entry of main.querySelectorAll<HTMLButtonElement>('[data-a="openStudio"]')) {
       entry.disabled =
         data.items.find((space) => space.id === entry.dataset.v)?.status === 'ARCHIVED';
@@ -374,15 +391,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         host: $('nav'),
         role,
         page: state.page,
-        recent: state.recent.flatMap((id) => data.items.filter((x) => x.id === id)),
-        scoped: state.page === 'reviews' && state.section === 'review',
+        scoped:tabs.scoped,
       },
+      tabs:{...tabs.strip,host:tabHost},
       mark,
       preview: main.querySelector<HTMLElement>('#brand-preview-mark'),
       studio: studioHost
         ? {
             host: studioHost,
             draft: state,
+            graph:tabs.graph,
             task: state.asgn,
             edit: editShot,
             draw: fit ? canvas.fit : canvas.draw,
@@ -406,7 +424,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         if (role === 'STUDENT') go('invites');
       },
     });
-    if (state.page === 'studio') {
+    if (state.page === 'studio'&&!tabs.choosing) {
       const narration = $<HTMLTextAreaElement>('narration');
       if (narration) narration.maxLength = 2000;
       if (role === 'STUDENT' && view.assignment?.isOpen && view.s?.status === 'ACTIVE') {
@@ -431,25 +449,16 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     }
     syncSelectors(main, busy);
   }
-  async function refresh(reviewWall = false) {
+  async function refresh() {
     const version = ++refreshVersion;
-    const next = await withAdmission(user, signal, term, reviewWall);
+    const next = await withAdmission(user, signal, term, false);
     await verifySession(user, signal);
     if (signal.aborted || version !== refreshVersion) return;
     if (role === 'TEACHER' && data) next.items = reviews.mergeGrades(data.items, next.items);
     data = next;
     term = data.semesterId;
     state.recent = recent(user, data.items);
-    // A review-only read omits policy and unrelated lists. Never use those
-    // defaults to initialize an editor or redraw the page being left.
-    if (reviewWall) return go('reviews');
-    draftFor(
-      data.items.some((s) => s.id === state.activeSpaceId)
-        ? state.activeSpaceId
-        : (data.items[0]?.id ?? ''),
-      state.asgn,
-    );
-    render(true);
+    tabs.update(data);
     // A student may already be previewing a completed step while the order is settling.
     // Refresh actions only, preserving the playing media and focus inside the dialog.
     const sharing = dialog.open ? dialog.querySelector<HTMLElement>('[data-sharing-for]') : null;
@@ -466,38 +475,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
     state.galleryType = state.gallerySpace = state.galleryExpiry = 'all';
     state.gallerySelected = selected;
   }
-  // Keep the list position only for a direct return, never across accounts or terms.
-  let origin: { page: Page; top: number; query: string; filter: string } | undefined;
-  function go(page: Page, k?: string, a?: string) {
-    $('toast').textContent = '';
+  function go(page:Page,k?:string,a?:string,section?:string){
+    $('toast').textContent='';
     dialog.close();
-    if (k) {
-      draftFor(k, a === 'pending' || (!a && k === state.activeSpaceId) ? state.asgn : a);
-      state.recent = recent(user, data.items, k);
-    }
-    state.wallSpace = state.wallSearch = state.wallTask = '';
-    if (page === 'reviews' && !k) state.section = 'overview';
-    if (page === 'gallery') resetGallery();
-    const back = origin?.page === page ? origin : undefined;
-    origin =
-      (state.page === 'spaces' && page === 'detail') || (state.page === 'tasks' && page === 'task')
-        ? { page: state.page, top: main.scrollTop, query: state.query, filter: state.filter }
-        : undefined;
-    state.page = page;
-    state.query = back?.query ?? '';
-    state.studentFilter = '';
-    state.progressFilter = 'all';
-    state.filter = a === 'pending' ? 'PENDING' : (back?.filter ?? 'all');
-    state.filterEvent = state.filterActor = 'all';
-    state.filterSpace = page === 'ledger' && k ? k : 'all';
-    if (page === 'ledger' && !k) state.section = 'overview';
-    state.ledgerFrom = state.ledgerUntil = state.ledgerTask = '';
-    state.ledgerSort = 'time_desc';
-    render(true);
-    main.scrollTop = back?.top ?? 0;
-    if (page === 'detail' && a)
-      main.querySelector('.asgn-card.selected')?.scrollIntoView({ block: 'nearest' });
-    main.focus({ preventScroll: true });
+    tabs.go(page,k,a,section);
   }
   function modal(title: string, html: string, save?: () => Promise<void>) {
     rosterImportSpace = undefined;
@@ -823,135 +804,6 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           spacePath(s) + '/supplements/' + segment(requestId) + '/reject',
           body,
           c.supplementRejected,
-        );
-      },
-    );
-  }
-  function openPolicyEditor() {
-    const current = data.semesterPolicy;
-    if (!current || !data.semesterId) return;
-    const { v } = view;
-    const modelMap = new Map(current.models.map((m) => [m.modelId, m]));
-    const modelRowsHtml = MODEL_CATALOG.map((spec) => {
-      const entry = modelMap.get(spec.id);
-      const enabled = entry ? entry.enabled : true;
-      const pts = entry?.unitPoints != null ? String(entry.unitPoints) : '';
-      const res = entry?.resolutions?.join(', ') ?? '';
-      const sec = entry?.maxSeconds != null ? String(entry.maxSeconds) : '';
-      return (
-        '<div class="policy-model-row" data-pol-model="' +
-        esc(spec.id) +
-        '"><label class="check-option"><input type="checkbox" data-pol-enabled ' +
-        (enabled ? 'checked' : '') +
-        '><strong>' +
-        esc(spec.name) +
-        '</strong></label><div class="policy-model-fields">' +
-        v.field(
-          c.policyModelPoints,
-          '<input type="number" min="0" step="1" data-pol-points value="' +
-            esc(pts) +
-            '" placeholder="' +
-            esc(String(spec.points)) +
-            '">',
-        ) +
-        v.field(
-          c.policyModelResolutions,
-          '<input type="text" maxlength="160" data-pol-res value="' +
-            esc(res) +
-            '" placeholder="720p, 1080p">',
-        ) +
-        v.field(
-          c.policyModelMaxSec,
-          '<input type="number" min="1" max="600" step="1" data-pol-sec value="' +
-            esc(sec) +
-            '" placeholder="5">',
-        ) +
-        '</div></div>'
-      );
-    }).join('');
-    modal(
-      c.editSemesterPolicy,
-      v.row(c.policyVersionFlow, 'v' + current.version + ' -> v' + nextVersion(current.version)) +
-        '<div class="form3">' +
-        input(
-          'polWarn',
-          c.policyWarningPct,
-          'number',
-          String(current.warningPercent),
-          'min="1" max="98" step="1"',
-        ) +
-        input(
-          'polCrit',
-          c.policyCriticalPct,
-          'number',
-          String(current.criticalPercent),
-          'min="2" max="99" step="1"',
-        ) +
-        input(
-          'polStop',
-          c.policyStopPct,
-          'number',
-          String(current.stopPercent),
-          'min="3" max="100" step="1"',
-        ) +
-        '</div>' +
-        '<details class="limit-fieldset" open><summary>' +
-        esc(c.policyModelsSection) +
-        '</summary><div class="policy-models-list">' +
-        modelRowsHtml +
-        '</div></details>' +
-        '<details class="limit-fieldset"' +
-        (current.stages.length ? ' open' : '') +
-        '><summary>' +
-        esc(c.policyStagesSection) +
-        '</summary>' +
-        v.field(
-          c.policyStagesLabel,
-          '<textarea id="polStages" rows="4" maxlength="4000" placeholder="' +
-            esc(c.policyStagesPlaceholder) +
-            '">' +
-            esc(formatPolicyStagesText(current.stages)) +
-            '</textarea>',
-        ) +
-        '</details>',
-      async () => {
-        const warningPercent = numberValue('polWarn');
-        const criticalPercent = numberValue('polCrit');
-        const stopPercent = numberValue('polStop');
-        if (
-          !Number.isInteger(warningPercent) ||
-          !Number.isInteger(criticalPercent) ||
-          !Number.isInteger(stopPercent) ||
-          warningPercent < 1 ||
-          stopPercent > 100 ||
-          !(warningPercent < criticalPercent && criticalPercent < stopPercent)
-        ) {
-          message(c.policyThresholdOrder, true);
-          return;
-        }
-        const rows: PolicyModelFormRow[] = Array.from(
-          dialog.querySelectorAll<HTMLElement>('[data-pol-model]'),
-        ).map((rowEl) => ({
-          modelId: rowEl.dataset.polModel!,
-          enabled: rowEl.querySelector<HTMLInputElement>('[data-pol-enabled]')?.checked ?? true,
-          unitPoints: rowEl.querySelector<HTMLInputElement>('[data-pol-points]')?.value ?? '',
-          resolutions: rowEl.querySelector<HTMLInputElement>('[data-pol-res]')?.value ?? '',
-          maxSeconds: rowEl.querySelector<HTMLInputElement>('[data-pol-sec]')?.value ?? '',
-        }));
-        const nextPolicy = buildNextSemesterPolicy(current, {
-          warningPercent,
-          criticalPercent,
-          stopPercent,
-          models: rows,
-          stagesText: val('polStages'),
-        });
-        await saved(
-          '/semesters/' + segment(data.semesterId) + '/policy',
-          {
-            previousVersion: String(current.version),
-            policy: { ...nextPolicy, version: String(nextPolicy.version) },
-          },
-          c.policySaved,
         );
       },
     );
@@ -1626,7 +1478,15 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       '</div>';
     // Replacing the grading form with a second modal discards the teacher's unsaved edits.
     const preview = dialog.open && dialog.querySelector<HTMLElement>('#review-preview');
-    if (!preview) return modal(c.preview, content);
+    if (!preview) {
+      const panel=main.querySelector<HTMLElement>('#asset-details');
+      if(panel&&matchMedia('(min-width: 1100px)').matches){
+        panel.innerHTML=content;
+        panel.focus();
+        return;
+      }
+      return modal(c.preview,content);
+    }
     for (const choice of dialog.querySelectorAll<HTMLElement>('.review-choices [data-a="asset"]')) {
       choice.setAttribute('aria-pressed', String(choice.dataset.v === id));
     }
@@ -1692,13 +1552,13 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       signal,
     });
     keys.confirmed(path, body);
-    state.task = receipt.runId;
+    poll(receipt.runId);
+    await refresh();
+    go('task',s.id,receipt.runId);
     message(
       formatCopy(c.accepted, { frozen: receipt.frozenPoints, available: receipt.availablePoints }),
     );
-    state.page = 'task';
-    poll(receipt.runId);
-    await refresh();
+
   }
   async function action(a: string, value: string) {
     if (
@@ -1790,13 +1650,22 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       return;
     }
     if (!view) return;
-    if (a === 'space' && state.page === 'reviews') await refresh();
+    if(a==='activateTab'||a==='historyTab'||a==='closeTab'){
+       if(a!=='closeTab')await refresh();
+       dialog.close();
+       $('toast').textContent='';
+       return tabs.action(a,value);
+    }
+    if(a==='studioLayout'){state.studioLayout=value;render();return}
+    if(a==='galleryFolder'){state.galleryFolder=value;resetGallery();state.query='';render();return}
+    if(a==='sharedFolder'){draftFor(value);return performAction('sharedWorks',value)}
+    if(a==='galleryDetails'){openAsset(value);return}
+    if(a==='toggleTasks'){const pane=main.querySelector<HTMLDetailsElement>('.task-drawer');if(pane){pane.open=!pane.open;if(pane.open)pane.scrollIntoView({block:'nearest'})}return}
     if (handleSection(state, a, value, go, render)) return;
     const { s, v, records } = view;
     switch (a) {
       case 'nav':
         if ((menus[role] as readonly string[]).includes(value)) {
-          if (role === 'TEACHER' && value === 'reviews') return refresh(true);
           await refresh();
           go(value as Page);
         }
@@ -1817,7 +1686,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
         return;
       case 'editPolicy':
         if (role === 'SCHOOL_ADMIN' && data.semesterPolicy && !data.semesterPolicyUnavailable) {
-          openPolicyEditor();
+          openPolicyEditor({data,view,modal,dialog,input,val,numberValue,message,saved});
         }
         return;
       case 'addAssistant':
@@ -2218,8 +2087,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       case 'task': {
         const r = records.find((r) => r.id === value);
         if (r) {
-          state.task = r.id;
-          go('task', r.space, r.assignmentId);
+          go('task', r.space, r.id);
           if (!terminal(r.status)) poll(r.id);
         }
         return;
@@ -2406,6 +2274,10 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
       const el = (e.target as Element).closest<HTMLElement>('[data-a]');
       if (!el || el.matches(':disabled')) return;
       e.preventDefault();
+      if (busy && (el.dataset.a === 'activateTab'||el.dataset.a==='closeTab')){
+        if(pendingPage?.action!=='logout')pendingPage={action:el.dataset.a,value:el.dataset.v!};
+        return;
+      }
       if (busy && el.dataset.a === 'logout') {
         pendingPage = { action: 'logout', value: '' };
         return;
@@ -2531,7 +2403,6 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
               term = el.value = previous;
               throw error;
             }
-            origin = undefined;
             state.gallerySelection.clear();
             resetGallery();
             return;
@@ -2539,9 +2410,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
           case 'spacePick':
             await verifySession(user, signal);
             state.recent = recent(user, data.items, el.value);
-            state.reviewAssignment = state.monitor = state.reviewPick = '';
-            draftFor(el.value);
-            break;
+            return tabs.changeSpace(el.value);
           case 'outputMode':
             state.outputMode = el.value;
             if (el.value === 'img' || el.value === 'vid') state.modelGroup = el.value;
@@ -2554,8 +2423,7 @@ export function mountWorkspace(root: HTMLElement, user: SessionUser, callbacks: 
             queueBoard();
             break;
           case 'assignPick':
-            draftFor(state.activeSpaceId, el.value);
-            break;
+            return go('studio',state.activeSpaceId,el.value);
           case 'monitor':
             state.monitor = el.value;
             state.studentFilter = '';

@@ -84,7 +84,7 @@ export function canvasControls(root: HTMLElement, signal: AbortSignal) {
     { signal },
   );
   bindViewport(root, signal, fit);
-  return { fit, draw, scale };
+  return {fit,draw,scale,snapshot:()=>({x,y,zoom}),restore:(p:{x:number;y:number;zoom:number})=>{({x,y,zoom}=p);drag=undefined;}};
 }
 
 function bindViewport(root: HTMLElement, signal: AbortSignal, fit: (reset?: boolean) => void) {

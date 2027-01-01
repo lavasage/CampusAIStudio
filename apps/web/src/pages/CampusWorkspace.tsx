@@ -17,7 +17,7 @@ import { StudioShell } from '../features/studio/StudioShell.js';
 import './workspace.css';
 import './libtv-studio.css';
 import './student-gate.css';
-import { WorkspaceNavigation } from '../components/WorkspaceNavigation.js';
+import { WorkspaceNavigation, TabStrip } from '../components/WorkspaceNavigation.js';
 import './campus-layout.css';
 import './studio-layout.css';
 import './workspace-polish.css';
@@ -195,6 +195,7 @@ function WorkspaceChrome({
   return (
     <>
       {hosts && createPortal(<WorkspaceNavigation {...hosts.navigation} />, hosts.navigation.host)}
+      {hosts && createPortal(<TabStrip {...hosts.tabs}/>,hosts.tabs.host)}
       {hosts?.mark &&
         createPortal(<BrandLockup {...logo} className="brand-custom-logo" />, hosts.mark)}
       {hosts?.preview &&
